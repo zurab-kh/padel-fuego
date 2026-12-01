@@ -587,8 +587,8 @@ function updatePlayers(dt, now) {
     let sw = null;
     if (p.swing) {
       const k = p.swing.kind, over = k === 'smash' || k === 'bandeja' || k === 'vibora' || k === 'por3';
-      const ph = (now - p.swing.t) / (over ? 0.62 : 0.55);
-      if (ph >= 0 && ph < 1) sw = { p: ph, kind: k, side: p.swing.side, over }; else if (ph >= 1) p.swing = null;
+      const el = now - p.swing.t, ph = el / (over ? 0.62 : 0.55);
+      if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, over }; else if (el >= 1.25) p.swing = null;
     }
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
@@ -601,7 +601,7 @@ function updatePlayers(dt, now) {
 // Anticipation: blend into the backswing before contact (own player and host-run bots).
 function prepFor(i, now) {
   const p = players[i], t = slotTeam(i);
-  if (G.phase === 'serve' && G.srv === i) return { w: 0.35, side: 1, kind: 'serve', over: false };
+  if (G.phase === 'serve' && G.srv === i) return { w: 0.35, side: 1, kind: 'serve', over: false, dt: 9 };
   if (!ballComing(t, now)) return null;
   let dt, bx, by;
   if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; }
@@ -613,7 +613,8 @@ function prepFor(i, now) {
   const w = clamp(1 - (dt - 0.1) / 0.5, 0, 1);
   if (w <= 0) return null;
   const side = Math.sign((bx - p.x) * rightSign(t)) || 1;
-  return { w, side, over: by > 1.75, kind: 'drive' };
+  const near = Math.abs(players[i].z) < 4.5;
+  return { w, side, over: by > 1.75, kind: near ? 'volley' : 'drive', dt };
 }
 let lastTiming = null;
 let moodTeam = -1, moodUntil = 0;

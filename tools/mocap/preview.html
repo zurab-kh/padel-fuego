@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#223}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+async function loadModel(url) {
+  const json = await (await fetch(url)).json();
+  const m = /^data:[^,]*;base64,(.*)$/.exec(json.buffers[0].uri);
+  const bin = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
+  json.buffers = [{ byteLength: bin.length }];
+  let jt = JSON.stringify(json); while (jt.length % 4) jt += ' ';
+  const jb = new TextEncoder().encode(jt), pad = Math.ceil(bin.length / 4) * 4;
+  const glb = new ArrayBuffer(28 + jb.length + pad), dv = new DataView(glb);
+  dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.byteLength, true);
+  dv.setUint32(12, jb.length, true); dv.setUint32(16, 0x4E4F534A, true); new Uint8Array(glb, 20, jb.length).set(jb);
+  dv.setUint32(20 + jb.length, pad, true); dv.setUint32(24 + jb.length, 0x004E4942, true); new Uint8Array(glb, 28 + jb.length, bin.length).set(bin);
+  return new Promise((res, rej) => new GLTFLoader().parse(glb, '/public/assets/models/', res, rej));
+}
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(360, 400); document.body.appendChild(r.domElement);
+r.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2a3a6a);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334466, 2.2)); const dl = new THREE.DirectionalLight(0xffffff, 2); dl.position.set(3, 5, 4); scene.add(dl);
+const cam = new THREE.PerspectiveCamera(35, 360 / 400, 0.1, 50);
+const g = await loadModel('/public/assets/models/player1.json'); scene.add(g.scene);
+const mixer = new THREE.AnimationMixer(g.scene);
+window.show = async (name, t, yawDeg) => {
+  const clip = THREE.AnimationClip.parse(await (await fetch('/public/assets/anims/stroke_' + name + '.json')).json());
+  mixer.stopAllAction(); const a = mixer.clipAction(clip); a.play(); mixer.setTime(t);
+  const y = (yawDeg || 35) * Math.PI / 180; cam.position.set(Math.sin(y) * 5.2, 1.1, Math.cos(y) * 5.2); cam.lookAt(0, 0.95, 0);
+  r.render(scene, cam); return r.domElement.toDataURL('image/jpeg', 0.85);
+};
+window.ready = true;
+</script>

@@ -471,7 +471,7 @@ export function createScene(canvas, opts = {}) {
   }
 
   // ---------- Realistic rigged players (Meshy models, Mixamo skeleton) ----------
-  const assets = { chars: [], clips: {}, paddle: null, ok: false };
+  const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {} };
   const loadingManager = new THREE.LoadingManager();
   function loadAssets(onProgress) {
     const loader = new GLTFLoader(loadingManager);
@@ -540,6 +540,11 @@ export function createScene(canvas, opts = {}) {
         }));
         assets.paddle.traverse((o) => { if (o.isMesh) { o.castShadow = true; const m = o.material; m.envMapIntensity = 1.2; } });
         assets.ok = true;
+        // motion-captured strokes (video → MediaPipe → Mixamo skeleton); optional
+        return Promise.all(['fh', 'oh', 'sv', 'vo'].map((n) => fetch('assets/anims/stroke_' + n + '.json')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { if (j) assets.strokes[n] = { clip: THREE.AnimationClip.parse(j), contact: (j.userData && j.userData.contact) || 2 }; })
+          .catch(() => {})));
       });
   }
 
@@ -708,9 +713,36 @@ export function createScene(canvas, opts = {}) {
     }
     const label = labelSprite(name, TEAM_CSS[team]); label.position.y = 2.15; g.add(label);
     scene.add(g);
-    return { real: true, swoosh: makeSwoosh(), g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
+    let finger = null; if (bones.RightHand) finger = bones.RightHand.children.find((c) => c.isBone) || null;
+    return { real: true, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
   }
 
+  function strokeClipName(kind, side, over) {
+    if (over || kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return 'oh';
+    if (kind === 'serve') return 'sv';
+    if (side < 0) return 'bh';
+    if (kind === 'volley' || kind === 'drop') return 'vo';
+    return 'fh';
+  }
+  // Which mocap stroke to show and at what clip time, so the clip's contact frame lands on the real contact.
+  function strokePlan(st) {
+    const sw = st.swing, prep = st.prep;
+    if (sw && sw.t !== undefined && sw.t < 1.2) {
+      const n = strokeClipName(sw.kind, sw.side, sw.over), S = assets.strokes[n];
+      if (!S) return null;
+      const t = S.contact + sw.t;
+      const w = sw.t < 0.75 ? 1 : Math.max(0, 1 - (sw.t - 0.75) / 0.4);
+      return { n, S, t, w };
+    }
+    if (prep && prep.w > 0 && prep.dt !== undefined) {
+      const n = strokeClipName(prep.kind, prep.side, prep.over), S = assets.strokes[n];
+      if (!S) return null;
+      const lead = Math.min(S.contact, n === 'sv' ? 1.6 : 0.95);
+      if (prep.dt > lead) return null;
+      return { n, S, t: S.contact - Math.max(0, prep.dt), w: Math.min(1, (lead - prep.dt) / 0.18) };
+    }
+    return null;
+  }
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
   function poseRealPlayer(pm, st, dt) {
     const base = pm.team === 0 ? Math.PI : 0;
@@ -726,6 +758,16 @@ export function createScene(canvas, opts = {}) {
     const sw = st.swing;
     if (prep && prep.w > 0) target += (prep.over ? -0.45 : prep.side > 0 ? -0.9 : 0.9) * prep.w - target * prep.w * 0.6;
     if (sw && sw.p < 1) target *= 0.3;
+    const plan = strokePlan(st);
+    pm.sws = pm.sws || {};
+    let wsum = 0;
+    for (const n in assets.strokes) {
+      const tw = plan && plan.n === n ? plan.w : 0;
+      pm.sws[n] = (pm.sws[n] || 0) + (tw - (pm.sws[n] || 0)) * Math.min(1, dt * (tw > (pm.sws[n] || 0) ? 16 : 9));
+      wsum += pm.sws[n];
+    }
+    pm.strokeW = Math.min(1, wsum);
+    target *= 1 - pm.strokeW;
     let d = target - pm.yaw; pm.yaw += d * Math.min(1, dt * 9);
     pm.g.position.set(st.x, 0, st.z);
     pm.body.rotation.y = base + pm.yaw;
@@ -736,13 +778,25 @@ export function createScene(canvas, opts = {}) {
     for (const k in pm.acts) {
       const a = pm.acts[k];
       pm.w[k] += ((W[k] || 0) / sum - pm.w[k]) * Math.min(1, dt * 10);
-      a.setEffectiveWeight(pm.w[k]);
+      a.setEffectiveWeight(pm.w[k] * (1 - pm.strokeW));
       a.timeScale = k === 'idle' ? 1 : dir * Math.max(0.6, sp / (k === 'walk' ? 1.4 : k === 'run' ? 3.6 : 5.6));
+    }
+    // mocap stroke layer: each clip scrubbed so its contact frame meets the real contact
+    pm.stT = pm.stT || {};
+    for (const n in assets.strokes) {
+      let a = pm.strokeActs[n];
+      const w = pm.sws[n] || 0;
+      if (!a && w < 0.001) continue;
+      if (!a) { a = pm.strokeActs[n] = pm.mixer.clipAction(assets.strokes[n].clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
+      a.timeScale = 0; a.enabled = true;
+      if (plan && plan.n === n) pm.stT[n] = plan.t; else if (pm.stT[n] !== undefined) pm.stT[n] += dt;
+      if (pm.stT[n] !== undefined) a.time = Math.min(assets.strokes[n].clip.duration - 0.01, Math.max(0, pm.stT[n]));
+      a.setEffectiveWeight(w);
     }
     pm.mixer.update(dt);
     // smash hop
     let hopT = 0;
-    if (sw && sw.p < 1 && sw.over) hopT = Math.sin(Math.min(1, sw.p * 1.25) * Math.PI) * 0.28;
+    if (sw && sw.p < 1 && sw.over) hopT = Math.sin(Math.min(1, sw.p * 1.25) * Math.PI) * 0.28 * (1 - pm.strokeW);
     if (st.split > 0 && st.split < 1) hopT += Math.sin(st.split * Math.PI) * 0.11;
     if (st.mood > 0) hopT += Math.abs(Math.sin(performance.now() / 160)) * 0.12 * st.mood;
     pm.body.position.y = hopT;
@@ -753,7 +807,7 @@ export function createScene(canvas, opts = {}) {
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
     const K = strokeKeys(sw, prep, st.mood || 0);
     const runK = Math.min(1, sp / 5);
-    const wArm = K.active ? 1 : 0.85 - runK * 0.35;
+    const wArm = (K.active ? 1 : 0.85 - runK * 0.35) * (1 - pm.strokeW);
     // torso coil: shoulders turn back on the take-back and unwind through contact
     if (b.Spine) twistBone(b.Spine, K.tw * 0.45 * wArm);
     if (b.Spine2 || b.Spine1) twistBone(b.Spine2 || b.Spine1, K.tw * 0.55 * wArm);
@@ -771,7 +825,11 @@ export function createScene(canvas, opts = {}) {
     b.RightHand.getWorldPosition(_hand);
     pm.body.getWorldQuaternion(_bodyQ);
     _y.set(-K.rd.x, K.rd.z, K.rd.y).normalize().applyQuaternion(_bodyQ);
-    if (wArm < 1) { b.RightHand.getWorldPosition(_v1); b.RightForeArm.getWorldPosition(_v2); _v1.sub(_v2).normalize(); _y.lerp(_v1, (1 - wArm) * 0.5).normalize(); }
+    if (wArm < 1) {
+      b.RightHand.getWorldPosition(_v1); b.RightForeArm.getWorldPosition(_v2); _v1.sub(_v2).normalize();
+      if (pm.strokeW > 0.01 && pm.finger) { pm.finger.getWorldPosition(_v2); _v3.copy(_v2).sub(_hand).normalize(); _v1.multiplyScalar(0.55).addScaledVector(_v3, 0.85).normalize(); }
+      _y.lerp(_v1, Math.max((1 - wArm) * 0.5, pm.strokeW)).normalize();
+    }
     _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
     _x.copy(_fwd).addScaledVector(_y, -_fwd.dot(_y));
     if (_x.lengthSq() < 1e-4) _x.set(1, 0, 0).applyQuaternion(_bodyQ);
@@ -981,7 +1039,7 @@ export function createScene(canvas, opts = {}) {
     const fx = Math.max(-4, Math.min(4, follow * 0.7 + followB * 0.3));
     const depthK = clamp01((s * followZ - 1) / 9); // 0 near net .. 1 at back wall
     if (portrait) {
-      out.set(fx * 0.62, 5.5 - (1 - depthK) * 0.5, s * (14.2 - (1 - depthK) * 1.8));
+      out.set(fx * 0.62, 6.0 - (1 - depthK) * 0.6, s * (15.0 - (1 - depthK) * 2.0));
       look.set(fx * 0.5, 0.7, -s * 1.4);
     } else {
       out.set(fx * 0.35, 5.6, s * (16.5 - (1 - depthK) * 1.5));
