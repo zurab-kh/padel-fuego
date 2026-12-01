@@ -538,6 +538,7 @@ export function createScene(canvas, opts = {}) {
             ms.forEach((m) => { m.envMapIntensity = 0.7; if (m.map) m.map.anisotropy = 8; });
           }
         }));
+        assets.chars.forEach((c) => { try { curlFist(c.scene); } catch (e) { console.warn('fist', e); } });
         assets.paddle.traverse((o) => { if (o.isMesh) { o.castShadow = true; const m = o.material; m.envMapIntensity = 1.2; } });
         assets.ok = true;
         // motion-captured strokes (video → MediaPipe → Mixamo skeleton); optional
@@ -690,6 +691,136 @@ export function createScene(canvas, opts = {}) {
     aimBone(fore, hand, _tQ.copy(T).sub(_E).normalize(), w);
   }
 
+  // ---------- Right fist ----------
+  // The rig has no finger bones (the hand is one open mitt), so the fingers are curled in the mesh itself:
+  // every vertex past the knuckle line is wrapped around a cylinder — the racket handle — in hand-bone space.
+  // The racket is then parented to the hand bone with its handle on that same cylinder axis.
+  function handFrame(root) {
+    let hand = null; root.traverse((o) => { if (o.isBone && /RightHand$/.test(o.name) && !hand) hand = o; });
+    if (!hand) return null;
+    const tip = hand.children.find((c) => c.isBone);
+    let sk = null, mesh = null;
+    root.traverse((o) => { if (o.isSkinnedMesh && o.skeleton.bones.includes(hand) && !mesh) { mesh = o; sk = o.skeleton; } });
+    if (!mesh) return null;
+    const hi = sk.bones.indexOf(hand);
+    const boneInv = sk.boneInverses[hi];
+    const boneBind = boneInv.clone().invert();                    // hand bone in world-at-bind space
+    const rq = new THREE.Quaternion(); boneBind.decompose(new THREE.Vector3(), rq, new THREE.Vector3());
+    const inv = rq.clone().invert();
+    const f = tip && tip.position.lengthSq() > 1e-8 ? tip.position.clone().normalize() : new THREE.Vector3(0, 1, 0);
+    const len = tip ? tip.position.length() : 0.18;
+    const down = new THREE.Vector3(0, -1, 0).applyQuaternion(inv);
+    const n = down.addScaledVector(f, -down.dot(f)).normalize();                                  // toward the palm
+    const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(inv);
+    const t = fw.addScaledVector(f, -fw.dot(f)).addScaledVector(n, -fw.dot(n)).normalize();      // toward the thumb
+    const kids = [hi]; sk.bones.forEach((bn, i) => { if (bn.parent === hand) kids.push(i); });
+    return { hand, mesh, sk, hi, kids, boneInv, boneBind, f, n, t, len };
+  }
+  function curlFist(root) {
+    const H = handFrame(root); if (!H) return;
+    root.userData.fist = null;
+    const meshes = []; root.traverse((o) => { if (o.isSkinnedMesh && o.skeleton.bones.includes(H.hand)) meshes.push(o); });
+    const P = new THREE.Vector3(), Q = new THREE.Vector3();
+    // pass 1: hand-local coordinates (u along the fingers, v toward the palm, w toward the thumb) of hand vertices
+    const recs = [];
+    for (const m of meshes) {
+      const g = m.geometry; if (g.userData.fisted) continue;
+      const pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+      if (!si || !sw) continue;
+      const hi = m.skeleton.bones.indexOf(H.hand);
+      const kids = [hi]; m.skeleton.bones.forEach((bn, i) => { if (bn.parent === H.hand) kids.push(i); });
+      const toLocal = new THREE.Matrix4().multiplyMatrices(m.skeleton.boneInverses[hi], m.bindMatrix);
+      const toMesh = new THREE.Matrix4().multiplyMatrices(m.bindMatrixInverse, m.skeleton.boneInverses[hi].clone().invert());
+      for (let i = 0; i < pos.count; i++) {
+        let wh = 0;
+        const ix = [si.getX(i), si.getY(i), si.getZ(i), si.getW(i)], wx = [sw.getX(i), sw.getY(i), sw.getZ(i), sw.getW(i)];
+        for (let k = 0; k < 4; k++) if (kids.includes(ix[k])) wh += wx[k];
+        if (wh < 0.05) continue;
+        P.fromBufferAttribute(pos, i).applyMatrix4(toLocal);
+        recs.push({ m, i, wh, u: P.dot(H.f), v: P.dot(H.n), w: P.dot(H.t), toMesh, toLocal });
+      }
+    }
+    const L = H.len;
+    const dbg = root.userData.fistDbg = { meshes: meshes.length, recs: recs.length, L, uMax: 0, uMin: 0 };
+    if (recs.length) { dbg.uMax = Math.max(...recs.map((r) => r.u)); dbg.uMin = Math.min(...recs.map((r) => r.u)); dbg.vR = [Math.min(...recs.map((r) => r.v)), Math.max(...recs.map((r) => r.v))]; dbg.wR = [Math.min(...recs.map((r) => r.w)), Math.max(...recs.map((r) => r.w))]; }
+    if (recs.length < 20) return;
+    const tips = recs.filter((r) => r.u > 0.88 * L && r.wh > 0.5);   // only the long fingers reach this far, not the thumb
+    dbg.tips = tips.length;
+    if (tips.length < 4) return;
+    let wMin = 1e9, wMax = -1e9; for (const r of tips) { wMin = Math.min(wMin, r.w); wMax = Math.max(wMax, r.w); }
+    // which side is the palm? the thumb sits on it. Thumb = hand vertices well out on the thumb side.
+    const thumb = recs.filter((r) => r.w > wMax + 0.012 && r.wh > 0.5);
+    const fing = recs.filter((r) => r.u > 0.55 * L && r.wh > 0.5);
+    const avg = (a, k) => a.reduce((x, r) => x + r[k], 0) / Math.max(1, a.length);
+    dbg.thumbN = thumb.length; dbg.thumbV = avg(thumb, 'v'); dbg.fingV = avg(fing, 'v'); dbg.thumbU = avg(thumb, 'u');
+    if (thumb.length > 8 && dbg.thumbV < dbg.fingV) { H.n.negate(); for (const r of recs) r.v = -r.v; dbg.flipped = true; }
+    // the palm plane: principal axes of the finger cross-section (v,w) — the mitt is usually rolled a bit
+    const F = recs.filter((r) => r.u > 0.12 * L && r.u < 0.42 * L && r.wh > 0.5 && r.w > wMin - 0.01 && r.w < wMax + 0.01);  // the palm slab
+    let mv = 0, mw = 0; for (const r of F) { mv += r.v; mw += r.w; } mv /= F.length; mw /= F.length;
+    let cvv = 0, cww = 0, cvw = 0; for (const r of F) { const a = r.v - mv, b = r.w - mw; cvv += a * a; cww += b * b; cvw += a * b; }
+    let phi = 0.5 * Math.atan2(2 * cvw, cww - cvv);                              // major axis angle from w toward v
+    { const tr = cvv + cww, dt = cvv * cww - cvw * cvw, l1 = tr / 2 + Math.sqrt(Math.max(0, tr * tr / 4 - dt)), l2 = tr / 2 - Math.sqrt(Math.max(0, tr * tr / 4 - dt));
+      if (Math.sqrt(l1 / Math.max(1e-12, l2)) < 1.6) phi = 0; }                     // a cupped, roundish palm: keep the bind-pose axes
+    const tN = H.t.clone().multiplyScalar(Math.cos(phi)).addScaledVector(H.n, Math.sin(phi)).normalize();
+    const nN = H.n.clone().multiplyScalar(Math.cos(phi)).addScaledVector(H.t, -Math.sin(phi)).normalize();
+    H.t.copy(tN); H.n.copy(nN);
+    for (const r of recs) { const v = r.v, w = r.w; r.v = v * Math.cos(phi) - w * Math.sin(phi); r.w = w * Math.cos(phi) + v * Math.sin(phi); }
+    dbg.phi = phi; { const tr = cvv + cww, dt = cvv * cww - cvw * cvw, l1 = tr / 2 + Math.sqrt(Math.max(0, tr * tr / 4 - dt)), l2 = tr / 2 - Math.sqrt(Math.max(0, tr * tr / 4 - dt)); dbg.ecc = Math.sqrt(l1 / Math.max(1e-12, l2)); }
+    const FF = recs.filter((r) => r.u > 0.74 * L && r.wh > 0.5);
+    wMin = 1e9; wMax = -1e9; for (const r of tips) { wMin = Math.min(wMin, r.w); wMax = Math.max(wMax, r.w); }
+    let vm = 0; for (const r of FF) vm += r.v; vm /= FF.length;
+    let sd = 0; for (const r of FF) sd += (r.v - vm) * (r.v - vm); sd = Math.sqrt(sd / FF.length);
+    const half = Math.min(0.016, Math.max(0.006, sd * 1.6));                     // finger half-thickness
+    const k0 = FIST.knuckle * L;                                                 // knuckle line
+    const R = FIST.handle + half;                                                // wrap radius at the finger midline
+    const wc = (wMin + wMax) / 2;
+    // pass 2: wrap the fingers (not the thumb) around the handle axis (parallel to w, through u=k0, v=vm+R)
+    const N = new THREE.Vector3(), rot = new THREE.Quaternion();
+    const nrmTo = new THREE.Matrix3(), nrmBack = new THREE.Matrix3();
+    for (const r of recs) {
+      const g = r.m.geometry, pos = g.attributes.position, nor = g.attributes.normal;
+      if (r.u <= k0 || r.w < wMin - 0.012 || r.w > wMax + 0.012) continue;
+      // fade out at the edges of the finger band (the web to the thumb, the outside of the little finger)
+      const edge = Math.min(1, Math.max(0, (wMax + 0.012 - r.w) / 0.012), Math.max(0, (r.w - (wMin - 0.012)) / 0.012));
+      const s0 = r.u - k0, d = r.v - vm;
+      const th = Math.min(s0 / R, FIST.maxCurl);
+      const rr = Math.max(0.004, R - d);
+      const u2 = k0 + rr * Math.sin(th) + Math.max(0, s0 - th * R) * Math.cos(th);
+      const v2 = vm + R - rr * Math.cos(th) + Math.max(0, s0 - th * R) * Math.sin(th);
+      const a = (r.wh > 0.95 ? 1 : r.wh) * edge;
+      const uu = r.u + (u2 - r.u) * a, vv = r.v + (v2 - r.v) * a;
+      Q.copy(H.f).multiplyScalar(uu).addScaledVector(H.n, vv).addScaledVector(H.t, r.w).applyMatrix4(r.toMesh);
+      pos.setXYZ(r.i, Q.x, Q.y, Q.z);
+      if (nor) {
+        // normals turn with the finger: rotation by th·a about +w (u → v)
+        N.fromBufferAttribute(nor, r.i).transformDirection(r.toLocal);
+        rot.setFromAxisAngle(H.t.clone().cross(H.f).dot(H.n) > 0 ? H.t : H.t.clone().negate(), th * a);
+        // the axis sign is chosen so +u rotates toward +v
+        N.applyQuaternion(rot).transformDirection(r.toMesh);
+        nor.setXYZ(r.i, N.x, N.y, N.z);
+      }
+    }
+    dbg.wMin = wMin; dbg.wMax = wMax; dbg.partial = recs.filter((r) => r.u > k0 && r.wh < 0.95).length; dbg.half = half; dbg.curled = recs.filter((r) => r.u > k0 && r.w >= wMin - 0.006 && r.w <= wMax + 0.006).length; dbg.k0 = k0; dbg.R = R; dbg.vm = vm;
+    for (const m of meshes) { const g = m.geometry; g.attributes.position.needsUpdate = true; if (g.attributes.normal) g.attributes.normal.needsUpdate = true; g.computeBoundingSphere(); g.userData.fisted = true; }
+    // the handle: axis ∥ w through (k0, vm + R) at the middle of the hand's width
+    const centre = H.f.clone().multiplyScalar(k0).addScaledVector(H.n, vm + R).addScaledVector(H.t, wc);
+    root.userData.fist = { centre, f: H.f.clone(), n: H.n.clone(), t: H.t.clone(), R, half };
+  }
+  const FIST = { knuckle: 0.5, handle: 0.0135, maxCurl: 4.0 };
+
+  // Racket pose in hand-bone space: handle through the fist (axis ∥ thumb side, head out past the thumb, a slight
+  // diagonal toward the fingers), face parallel to the palm.
+  function gripFrame(srcRoot) {
+    const F = srcRoot.userData.fist; if (!F) return null;
+    const a = GRIP.tilt * Math.PI / 180;
+    const ry = F.t.clone().multiplyScalar(Math.cos(a)).addScaledVector(F.f, Math.sin(a)).normalize();
+    const rz = F.n.clone().addScaledVector(ry, -F.n.dot(ry)).normalize();
+    const rx = new THREE.Vector3().crossVectors(ry, rz).normalize();
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(rx, ry, rz));
+    return { pos: F.centre.clone(), q };
+  }
+  const GRIP = { tilt: 12 };
+
   function makeRealPlayer(team, name, isMe, variant) {
     const src = assets.chars[variant % assets.chars.length];
     const model = SkeletonUtils.clone(src.scene);
@@ -703,12 +834,17 @@ export function createScene(canvas, opts = {}) {
       const a = mixer.clipAction(assets.clips[k]); a.play(); a.setEffectiveWeight(k === 'idle' ? 1 : 0); acts[k] = a;
       a.time = Math.random() * assets.clips[k].duration;
     }
-    // paddle in hand: pivot at the grip
+    // paddle in the fist: a child of the hand bone, pivot at the middle of the handle
     const paddle = new THREE.Group();
     const pm = assets.paddle.clone(true);
-    const bb = new THREE.Box3().setFromObject(pm);
-    pm.position.set(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + (bb.max.y - bb.min.y) * 0.17), -(bb.min.z + bb.max.z) / 2);
-    paddle.add(pm); scene.add(paddle);
+    let bb = new THREE.Box3().setFromObject(pm);
+    const sz = bb.getSize(new THREE.Vector3());
+    if (sz.x < sz.z) { pm.rotation.y = Math.PI / 2; pm.updateMatrixWorld(true); bb = new THREE.Box3().setFromObject(pm); }  // face normal → local Z
+    pm.position.set(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + (bb.max.y - bb.min.y) * 0.1), -(bb.min.z + bb.max.z) / 2);
+    paddle.add(pm);
+    const grip = bones.RightHand ? gripFrame(src.scene) : null;
+    if (grip) { bones.RightHand.add(paddle); paddle.position.copy(grip.pos); paddle.quaternion.copy(grip.q); }
+    else scene.add(paddle);
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.35 }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; g.add(shadow);
     let ring = null;
@@ -745,13 +881,14 @@ export function createScene(canvas, opts = {}) {
     if (prep && prep.w > 0 && prep.dt !== undefined) {
       const n = strokeClipName(prep.kind, prep.side, prep.over), S = assets.strokes[n];
       if (!S) return null;
-      const lead = Math.min(S.contact, n === 'sv' ? 1.6 : 0.95);
+      const lead = Math.min(S.contact, n === 'sv' ? 0.6 : 0.95);
       if (prep.dt > lead) return null;
       return { n, S, t: S.contact - Math.max(0, prep.dt), w: Math.min(1, (lead - prep.dt) / 0.18) };
     }
     return null;
   }
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
+  const _cx = new THREE.Vector3(), _cy = new THREE.Vector3(), _cz = new THREE.Vector3(), _pq = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
   function poseRealPlayer(pm, st, dt) {
     const base = pm.team === 0 ? Math.PI : 0;
     const sp = st.speed || 0;
@@ -879,25 +1016,32 @@ export function createScene(canvas, opts = {}) {
       _v1.set(st.ball[0] - st.x, 0, st.ball[2] - st.z);
       if (_v1.lengthSq() > 0.04) { _v1.normalize(); const ang = Math.atan2(_fwd.x * _v1.z - _fwd.z * _v1.x, _fwd.dot(_v1)); twistBone(b.Neck || b.Head, -Math.max(-1.1, Math.min(1.1, ang)) * (st.mood < 0 ? 0 : 0.7)); }
     }
-    // racket: grip in the right hand, head along the stroke's racket direction
-    b.RightHand.getWorldPosition(_hand);
+    // racket lives in the fist; on procedural strokes the wrist turns it along the stroke's racket line
     pm.body.getWorldQuaternion(_bodyQ);
-    _y.set(-K.rd.x, K.rd.z, K.rd.y).normalize().applyQuaternion(_bodyQ);
-    if (wArm < 1) {
-      b.RightHand.getWorldPosition(_v1); b.RightForeArm.getWorldPosition(_v2); _v1.sub(_v2).normalize();
-      const handW = Math.max(pm.strokeW, pm.mocapLocoW || 0);
-      if (handW > 0.01 && pm.finger) { pm.finger.getWorldPosition(_v2); _v3.copy(_v2).sub(_hand).normalize(); _v1.multiplyScalar(0.55).addScaledVector(_v3, 0.85).normalize(); }
-      _y.lerp(_v1, Math.max((1 - wArm) * 0.5, handW)).normalize();
+    if (wArm > 0.01 && pm.paddle.parent === b.RightHand) {
+      _y.set(-K.rd.x, K.rd.z, K.rd.y).normalize().applyQuaternion(_bodyQ);          // desired handle → head
+      _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
+      _z.copy(_fwd).addScaledVector(_y, -_fwd.dot(_y));
+      if (_z.lengthSq() < 1e-4) _z.set(0, 1, 0).addScaledVector(_y, -_y.y);
+      _z.normalize();
+      pm.paddle.getWorldQuaternion(_pq);
+      _cy.set(0, 1, 0).applyQuaternion(_pq); _cz.set(0, 0, 1).applyQuaternion(_pq);
+      if (_cz.dot(_z) < 0) _z.negate();                                                // the face has two sides: take the nearer
+      _x.crossVectors(_y, _z).normalize(); _cx.crossVectors(_cy, _cz).normalize();
+      _qa.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+      _qb.setFromRotationMatrix(_m.makeBasis(_cx, _cy, _cz)).invert();
+      _qa.multiply(_qb);                                                               // world delta: current → desired
+      const ang = 2 * Math.acos(Math.min(1, Math.abs(_qa.w)));
+      const k = wArm * Math.min(1, 1.9 / Math.max(ang, 1e-3));                       // wrist + forearm roll limit
+      _qb.identity().slerp(_qa, k);
+      b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
+      b.RightHand.parent.getWorldQuaternion(_qa).invert();
+      b.RightHand.quaternion.copy(_qa.multiply(_pq));
+      b.RightHand.updateMatrixWorld(true);
     }
-    _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
-    _x.copy(_fwd).addScaledVector(_y, -_fwd.dot(_y));
-    if (_x.lengthSq() < 1e-4) _x.set(1, 0, 0).applyQuaternion(_bodyQ);
-    _x.normalize();
-    _z.crossVectors(_x, _y).normalize();
-    _m.makeBasis(_x, _y, _z);
-    pm.paddle.quaternion.setFromRotationMatrix(_m);
-    pm.paddle.position.copy(_hand).addScaledVector(_y, 0.035);
-    _v1.copy(pm.paddle.position).addScaledVector(_y, 0.16); _v2.copy(pm.paddle.position).addScaledVector(_y, 0.44);
+    pm.paddle.getWorldPosition(_hand); pm.paddle.getWorldQuaternion(_pq);
+    _y.set(0, 1, 0).applyQuaternion(_pq);
+    _v1.copy(_hand).addScaledVector(_y, 0.16); _v2.copy(_hand).addScaledVector(_y, 0.44);
     updateSwoosh(pm.swoosh, _v1, _v2, !!(sw && sw.p < 0.45 && sw.p > 0));
     if (pm.ring) pm.ring.material.opacity = 0.6 + Math.sin(performance.now() / 260) * 0.3;
   }
@@ -1177,7 +1321,8 @@ export function createScene(canvas, opts = {}) {
   }
 
   // cinematic cameras: match intro fly-over and replay angle
-  let introT = -1, introDur = 0, replayOn = false;
+  let introT = -1, introDur = 0, replayOn = false, dbgCam = null;
+  function debugCam(pos, look) { dbgCam = pos ? [new THREE.Vector3(...pos), new THREE.Vector3(...look)] : null; }
   const replayFocus = new THREE.Vector3();
   function intro(dur) { introT = 0; introDur = dur; }
   function setReplay(on, focus) { replayOn = on; if (focus) replayFocus.set(focus[0], 0.8, focus[2]); camReady = false; }
@@ -1218,7 +1363,7 @@ export function createScene(canvas, opts = {}) {
       const sc = (1 + r.t * 5) * r.size; r.m.scale.set(sc, sc, sc); r.m.material.opacity = (1 - r.t) * 0.4;
     }
     adOff += dt * 0.04; boards.forEach((t) => (t.offset.x = adOff)); ribbonTex.offset.x -= dt * 0.02;
-    const cine = cinematic(dt, tmpV, camLook);
+    const cine = dbgCam ? (tmpV.copy(dbgCam[0]), camLook.copy(dbgCam[1]), true) : cinematic(dt, tmpV, camLook);
     if (!cine) camTargets(tmpV, camLook);
     if (!camReady || cine) { camPos.copy(tmpV); camReady = true; } else camPos.lerp(tmpV, Math.min(1, dt * 3.5));
     shakeAmp *= Math.exp(-dt * 9); punch *= Math.exp(-dt * 6);
@@ -1229,7 +1374,7 @@ export function createScene(canvas, opts = {}) {
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }
 
-  return { renderer, scene, camera, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  return { renderer, scene, camera, debugCam, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

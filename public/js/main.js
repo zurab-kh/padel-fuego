@@ -45,6 +45,8 @@ let mySlot = 0;
 let pauseAccum = 0, pauseStart = 0;
 let players = [];          // per slot runtime
 let pendingLocal = null;   // client-predicted shot awaiting host
+let pendingServe = null;   // my serve: swipe taken, racket winding up (drop, bounce, strike)
+const SERVE_WINDUP = 0.6, BOT_SERVE_AT = 1.15;
 let fxCursor = 0;
 let lastRid = -1, lastMsgId = -1, lastPhase = '';
 let fuego = 0;
@@ -149,7 +151,7 @@ function hostUpdate(now) {
     if (now - G.phaseAt > 0.9) machineFeed(now);
   } else if (G.phase === 'serve') {
     const srv = G.slots[G.srv];
-    if (srv.k === 'bot' && now - G.phaseAt > 1.15) botServe(G.srv, now);
+    if (srv.k === 'bot' && now - G.phaseAt > BOT_SERVE_AT) botServe(G.srv, now);
   } else if (G.phase === 'rally' && traj && traj.outcome) {
     const end = traj.t0 + traj.outcome.t;
     if (now > end + (online ? 0.35 : 0.12)) resolvePoint(traj.outcome, now);
@@ -303,7 +305,7 @@ function onNewRally() {
   // players have walked there during the pause; snap only the remaining error
   players.forEach((p, i) => { p.x = p.tx = pos[i][0]; p.z = p.tz = pos[i][1]; p.vx *= 0.3; p.vz *= 0.3; p.swing = null; });
   moodTeam = -1;
-  traj = null; swipe = null; lastD = 1e9; botMem = {}; pendingLocal = null;
+  traj = null; swipe = null; lastD = 1e9; botMem = {}; pendingLocal = null; pendingServe = null;
   if (stats) stats.curRally = 0;
   scene.setBall([0, 0, 0], false);
 }
@@ -499,6 +501,12 @@ function updateMe(dt, now) {
   } else { const k = Math.min(1, 10 * dt); p.vx -= p.vx * k; p.vz -= p.vz * k; }
   p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t);
 
+  if (pendingServe && (!serving || pendingServe.rid !== G.rid)) pendingServe = null;
+  if (pendingServe && now >= pendingServe.at) {
+    const g = pendingServe.g; pendingServe = null;
+    const sh = makeShot({ kind: 'serve', p: serveHandPos(mySlot), team: t, aim: g.aim, power: g.power, q: 'good', serverX: p.x });
+    fireShot(sh, now);
+  }
   // closest pass of the incoming ball (for early / late timing)
   if (G.phase === 'rally' && traj) {
     if (cmin.s !== traj.shot.s) { cmin.s = traj.shot.s; cmin.d = 1e9; cmin.t = 0; }
@@ -509,9 +517,8 @@ function updateMe(dt, now) {
   if (swipe) {
     const age = localNow() - swipe.at;
     if (serving) {
-      const g = gesture(swipe);
-      const sh = makeShot({ kind: 'serve', p: serveHandPos(mySlot), team: t, aim: g.aim, power: g.power, q: 'good', serverX: p.x });
-      fireShot(sh, now); swipe = null;
+      if (!pendingServe) pendingServe = { g: gesture(swipe), at: now + SERVE_WINDUP, rid: G.rid };
+      swipe = null;
     } else if (G.phase === 'rally') {
       const ci = contactInfo(mySlot, now);
       if (ci && ci.d < 1.25) {
@@ -701,7 +708,12 @@ function updatePlayers(dt, now) {
 // Anticipation: blend into the backswing before contact (own player and host-run bots).
 function prepFor(i, now) {
   const p = players[i], t = slotTeam(i);
-  if (G.phase === 'serve' && G.srv === i) return { w: 0.35, side: 1, kind: 'serve', over: false, dt: 9 };
+  if (G.phase === 'serve' && G.srv === i) {
+    const at = serveAt(i);
+    if (at === null) return null;
+    const dt = at - now;
+    return dt < SERVE_WINDUP ? { w: 1, side: 1, kind: 'serve', over: false, dt: Math.max(0, dt) } : null;
+  }
   if (!ballComing(t, now)) return null;
   let dt, bx, by;
   let bz = null;
@@ -718,6 +730,12 @@ function prepFor(i, now) {
   return { w, side, over: by > 1.75, kind: near ? 'volley' : 'drive', dt, reach: bz !== null ? reachVec(i, bx, bz, by > 1.75 ? 0.4 : side) : null };
 }
 let lastTiming = null;
+// when the server's racket meets the ball (null while still waiting)
+function serveAt(i) {
+  if (i === mySlot) return pendingServe ? pendingServe.at : null;
+  if (G.slots[i] && G.slots[i].k === 'bot') return G.phaseAt + BOT_SERVE_AT;
+  return null;
+}
 let moodTeam = -1, moodUntil = 0;
 const ballTmp = [0, 0, 0], spinTmp = [0, 0, 0];
 let swipeNow = false;
@@ -727,7 +745,14 @@ function ballPos(now) {
     const s = G.srv; const p = players[s];
     if (!p) return [0, -5, 0];
     const t = slotTeam(s);
-    const h = 0.08 + Math.abs(Math.sin((now - G.phaseAt) * 3.2)) * 0.85;
+    let h = 0.08 + Math.abs(Math.sin((now - G.phaseAt) * 3.2)) * 0.85;
+    const at = serveAt(s);
+    if (at !== null && at - now < SERVE_WINDUP) {
+      // drop from the left hand at ~1.05 m, one bounce, met on the rise at 0.85 m (below the waist, as the rules ask)
+      const k = clamp(1 - (at - now) / SERVE_WINDUP, 0, 1);
+      const wy = k < 0.5 ? 0.06 + 0.99 * (1 - (k / 0.5) * (k / 0.5)) : 0.06 + 0.79 * Math.sin(((k - 0.5) / 0.5) * Math.PI / 2);
+      h = h + (wy - h) * Math.min(1, k * 5);
+    }
     ballTmp[0] = p.x + rightSign(t) * 0.32; ballTmp[1] = h; ballTmp[2] = p.z - teamSign(t) * 0.35;
     return ballTmp;
   }
