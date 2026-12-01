@@ -1576,7 +1576,7 @@ function setupInput() {
     if (e.pointerId === joy.id) {
       // the base stays where the thumb first landed; past the rim the knob just pins to the edge (full speed)
       let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
-      const d = Math.hypot(dx, dy), R = 52;
+      const d = Math.hypot(dx, dy), R = 52 * ((window.__pfFit && window.__pfFit.hk) || 1);
       if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
       joy.vx = dx / R; joy.vy = dy / R;
       $('knob').style.transform = `translate(${dx}px,${dy}px)`;
