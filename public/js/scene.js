@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -46,8 +47,8 @@ export function createScene(canvas, opts = {}) {
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
   // Lights
-  scene.add(new THREE.HemisphereLight(0x9ec4ff, 0x10142a, 0.45));
-  const sun = new THREE.DirectionalLight(0xfff6ea, 1.9);
+  scene.add(new THREE.HemisphereLight(0x9ec4ff, 0x0c1024, 0.32));
+  const sun = new THREE.DirectionalLight(0xfff3e4, 2.35);
   sun.position.set(4, 20, 7); sun.target.position.set(0, 0, 0);
   sun.castShadow = true;
   sun.shadow.camera.left = -8; sun.shadow.camera.right = 8; sun.shadow.camera.top = 13; sun.shadow.camera.bottom = -13;
@@ -107,12 +108,16 @@ export function createScene(canvas, opts = {}) {
   const court = new THREE.Group(); scene.add(court);
   const floorTex = canvasTex(1024, 2048, (g, W, H) => {
     const gr = g.createLinearGradient(0, 0, W, H);
-    gr.addColorStop(0, '#1452bd'); gr.addColorStop(0.5, '#1b63d8'); gr.addColorStop(1, '#1452bd');
+    gr.addColorStop(0, '#11469f'); gr.addColorStop(0.5, '#1653b8'); gr.addColorStop(1, '#11469f');
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
-    for (let k = 0; k < 16; k++) { g.fillStyle = k % 2 ? 'rgba(255,255,255,0.028)' : 'rgba(0,10,50,0.04)'; g.fillRect(0, k * H / 16, W, H / 16); }
-    for (let i = 0; i < 40000; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '0,10,60'},${Math.random() * 0.07})`; g.fillRect(Math.random() * W, Math.random() * H, 2, 3); }
+    for (let k = 0; k < 20; k++) { g.fillStyle = k % 2 ? 'rgba(255,255,255,0.022)' : 'rgba(0,10,50,0.035)'; g.fillRect(0, k * H / 20, W, H / 20); }
+    // worn, sandier patches where players live: behind the service lines and at the baselines
+    const wear = (cx, cy, rx, ry, a) => { const rg = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry)); rg.addColorStop(0, `rgba(170,190,225,${a})`); rg.addColorStop(1, 'rgba(170,190,225,0)'); g.save(); g.translate(cx, cy); g.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry)); g.translate(-cx, -cy); g.fillStyle = rg; g.fillRect(0, 0, W, H); g.restore(); };
+    for (const yy of [0.1, 0.9]) for (const xx of [0.3, 0.7]) wear(W * xx, H * yy, W * 0.22, H * 0.06, 0.13);
+    for (const yy of [0.33, 0.67]) for (const xx of [0.3, 0.7]) wear(W * xx, H * yy, W * 0.2, H * 0.05, 0.07);
+    for (let i = 0; i < 60000; i++) { const r = Math.random(); g.fillStyle = r < 0.45 ? `rgba(255,255,255,${Math.random() * 0.06})` : r < 0.9 ? `rgba(0,10,60,${Math.random() * 0.07})` : `rgba(210,200,170,${Math.random() * 0.1})`; g.fillRect(Math.random() * W, Math.random() * H, 1 + Math.random() * 2, 2 + Math.random() * 2); }
     const s = W / 10, Y = (z) => (z + 10) * s, X = (x) => (x + 5) * s;
-    g.strokeStyle = '#c9d3e6'; g.lineWidth = 10;
+    g.strokeStyle = '#d9e2f0'; g.lineWidth = 6;
     g.strokeRect(5, 5, W - 10, H - 10);
     g.beginPath();
     g.moveTo(0, Y(-C.SERVICE)); g.lineTo(W, Y(-C.SERVICE));
@@ -120,18 +125,49 @@ export function createScene(canvas, opts = {}) {
     g.moveTo(X(0), Y(-C.SERVICE)); g.lineTo(X(0), Y(C.SERVICE));
     g.stroke();
   });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 20), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.88, metalness: 0.0 }));
+  // fibre detail: a tiled height field of short grass blades + sand grains → normal & roughness maps
+  const turfN = (() => {
+    const N = 256, hgt = new Float32Array(N * N);
+    const add = (x, y, v) => { hgt[((y + N) % N) * N + ((x + N) % N)] += v; };
+    for (let i = 0; i < 5200; i++) {            // blades: short strokes, mostly along the play direction
+      let x = Math.random() * N, y = Math.random() * N; const a = Math.PI / 2 + (Math.random() - 0.5) * 1.1, l = 3 + Math.random() * 6, h = 0.5 + Math.random() * 0.5;
+      for (let k = 0; k < l; k++) { add(Math.round(x), Math.round(y), h * (1 - k / l * 0.4)); x += Math.cos(a); y += Math.sin(a); }
+    }
+    for (let i = 0; i < 9000; i++) add(Math.floor(Math.random() * N), Math.floor(Math.random() * N), -0.35 * Math.random()); // sand between the blades
+    const cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d'), im = g.createImageData(N, N);
+    const cvR = document.createElement('canvas'); cvR.width = cvR.height = N; const gR = cvR.getContext('2d'), imR = gR.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const hL = hgt[y * N + (x + N - 1) % N], hR = hgt[y * N + (x + 1) % N], hU = hgt[((y + N - 1) % N) * N + x], hD = hgt[((y + 1) % N) * N + x];
+      let nx = (hL - hR) * 1.4, ny = (hU - hD) * 1.4, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+      const o = (y * N + x) * 4;
+      im.data[o] = (nx * 0.5 + 0.5) * 255; im.data[o + 1] = (ny * 0.5 + 0.5) * 255; im.data[o + 2] = (nz * 0.5 + 0.5) * 255; im.data[o + 3] = 255;
+      const r = 200 + Math.max(-60, Math.min(50, -hgt[y * N + x] * 60));   // blade tips a touch glossier than the sand
+      imR.data[o] = imR.data[o + 1] = imR.data[o + 2] = r; imR.data[o + 3] = 255;
+    }
+    g.putImageData(im, 0, 0); gR.putImageData(imR, 0, 0);
+    const tn = new THREE.CanvasTexture(cv), tr = new THREE.CanvasTexture(cvR);
+    for (const t of [tn, tr]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(14, 28); t.anisotropy = 8; }
+    return { tn, tr };
+  })();
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 20), new THREE.MeshStandardMaterial({ map: floorTex, normalMap: turfN.tn, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: turfN.tr, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.6 }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; court.add(floor);
   const apron = new THREE.Mesh(new THREE.PlaneGeometry(15, 25.5), new THREE.MeshStandardMaterial({ color: 0x0d2560, roughness: 0.85 }));
   apron.rotation.x = -Math.PI / 2; apron.position.y = -0.012; apron.receiveShadow = true; court.add(apron);
 
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x151b2e, roughness: 0.35, metalness: 0.85 });
   // ---- Enclosure built from the same layout the physics uses (FIP stepped variant) ----
-  const glassMat2 = new THREE.MeshPhysicalMaterial({ color: 0xcfe9f2, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.14, envMapIntensity: 1.3, clearcoat: 1, clearcoatRoughness: 0.04, side: THREE.DoubleSide, depthWrite: false });
-  const glassEdge = new THREE.MeshStandardMaterial({ color: 0x8fb8a8, roughness: 0.2, transparent: true, opacity: 0.55 });
+  const glassMat2 = new THREE.MeshPhysicalMaterial({ color: 0xbfe6e0, metalness: 0, roughness: 0.02, transparent: true, opacity: 0.07, envMapIntensity: 0.55, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1, side: THREE.DoubleSide, depthWrite: false });
+  const glassEdge = new THREE.MeshStandardMaterial({ color: 0x7fd0b8, roughness: 0.15, transparent: true, opacity: 0.7, emissive: 0x0d3a30, emissiveIntensity: 0.6 });
   const steelF = new THREE.MeshStandardMaterial({ color: 0x1b2030, roughness: 0.45, metalness: 0.8 });
-  const wireMat = new THREE.LineBasicMaterial({ color: 0x5a6680, transparent: true, opacity: 0.75 });
-  const veilMat = new THREE.MeshBasicMaterial({ color: 0x1a2030, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false });
+  // one 10 cm cell of welded wire (4 mm rods): alpha = metal, mip-mapping averages it into a light veil at range
+  const wireTex = (() => {
+    const N = 64, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d');
+    g.clearRect(0, 0, N, N); g.fillStyle = '#ffffff';
+    const tw = 3; g.fillRect(0, 0, tw, N); g.fillRect(0, 0, N, tw);
+    g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(tw, 0, 1, N); g.fillRect(0, tw, N, 1);
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
   const fencePanels = [];
   // a panel is described in wall coordinates: along u (metres), up y; placed on a wall plane
   function place(obj, wall, u, y) {
@@ -154,12 +190,9 @@ export function createScene(canvas, opts = {}) {
   function meshPanel2(wall, u0, u1, y0, y1, parent) {
     const w = u1 - u0, h = y1 - y0, uc = (u0 + u1) / 2;
     const g = new THREE.Group();
-    const pts = [], sp = 0.1;
-    for (let k = 0; k <= Math.round(w / sp); k++) { const u = -w / 2 + k * (w / Math.round(w / sp)); pts.push(u, 0, 0, u, h, 0); }
-    for (let k = 0; k <= Math.round(h / sp); k++) { const y = k * (h / Math.round(h / sp)); pts.push(-w / 2, y, 0, w / 2, y, 0); }
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const wires = new THREE.LineSegments(geo, wireMat); g.add(wires);
-    const veil = new THREE.Mesh(new THREE.PlaneGeometry(w, h), veilMat); veil.position.y = h / 2; g.add(veil);
+    const wt = wireTex.clone(); wt.needsUpdate = true; wt.repeat.set(w / 0.1, h / 0.1);
+    const wires = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: wt, transparent: true, alphaTest: 0.02, roughness: 0.45, metalness: 0.75, color: 0x9aa6bd, side: THREE.DoubleSide, depthWrite: false }));
+    wires.position.y = h / 2; wires.renderOrder = 1; g.add(wires);
     for (const yy of [0.02, h - 0.02]) { const r = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, 0.04), steelF); r.position.y = yy; g.add(r); }
     const holder = new THREE.Group(); holder.add(g); g.position.y = 0;
     parent.add(place(holder, wall, uc, y0));
@@ -193,6 +226,33 @@ export function createScene(canvas, opts = {}) {
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, D1 - D0), steelF); lintel.position.set(xs * C.W, DH, Z((D0 + D1) / 2)); court.add(lintel);
     }
   }
+  // floodlight masts: 4 per court on the side fences, LED heads tilted into the court
+  const mastMat = new THREE.MeshStandardMaterial({ color: 0x20263a, roughness: 0.4, metalness: 0.85 });
+  const ledMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5.5, 5.4, 5.0), toneMapped: false });
+  const lampGlow = new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4e0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.22, fog: false });
+  for (const xs of [1, -1]) for (const zz of [-6, 6]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 6.2, 10), mastMat); pole.position.set(xs * (C.W + 0.12), 3.1, zz); pole.castShadow = true; court.add(pole);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.06), mastMat); arm.position.set(xs * (C.W - 0.2), 6.1, zz); court.add(arm);
+    const head = new THREE.Group(); head.position.set(xs * (C.W - 0.5), 6.0, zz);
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.1, 0.42), mastMat); head.add(housing);
+    const led = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.34), ledMat); led.rotation.x = Math.PI / 2; led.position.y = -0.052; head.add(led);
+    head.rotation.z = xs * 0.5; court.add(head);
+    const gl = new THREE.Sprite(lampGlow); gl.scale.set(0.75, 0.75, 1); gl.position.set(xs * (C.W - 0.52), 5.93, zz); court.add(gl);
+  }
+  // players' benches with towels and bottles, outside the side fences
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0x2a3150, roughness: 0.6, metalness: 0.3 });
+  for (const xs of [1, -1]) {
+    const bench = new THREE.Group(); bench.position.set(xs * 6.4, 0, 0);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 2.2), benchMat); seat.position.y = 0.45; seat.castShadow = true; bench.add(seat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.45, 2.2), benchMat); back.position.set(xs * 0.2, 0.72, 0); bench.add(back);
+    for (const zz of [-0.95, 0.95]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 0.05), benchMat); leg.position.set(0, 0.225, zz); bench.add(leg); }
+    [[0xff7a1a, -0.5], [0x22d3ff, 0.45]].forEach(([c, zz]) => {
+      const towel = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.03, 0.5), new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 })); towel.position.set(0, 0.49, zz); towel.rotation.y = 0.15; bench.add(towel);
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 10), new THREE.MeshPhysicalMaterial({ color: 0xbfe8ff, roughness: 0.1, transparent: true, opacity: 0.6 })); bottle.position.set(-xs * 0.32, 0.11, zz + 0.25); bench.add(bottle);
+    });
+    scene.add(bench);
+  }
+
   const _fp = new THREE.Vector3();
   function fenceHit(p, n, speed) {
     // find the mesh panel that took the ball and make it shiver
@@ -658,13 +718,18 @@ export function createScene(canvas, opts = {}) {
     const R = STROKES.ready;
     if (mood && !(sw && sw.p < 1)) { const k = lerpKey(R, mood > 0 ? STROKES.win : STROKES.lose, Math.min(1, Math.abs(mood))); k.active = true; return k; }
     if (sw && sw.p < 1) {
-      const [B, Cc, F] = strokeOf(sw.kind, sw.side), p = sw.p;
-      const k = p < 0.08 ? lerpKey(B, Cc, ease(p / 0.08)) : p < 0.45 ? lerpKey(Cc, F, easeIO((p - 0.08) / 0.37)) : lerpKey(F, R, easeIO((p - 0.45) / 0.55));
+      // the swing state starts AT contact: contact pose → follow-through → recover
+      const [, Cc, F] = strokeOf(sw.kind, sw.side), p = sw.p;
+      const k = p < 0.42 ? lerpKey(Cc, F, 1 - Math.pow(1 - p / 0.42, 2)) : lerpKey(F, R, easeIO((p - 0.42) / 0.58));
       k.active = true; return k;
     }
     if (prep && prep.w > 0) {
-      const [B] = strokeOf(prep.over ? 'smash' : prep.kind || 'drive', prep.side);
-      const k = lerpKey(R, B, easeIO(prep.w)); k.active = prep.w > 0.3; return k;
+      // before contact: ready → take-back, then the forward swing lands on the contact pose as the ball arrives
+      const [B, Cc] = strokeOf(prep.over ? 'smash' : prep.kind || 'drive', prep.side);
+      let k;
+      if (prep.dt !== undefined && prep.dt < 0.16) k = lerpKey(B, Cc, Math.pow(1 - Math.max(0, prep.dt) / 0.16, 1.6));
+      else k = lerpKey(R, B, easeIO(prep.w));
+      k.active = prep.w > 0.3; return k;
     }
     const k = lerpKey(R, R, 0); k.active = false; return k;
   }
@@ -845,7 +910,7 @@ export function createScene(canvas, opts = {}) {
     const grip = bones.RightHand ? gripFrame(src.scene) : null;
     if (grip) { bones.RightHand.add(paddle); paddle.position.copy(grip.pos); paddle.quaternion.copy(grip.q); }
     else scene.add(paddle);
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.35 }));
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.75), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.6 }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; g.add(shadow);
     let ring = null;
     if (isMe) {
@@ -888,6 +953,7 @@ export function createScene(canvas, opts = {}) {
     return null;
   }
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
+  const _leanAx = new THREE.Vector3(), _leanQ = new THREE.Quaternion(), _yawQ = new THREE.Quaternion(), _upAx = new THREE.Vector3(0, 1, 0);
   const _cx = new THREE.Vector3(), _cy = new THREE.Vector3(), _cz = new THREE.Vector3(), _pq = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
   function poseRealPlayer(pm, st, dt) {
     const base = pm.team === 0 ? Math.PI : 0;
@@ -917,7 +983,33 @@ export function createScene(canvas, opts = {}) {
     target *= 1 - pm.strokeW;
     let d = target - pm.yaw; pm.yaw += d * Math.min(1, dt * 9);
     pm.g.position.set(st.x, 0, st.z);
-    pm.body.rotation.y = base + pm.yaw;
+    // lean into acceleration (start, stop, cut) from the ankles; eased off while striking
+    if (dt > 1e-4) {
+      const vx = pm.px === undefined ? 0 : (st.x - pm.px) / dt, vz = pm.px === undefined ? 0 : (st.z - pm.pz) / dt;
+      const okV = Math.abs(vx) < 12 && Math.abs(vz) < 12;
+      if (okV && pm.pvx !== undefined) {
+        const ax = (vx - pm.pvx) / dt, az = (vz - pm.pvz) / dt, k = Math.min(1, dt * 6);
+        pm.ax = (pm.ax || 0) + (Math.max(-25, Math.min(25, ax)) - (pm.ax || 0)) * k;
+        pm.az = (pm.az || 0) + (Math.max(-25, Math.min(25, az)) - (pm.az || 0)) * k;
+      }
+      if (okV) { pm.pvx = vx; pm.pvz = vz; }
+      pm.px = st.x; pm.pz = st.z;
+    }
+    {
+      const sp2 = Math.hypot(pm.pvx || 0, pm.pvz || 0);
+      // tilt vector (world xz): toward the acceleration, plus a little into the direction of a fast run
+      let lx = (pm.ax || 0) * 0.012 + (sp2 > 0.5 ? (pm.pvx / sp2) * Math.min(0.06, sp2 * 0.012) : 0);
+      let lz = (pm.az || 0) * 0.012 + (sp2 > 0.5 ? (pm.pvz / sp2) * Math.min(0.06, sp2 * 0.012) : 0);
+      const lm = Math.hypot(lx, lz), cap = 0.2 * (1 - (pm.strokeW || 0) * 0.7) * (1 - (pm.celeW || 0));
+      if (lm > cap) { lx *= cap / lm; lz *= cap / lm; }
+      pm.lx = (pm.lx || 0) + (lx - (pm.lx || 0)) * Math.min(1, dt * 8);
+      pm.lz = (pm.lz || 0) + (lz - (pm.lz || 0)) * Math.min(1, dt * 8);
+      const ang = Math.hypot(pm.lx, pm.lz);
+      _leanAx.set(pm.lz, 0, -pm.lx); if (ang > 1e-4) _leanAx.normalize(); else _leanAx.set(1, 0, 0);
+      _leanQ.setFromAxisAngle(_leanAx, ang);
+      _yawQ.setFromAxisAngle(_upAx, base + pm.yaw);
+      pm.body.quaternion.copy(_leanQ).multiply(_yawQ);
+    }
     // locomotion blend: idle / walk / run / sprint (Meshy) + mocap ready, shuffle L/R, backpedal
     const W = { idle: 1 - smooth(0.25, 1.3, sp), walk: tri(sp, 0.4, 1.5, 2.8), run: tri(sp, 2.0, 3.6, 5.2), sprint: smooth(4.0, 5.6, sp) };
     const LW = {};
@@ -1258,6 +1350,16 @@ export function createScene(canvas, opts = {}) {
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.45, 1.6);
   composer.addPass(bloom);
+  const grade = new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, vig: { value: 0.32 }, sat: { value: 1.08 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float vig; uniform float sat; varying vec2 vUv;
+      void main(){ vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(0.2126,0.7152,0.0722));
+        c.rgb = mix(vec3(l), c.rgb, sat);
+        vec2 d = vUv - 0.5; float v = 1.0 - vig * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
+        gl_FragColor = vec4(c.rgb * v, c.a); }`,
+  });
+  composer.addPass(grade);
   composer.addPass(new OutputPass());
 
   // ---------- Camera (broadcast, follows own player) ----------
