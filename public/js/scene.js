@@ -43,6 +43,10 @@ export function createScene(canvas, opts = {}) {
   scene.background = new THREE.Color(0x03050d);
   scene.fog = new THREE.FogExp2(0x060a1c, 0.012);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 300);
+  if (/debug/.test(location.hash)) {   // hooks for the three.js devtools bridge (debug builds only)
+    window.__THREE_SCENE__ = scene; window.__THREE_RENDERER__ = renderer; window.__THREE_CAMERA__ = camera;
+    window.__THREEJS_DEVTOOLS_THREE__ = THREE;
+  }
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;

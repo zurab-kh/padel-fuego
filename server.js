@@ -5,6 +5,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
@@ -15,6 +16,9 @@ const TYPES = {
   '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
 };
 
+const GZIP = new Set(['.html', '.js', '.json', '.css', '.svg', '.webmanifest']);
+const gzCache = new Map();
+
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/healthz') { res.writeHead(200); return res.end('ok'); }
@@ -24,8 +28,25 @@ const server = http.createServer((req, res) => {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file).toLowerCase();
-    const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Content-Length': st.size };
+    const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Vary': 'Accept-Encoding' };
     headers['Cache-Control'] = ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=604800';
+    const etag = '"' + st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36) + '"';
+    headers.ETag = etag;
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    // text assets (scripts, animation & model JSON) go out gzipped; cached in memory per file version
+    if (GZIP.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      const key = file + '|' + etag;
+      const send = (buf) => { headers['Content-Encoding'] = 'gzip'; headers['Content-Length'] = buf.length; res.writeHead(200, headers); res.end(buf); };
+      if (gzCache.has(key)) return send(gzCache.get(key));
+      return fs.readFile(file, (e, raw) => {
+        if (e) { res.writeHead(500); return res.end(); }
+        zlib.gzip(raw, { level: 6 }, (ze, gz) => {
+          if (ze) { headers['Content-Length'] = raw.length; res.writeHead(200, headers); return res.end(raw); }
+          gzCache.set(key, gz); send(gz);
+        });
+      });
+    }
+    headers['Content-Length'] = st.size;
     res.writeHead(200, headers);
     fs.createReadStream(file).pipe(res);
   });

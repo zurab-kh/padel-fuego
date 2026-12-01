@@ -800,6 +800,7 @@ function renderBall(now) {
 
 // ---------------------------------------------------------------- networking
 function initRoom() {
+  if (/nonet/.test(location.hash)) { setOnlineAvail(false); return; }   // debug: no room socket (keeps devtools bridges alone)
   // Own server: WebSocket rooms. Inside Claude: the artifact `room` capability.
   const get = window.claude && typeof window.claude.use === 'function'
     ? window.claude.use('room')
@@ -1556,7 +1557,7 @@ function boot() {
 
   setupInput();
   initRoom();
-  if (location.hash === '#debug') window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; } };
+  if (/debug/.test(location.hash)) window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); };
   scene.loadAssets((f) => { if (bar) bar.style.width = Math.round(f * 100) + '%'; if (lt) lt.textContent = 'Загружаю игроков… ' + Math.round(f * 100) + '%'; })
