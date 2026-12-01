@@ -1607,6 +1607,12 @@ function setupInput() {
   };
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
+  // the screen rotated or resized mid-touch: finger coordinates no longer mean the same thing
+  addEventListener('pf-relayout', () => {
+    for (const k in sw) delete sw[k];
+    dragSwipe = null; trail = [];
+    if (joy.id !== null) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); }
+  });
   // swipe trail drawing
   const draw = () => {
     requestAnimationFrame(draw);

@@ -21,8 +21,14 @@ function insets() {
 
 export const fit = { k: 1, hk: 1, lay: 'port', form: 'phone' };
 
+// When the layout moves (rotation, resize), a tap aimed at the old layout must not press whatever button is
+// under the finger now: clicks whose touch began before the move, or that land right after it, are dropped.
+let layoutKey = '', layoutAt = -1e9, downAt = -1e9;
 function classify() {
   const w = innerWidth, h = innerHeight, ins = insets();
+  const key = String(w);   // width only: a rotation or window resize; the on-screen keyboard changes just the height
+  if (layoutKey && key !== layoutKey) { layoutAt = performance.now(); window.dispatchEvent(new Event('pf-relayout')); }
+  layoutKey = key;
   const uw = Math.max(1, w - ins.l - ins.r), uh = Math.max(1, h - ins.t - ins.b);
   const land = w > h * 1.12;
   const short = Math.min(w, h);
@@ -81,7 +87,27 @@ export function refit() {
   });
 }
 
+function guardInput() {
+  addEventListener('pointerdown', () => { downAt = performance.now(); }, { capture: true });
+  addEventListener('click', (e) => {
+    const now = performance.now();
+    if (downAt < layoutAt || now - layoutAt < 450) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, { capture: true });
+  // no pinch / double-tap zoom anywhere in the game (iOS ignores the viewport tag and touch-action for pinch)
+  const stop = (e) => e.preventDefault();
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, stop, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+  document.addEventListener('dblclick', stop, { passive: false });
+  addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+  // already zoomed somehow: snap back to 1x
+  const vp = document.querySelector('meta[name=viewport]');
+  if (window.visualViewport && vp) visualViewport.addEventListener('resize', () => {
+    if (visualViewport.scale > 1.01) { const c = vp.content; vp.content = c + ',minimum-scale=1'; setTimeout(() => { vp.content = c; }, 60); }
+  });
+}
+
 export function initFit() {
+  guardInput();
   classify();
   refit();
   addEventListener('resize', refit);
