@@ -17,7 +17,7 @@ const store = {
 };
 const S = {
   name: store.get('name', ''), mode: store.get('mode', '1v1'), diff: store.get('diff', 1), len: store.get('len', 4),
-  assist: store.get('assist2', false), lefty: store.get('lefty', false), sens: store.get('sens', 1), haptic: store.get('haptic', true), tut: store.get('tut1', false), gfx: store.get('gfx', window.matchMedia && matchMedia('(pointer:coarse)').matches ? 'mid' : 'high'), sound: store.get('sound', true), music: store.get('music', true),
+  lefty: store.get('lefty', false), sens: store.get('sens', 1), haptic: store.get('haptic', true), tut: store.get('tut1', false), gfx: store.get('gfx', window.matchMedia && matchMedia('(pointer:coarse)').matches ? 'mid' : 'high'), sound: store.get('sound', true), music: store.get('music', true),
 };
 
 const DIFF = [
@@ -536,7 +536,6 @@ function botHit(s, ci, now) {
 const joy = { id: null, ox: 0, oy: 0, vx: 0, vy: 0, active: false };
 const keys = {};
 
-let magnet = null;
 function updateMe(dt, now) {
   if (mySlot < 0 || !players[mySlot]) return;
   const p = players[mySlot], t = slotTeam(mySlot), ts = teamSign(t), rs = rightSign(t);
@@ -553,16 +552,10 @@ function updateMe(dt, now) {
     p.vx += (wx - p.vx) * k; p.vz += (wz - p.vz) * k;
   } else if (G.phase === 'point' && now - G.phaseAt > 0.9) {
     const sp = servePositions()[mySlot]; moveToward(p, sp[0], sp[1], 2.3, dt);
-  } else if (!S.assist && G.phase === 'rally' && ballComing(t, now) && designated(t, now) === mySlot && (magnet = getIC(mySlot, now, 4.6, 0.02)) && magnet.t - now < 0.75 && Math.hypot(magnet.x - p.x, magnet.z - p.z) < 1.5) {
-    moveToward(p, magnet.x, magnet.z, 4.6, dt); // last steps to the ball
-  } else if (S.assist && G.phase === 'rally') {
-    let target = basePos(mySlot);
-    if (ballComing(t, now) && designated(t, now) === mySlot) {
-      const ic = getIC(mySlot, now, 4.9, 0.05);
-      if (ic) target = [ic.x, ic.z];
-    }
-    moveToward(p, target[0], target[1], 4.9, dt);
-  } else { const k = Math.min(1, 10 * dt); p.vx -= p.vx * k; p.vz -= p.vz * k; }
+  } else {
+    // no auto-run, no footwork magnet: the player moves only when you move them
+    const k = Math.min(1, 10 * dt); p.vx -= p.vx * k; p.vz -= p.vz * k;
+  }
   const ox = p.x, oz = p.z;
   p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t, ox, oz);
 
@@ -615,20 +608,8 @@ function updateMe(dt, now) {
         p.swing = { t: now, kind: 'drive', side: 1 }; swipe = null; lastD = 1e9;
       }
     } else if (age > 0.5) swipe = null;
-  } else if (S.assist && G.phase === 'rally') {
-    // assist: a soft automatic block when the player didn't swipe, so rallies don't die on a missed swipe
-    const ci = contactInfo(mySlot, now);
-    if (ci && ci.d < 0.95) {
-      if (ci.d < 0.3 || ci.d > autoD + 0.004) {
-        const sel = selectShot({ len: 0, dx: 0, dy: 0, aim: 0, power: 0.3 }, ci);
-        players[mySlot].lastSide = ci.side;
-        const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim * 0.6, power: 0.25, q: ci.d < 0.6 ? 'good' : 'stretch' });
-        fireShot(sh, now); autoD = 1e9; showChip('АВТОБЛОК');
-      } else autoD = ci.d;
-    } else autoD = 1e9;
   }
 }
-let autoD = 1e9;
 const cmin = { s: -1, d: 1e9, t: 0 };
 function swipePreview(sw) {
   const len = Math.hypot(sw.dx, sw.dy), g = { len, speed: len / Math.max(sw.dur, 0.04), dx: sw.dx, dy: sw.dy };
@@ -1732,7 +1713,6 @@ function boot() {
   seg('diffSeg', S.diff, (v) => { S.diff = +v; store.set('diff', +v); });
   seg('lenSeg', S.len, (v) => { S.len = +v; store.set('len', +v); });
   seg('lobbyLen', S.len, (v) => { S.len = +v; store.set('len', +v); if (G && isHost) { G.len = +v; renderLobby(); } });
-  seg('assistSeg', S.assist ? 1 : 0, (v) => { S.assist = v === '1'; store.set('assist2', S.assist); });
   seg('gfxSeg', S.gfx, (v) => { S.gfx = v; store.set('gfx', v); scene.setQuality(v); });
   seg('musicSeg', S.music ? 1 : 0, (v) => { S.music = v === '1'; store.set('music', S.music); sound.setMusic(S.music); });
   const sndLbl = () => ($('sndLbl').textContent = 'Звук: ' + (S.sound ? 'вкл' : 'выкл'));
