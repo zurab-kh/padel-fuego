@@ -1,0 +1,89 @@
+// PADEL FUEGO server: serves the game and relays multiplayer "rooms" over WebSocket.
+// A room is a set of connected players; each one publishes a small presence object
+// that the server forwards to everyone else in the same room (host-authoritative game logic
+// runs in the host's browser).
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+
+const PORT = process.env.PORT || 3000;
+const ROOT = path.join(__dirname, 'public');
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
+  '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.mp3': 'audio/mpeg',
+  '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+};
+
+const server = http.createServer((req, res) => {
+  let url = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (url === '/healthz') { res.writeHead(200); return res.end('ok'); }
+  if (url.endsWith('/')) url += 'index.html';
+  const file = path.normalize(path.join(ROOT, url));
+  if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
+    const ext = path.extname(file).toLowerCase();
+    const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Content-Length': st.size };
+    headers['Cache-Control'] = ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=604800';
+    res.writeHead(200, headers);
+    fs.createReadStream(file).pipe(res);
+  });
+});
+
+// ---- rooms ----
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+const rooms = new Map();            // name -> Map(peerId -> ws)
+let nextId = 1;
+const ROOM_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
+
+function send(ws, msg) { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+function broadcast(room, msg, except) {
+  const m = rooms.get(room); if (!m) return;
+  const s = JSON.stringify(msg);
+  for (const [id, ws] of m) if (id !== except && ws.readyState === 1) ws.send(s);
+}
+function leave(ws, room) {
+  const m = rooms.get(room); if (!m || !m.has(ws.peer)) return;
+  m.delete(ws.peer); ws.rooms.delete(room);
+  if (!m.size) rooms.delete(room);
+  broadcast(room, { t: 'left', room, peer: ws.peer });
+}
+
+wss.on('connection', (ws) => {
+  ws.peer = 'p' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
+  ws.rooms = new Map();             // room -> presence
+  ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
+  send(ws, { t: 'hello', peer: ws.peer });
+  let budget = 60, last = Date.now();
+  ws.on('message', (raw) => {
+    // simple rate limit: ~60 msgs/s sustained
+    const now = Date.now(); budget = Math.min(120, budget + (now - last) * 0.06); last = now;
+    if (budget < 1) return; budget -= 1;
+    let msg; try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || typeof msg.room !== 'string' || !ROOM_RE.test(msg.room)) return;
+    const room = msg.room;
+    if (msg.t === 'join') {
+      if (ws.rooms.size >= 4 && !ws.rooms.has(room)) return send(ws, { t: 'error', room, code: 'limit_reached' });
+      let m = rooms.get(room); if (!m) rooms.set(room, (m = new Map()));
+      if (m.size >= 16 && !m.has(ws.peer)) return send(ws, { t: 'error', room, code: 'room_full' });
+      m.set(ws.peer, ws); if (!ws.rooms.has(room)) ws.rooms.set(room, {});
+      const peers = [];
+      for (const [id, other] of m) if (id !== ws.peer) peers.push({ peer: id, p: other.rooms.get(room) || {} });
+      send(ws, { t: 'joined', room, peers });
+      broadcast(room, { t: 'pres', room, peer: ws.peer, p: ws.rooms.get(room) }, ws.peer);
+    } else if (msg.t === 'pres') {
+      if (!ws.rooms.has(room) || typeof msg.p !== 'object' || msg.p === null) return;
+      ws.rooms.set(room, msg.p);
+      broadcast(room, { t: 'pres', room, peer: ws.peer, p: msg.p }, ws.peer);
+    } else if (msg.t === 'leave') leave(ws, room);
+  });
+  ws.on('close', () => { for (const room of [...ws.rooms.keys()]) leave(ws, room); });
+});
+
+setInterval(() => {
+  for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); }
+}, 20000);
+
+server.listen(PORT, () => console.log('Padel Fuego on :' + PORT));

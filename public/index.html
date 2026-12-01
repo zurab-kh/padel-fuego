@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#070B1A">
+<title>Padel Fuego</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#070B1A; --bg2:#0E1530; --panel:rgba(18,28,60,.62); --line:rgba(140,200,255,.18);
+  --text:#F2F6FF; --muted:#8C9BC4; --cyan:#22D3FF; --orange:#FF7A1A; --magenta:#FF2D8A; --gold:#FFD23F;
+  --fuego:linear-gradient(90deg,#FF2D8A,#FF7A1A,#FFD23F); --ball:#E8FF3A; --good:#3DFFA2; --bad:#FF4D5E;
+  --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:Rubik,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.disp{font-family:'Bebas Neue',Impact,sans-serif;letter-spacing:.01em}
+.skew{transform:skewX(-8deg)}
+.fuego-text{background:var(--fuego);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
+.glass{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.hidden{display:none!important}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+button:active{transform:scale(.96)}
+input{font:inherit}
+
+/* Screens */
+.screen{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;overflow-y:auto;touch-action:pan-y;
+  padding:calc(var(--sat) + 20px) 20px calc(var(--sab) + 22px)}
+.screen-inner{width:100%;max-width:440px;margin:0 auto;display:flex;flex-direction:column;flex:1;gap:16px}
+#menu{background:#04060f}
+#menu .art{position:absolute;inset:0;background:url(assets/keyart.jpg) center/cover no-repeat;z-index:-2}
+#menu .shade{position:absolute;inset:0;z-index:-1;background:linear-gradient(to top,var(--bg) 0%,rgba(7,11,26,.86) 38%,rgba(7,11,26,.15) 70%,rgba(7,11,26,.35) 100%)}
+.logo{text-align:center;line-height:.86;margin:2vh 0 0}
+.logo span{display:block;font-size:clamp(64px,19vw,96px);text-shadow:0 6px 30px rgba(0,0,0,.5)}
+.logo .fuego-text{filter:drop-shadow(0 0 18px rgba(255,45,138,.45))}
+.tag{text-align:center;color:var(--muted);font-size:13px;letter-spacing:.12em;text-transform:uppercase;margin-top:6px}
+.spacer{flex:1;min-height:12px}
+.card{border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.name-input{width:100%;background:rgba(14,21,48,.85);border:1px solid rgba(140,155,196,.3);border-radius:12px;padding:12px 14px;color:var(--text);font-weight:500;outline:none}
+.name-input:focus{border-color:var(--cyan)}
+.seg{display:flex;background:rgba(14,21,48,.85);border-radius:12px;padding:4px;gap:4px}
+.seg button{flex:1;padding:9px 4px;border-radius:9px;color:var(--muted);font-weight:700;font-size:14px;letter-spacing:.03em}
+.seg button.on{background:rgba(34,211,255,.18);color:var(--cyan)}
+.seg.small button{font-size:12px;padding:7px 4px}
+.seg.warm button.on{background:rgba(255,122,26,.18);color:var(--orange);box-shadow:inset 0 0 0 1px rgba(255,122,26,.5)}
+.lbl{font-size:11px;color:var(--muted);font-weight:700;letter-spacing:.1em;text-transform:uppercase;margin:0 2px -6px}
+.btn{width:100%;height:56px;border-radius:16px;font-weight:700;font-size:18px;letter-spacing:.04em;text-transform:uppercase;display:flex;align-items:center;justify-content:center;gap:10px;position:relative;overflow:hidden}
+.btn-primary{background:var(--fuego);color:#140a04;transform:skewX(-6deg);box-shadow:inset 0 0 12px rgba(255,255,255,.35),0 8px 30px rgba(255,45,138,.25)}
+.btn-primary>span{transform:skewX(6deg)}
+.btn-primary::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.45) 50%,transparent 70%);transform:translateX(-120%);animation:shimmer 3.2s infinite}
+@keyframes shimmer{0%,60%{transform:translateX(-120%)}100%{transform:translateX(120%)}}
+.btn-primary:active{transform:skewX(-6deg) scale(.96)}
+.btn-secondary{background:var(--panel);border:1px solid var(--cyan);color:var(--cyan);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.row{display:flex;gap:10px;align-items:center}
+.linkbtn{color:var(--muted);font-weight:500;font-size:14px;display:flex;align-items:center;gap:8px;padding:8px}
+.iconbtn{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.head{display:flex;align-items:center;gap:14px}
+.h1{font-size:38px;line-height:1}
+.sub{color:var(--muted);font-size:13px}
+.note{font-size:12.5px;color:var(--muted);line-height:1.45}
+.note b{color:var(--text)}
+
+/* Lobby */
+.code{font-size:56px;line-height:.9}
+.teams{display:flex;gap:12px}
+.team-col{flex:1;display:flex;flex-direction:column;gap:10px;min-width:0}
+.team-col h3{margin:0;text-align:center;font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+.seat{border-radius:20px;padding:12px 8px;min-height:118px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;position:relative;overflow:hidden}
+.seat::before{content:"";position:absolute;top:0;left:0;right:0;height:4px;background:var(--tc)}
+.seat.empty{border-style:dashed;border-color:rgba(255,255,255,.2)}
+.seat.empty::before{opacity:.25}
+.ava{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid var(--tc);background:color-mix(in srgb,var(--tc) 18%,transparent);color:var(--tc)}
+.seat .nm{font-weight:700;font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:3px 8px;border-radius:99px;background:rgba(255,255,255,.1);color:var(--muted)}
+.chip.me{background:var(--tc);color:var(--bg)}
+.sit{color:var(--cyan);font-weight:700;font-size:14px;padding:4px 10px}
+.rooms{display:flex;flex-direction:column;gap:8px}
+.room{border-radius:14px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.room .t{font-weight:700;font-size:14px}
+.room .s{font-size:12px;color:var(--muted)}
+.room button{background:rgba(34,211,255,.18);color:var(--cyan);padding:8px 12px;border-radius:10px;font-size:12px;font-weight:700;text-transform:uppercase}
+.joinrow{display:flex;gap:8px}
+.joinrow input{flex:1;text-transform:uppercase;letter-spacing:.3em;text-align:center;font-family:'Bebas Neue',sans-serif;font-size:26px;padding:8px}
+.joinrow .btn{width:auto;padding:0 18px;height:52px;font-size:15px}
+.status{font-size:13px;color:var(--muted);text-align:center;min-height:18px}
+.status.err{color:var(--bad)}
+
+/* How to */
+.how{display:flex;flex-direction:column;gap:10px}
+.how .it{border-radius:16px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
+.how .g{font-family:'Bebas Neue';font-size:26px;line-height:1;width:44px;flex:none;text-align:center}
+.how p{margin:0;font-size:13.5px;line-height:1.45;color:#cfd8f3}
+.how p b{color:var(--text)}
+
+/* Results */
+.res-title{font-size:72px;text-align:center;line-height:.9;margin-top:4vh}
+.res-score{font-size:90px;text-align:center;line-height:.9}
+.res-score .dash{color:var(--muted);font-size:64px;margin:0 10px}
+.stat{display:flex;justify-content:space-between;align-items:center;padding:12px 2px;border-bottom:1px solid rgba(255,255,255,.08)}
+.stat:last-child{border:0}
+.stat span:first-child{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:500}
+.stat span:last-child{font-weight:700;font-size:18px}
+
+/* HUD */
+#hud{position:fixed;inset:0;z-index:10;pointer-events:none}
+#touch{position:fixed;inset:0;z-index:9;touch-action:none}
+#swipeCv{position:fixed;inset:0;z-index:9;pointer-events:none}
+.top{position:absolute;top:calc(var(--sat) + 10px);left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start}
+.top .iconbtn{pointer-events:auto}
+.board{border-radius:18px;padding:7px 12px;min-width:176px;display:flex;flex-direction:column;gap:2px}
+.board .tr{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}
+.board .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.board .tn{flex:1;text-transform:uppercase;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board .gm{color:var(--muted);width:14px;text-align:right}
+.board .pt{font-family:'Bebas Neue';font-size:20px;width:30px;text-align:right;line-height:1}
+.board .srv{width:7px;height:7px;border-radius:50%;background:var(--ball);box-shadow:0 0 8px var(--ball);visibility:hidden}
+.board .srv.on{visibility:visible}
+.oro{margin-top:3px;font-size:9px;font-weight:700;letter-spacing:.12em;text-align:center;border-radius:99px;padding:2px 0;background:rgba(255,210,63,.18);color:var(--gold)}
+.netstat{font-size:10px;color:var(--muted);text-align:right;width:42px}
+#toast{position:absolute;left:0;right:0;top:30%;text-align:center;pointer-events:none}
+#toast .big{font-size:clamp(54px,16vw,92px);line-height:.9;display:inline-block;filter:drop-shadow(0 0 16px rgba(255,45,138,.5))}
+#toast .small{margin-top:8px;display:inline-block;font-weight:700;font-size:13px;letter-spacing:.1em;text-transform:uppercase;padding:5px 12px;border-radius:99px}
+.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{0%{transform:scale(1.6) skewX(-8deg);opacity:0}100%{transform:scale(1) skewX(-8deg);opacity:1}}
+#shotchip{position:absolute;left:50%;top:44%;transform:translateX(-50%);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);padding:5px 12px;border-radius:99px;opacity:0;transition:opacity .25s}
+#hint{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 14px);text-align:center;font-size:13px;font-weight:500;color:rgba(242,246,255,.8);text-shadow:0 1px 6px #000}
+#meter{position:absolute;right:16px;bottom:calc(var(--sab) + 44px);width:68px;height:68px}
+#meter svg{width:100%;height:100%;transform:rotate(-90deg)}
+#meter .fl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--orange)}
+#meter.full{animation:pulse .8s infinite alternate}
+#meter.full .fl{color:var(--gold)}
+@keyframes pulse{from{filter:drop-shadow(0 0 4px #ff7a1a)}to{filter:drop-shadow(0 0 18px #ff2d8a)}}
+#meter .lb{position:absolute;left:50%;top:100%;transform:translateX(-50%);font-size:9px;font-weight:700;letter-spacing:.12em;white-space:nowrap;margin-top:3px;color:var(--muted)}
+#meter.full .lb{color:var(--gold)}
+#joy{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);opacity:0;transition:opacity .15s}
+#joy.on{opacity:1}
+#knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.25);backdrop-filter:blur(6px)}
+#swipehelp{position:absolute;right:12px;bottom:calc(var(--sab) + 140px);font-size:10px;line-height:1.5;text-align:right;color:rgba(242,246,255,.55);font-weight:500}
+#swipehelp b{color:var(--cyan)}
+#flash{position:fixed;inset:0;z-index:11;pointer-events:none;background:radial-gradient(circle,rgba(255,210,63,.0) 40%,rgba(255,45,138,.35));opacity:0;transition:opacity .35s}
+#pause{z-index:30;background:rgba(4,6,15,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);justify-content:center}
+#loading{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px}
+#loading .bar{width:160px;height:4px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}
+#loading .bar i{display:block;height:100%;width:3%;background:var(--fuego);transition:width .2s}
+@keyframes load{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+.landscape-only #swipehelp{bottom:calc(var(--sab) + 120px)}
+@media (min-aspect-ratio: 1/1){
+  .screen-inner{max-width:520px}
+  .logo span{font-size:72px}
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="touch" class="hidden"></div>
+<canvas id="swipeCv"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="top">
+    <button class="iconbtn glass" id="pauseBtn" aria-label="Пауза"><svg class="i" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button>
+    <div class="board glass" id="board">
+      <div class="tr"><i class="dot" style="background:var(--orange)"></i><span class="tn" id="tn0">ОГОНЬ</span><i class="srv" id="sv0"></i><span class="gm" id="g0">0</span><span class="pt" id="p0">0</span></div>
+      <div class="tr"><i class="dot" style="background:var(--cyan)"></i><span class="tn" id="tn1">ЛЁД</span><i class="srv" id="sv1"></i><span class="gm" id="g1">0</span><span class="pt" id="p1">0</span></div>
+      <div class="oro hidden" id="oro">PUNTO DE ORO</div>
+    </div>
+    <div class="netstat" id="netstat"></div>
+  </div>
+  <div id="toast"></div>
+  <div id="shotchip" class="glass"></div>
+  <div id="joy"><div id="knob"></div></div>
+  <div id="swipehelp">свайп <b>вверх</b> — удар<br>коротко — <b>dejada</b><br>вниз — <b>globo</b><br>тап — авто</div>
+  <div id="meter"><svg viewBox="0 0 100 100"><defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FF2D8A"/><stop offset=".5" stop-color="#FF7A1A"/><stop offset="1" stop-color="#FFD23F"/></linearGradient></defs><circle cx="50" cy="50" r="43" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="10"/><circle id="meterArc" cx="50" cy="50" r="43" fill="none" stroke="url(#fg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="270" stroke-dashoffset="270"/></svg>
+    <div class="fl"><svg class="i" viewBox="0 0 24 24" style="width:26px;height:26px"><path d="M12 2c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5.5 1-8.5z"/></svg></div>
+    <div class="lb" id="meterLb">FUEGO</div>
+  </div>
+  <div id="hint"></div>
+</div>
+<div id="flash"></div>
+
+<!-- MENU -->
+<section class="screen" id="menu">
+  <div class="art"></div><div class="shade"></div>
+  <div class="screen-inner">
+    <h1 class="logo disp skew"><span>PADEL</span><span class="fuego-text">FUEGO</span></h1>
+    <div class="tag">аркадный падел · 1 на 1 · 2 на 2</div>
+    <div class="spacer"></div>
+    <div class="card glass">
+      <input class="name-input" id="nameIn" maxlength="14" placeholder="Твоё имя" autocomplete="off">
+      <div class="seg" id="modeSeg"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
+      <div class="seg small warm" id="diffSeg"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Норм</button><button data-v="2">Про</button></div>
+      <div class="seg small" id="lenSeg"><button data-v="2">До 2 геймов</button><button data-v="4" class="on">До 4</button><button data-v="6">До 6</button></div>
+    </div>
+    <button class="btn btn-primary" id="playBots"><span>Играть с ботами</span></button>
+    <button class="btn btn-secondary" id="playOnline"><span>Онлайн</span></button>
+    <div class="row" style="justify-content:space-between">
+      <button class="linkbtn" id="howBtn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>Как играть</button>
+      <button class="linkbtn" id="sndBtn"><svg class="i" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg><span id="sndLbl">Звук: вкл</span></button>
+    </div>
+  </div>
+</section>
+
+<!-- HOW TO -->
+<section class="screen hidden" id="howto" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">КАК ИГРАТЬ</div></div>
+    <div class="how">
+      <div class="it glass"><div class="g fuego-text">01</div><p><b>Левый палец — бег.</b> Джойстик появляется там, где коснёшься. Отпустил — игрок стоит. В паузе можно включить автобег к мячу и автоблок.</p></div>
+      <div class="it glass"><div class="g fuego-text">02</div><p><b>Правый палец — удар.</b> Свайп заранее: игрок ударит в лучший момент. Направление свайпа = направление удара, скорость свайпа = сила. Изгиб свайпа закручивает мяч.</p></div>
+      <div class="it glass"><div class="g fuego-text">03</div><p><b>Кольцо тайминга</b> сжимается вокруг игрока. Попал свайпом, когда оно <b style="color:var(--gold)">золотое</b>, — <b>PERFECT</b>: быстрее, точнее и копит шкалу FUEGO.</p></div>
+      <div class="it glass"><div class="g fuego-text">04</div><p><b>Удары:</b> вверх — драйв/смэш · коротко и медленно — <b>dejada</b> · вниз — <b>globo</b> (свечка за спину) · тап — авто (над головой — <b>bandeja</b>).</p></div>
+      <div class="it glass"><div class="g fuego-text">05</div><p><b>Стёкла в игре!</b> Мяч после отскока можно брать от задней и боковой стены. Сначала отскок на твоей стороне, потом стена — ок. В стекло соперника без отскока — аут.</p></div>
+      <div class="it glass"><div class="g fuego-text">06</div><p><b>FUEGO заполнен?</b> Смэш свайпом вверх над головой = <b>POR 3</b>: мяч отскакивает и вылетает за борт. Внизу — огненный драйв.</p></div>
+      <div class="it glass"><div class="g fuego-text">07</div><p><b>Счёт:</b> 15-30-40-гейм, при 40:40 — <b>punto de oro</b>, решающее очко. Подача снизу по диагонали в квадрат, две попытки.</p></div>
+    </div>
+    <button class="btn btn-secondary back" style="margin-top:4px"><span>Понятно</span></button>
+  </div>
+</section>
+
+<!-- ONLINE -->
+<section class="screen hidden" id="online" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">ОНЛАЙН</div><div class="sub" id="onlineSub">Подключение…</div></div></div>
+    <div class="note glass card" id="onlineNote">Создай комнату и отправь другу ссылку или 4-значный код. Режим — <b id="onlineMode">1 на 1</b> (меняется в меню).</div>
+    <button class="btn btn-primary" id="createRoom" disabled><span>Создать комнату</span></button>
+    <div class="lbl">Войти по коду</div>
+    <div class="joinrow"><input class="name-input" id="codeIn" maxlength="4" placeholder="КОД" autocomplete="off"><button class="btn btn-secondary" id="joinBtn" disabled><span>Войти</span></button></div>
+    <div class="status" id="onlineStatus"></div>
+    <div class="lbl">Открытые комнаты</div>
+    <div class="rooms" id="rooms"><div class="note">Пока пусто — создай свою.</div></div>
+  </div>
+</section>
+
+<!-- LOBBY -->
+<section class="screen hidden" id="lobby" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass" id="lobbyBack"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+      <div style="flex:1"><div class="row"><div class="code disp skew" id="lobbyCode">----</div></div><div class="sub" id="lobbySub">Позови друзей — пусть введут код</div></div></div>
+    <button class="btn btn-secondary" id="shareBtn"><span>Пригласить по ссылке</span></button>
+    <div class="teams" id="teams"></div>
+    <div class="seg small" id="lobbyLen"><button data-v="2">До 2 геймов</button><button data-v="4" class="on">До 4</button><button data-v="6">До 6</button></div>
+    <div class="status" id="lobbyStatus"></div>
+    <div class="spacer"></div>
+    <button class="btn btn-primary" id="startBtn"><span>Старт матча</span></button>
+  </div>
+</section>
+
+<!-- RESULTS -->
+<section class="screen hidden" id="results" style="background:radial-gradient(circle at 50% 20%,#1b1440,var(--bg) 70%)">
+  <div class="screen-inner">
+    <div class="res-title disp skew fuego-text" id="resTitle">ПОБЕДА!</div>
+    <div class="res-score disp skew" id="resScore">4<span class="dash">–</span>2</div>
+    <div class="card glass" id="resStats"></div>
+    <div class="spacer"></div>
+    <div class="status" id="resStatus"></div>
+    <button class="btn btn-primary" id="rematchBtn"><span>Реванш</span></button>
+    <button class="btn btn-secondary" id="toMenuBtn" style="color:var(--text);border-color:rgba(255,255,255,.3)"><span>В меню</span></button>
+  </div>
+</section>
+
+<!-- PAUSE -->
+<section class="screen hidden" id="pause">
+  <div class="screen-inner" style="flex:0;gap:12px">
+    <div class="h1 disp skew" style="text-align:center;font-size:56px">ПАУЗА</div>
+    <div class="note" style="text-align:center" id="pauseNote"></div>
+    <div class="seg" id="assistSeg"><button data-v="1">Автобег и автоблок: вкл</button><button data-v="0" class="on">Выкл</button></div>
+    <div class="seg" id="gfxSeg"><button data-v="high" class="on">Графика: макс</button><button data-v="mid">Баланс</button><button data-v="low">Эконом</button></div>
+    <div class="seg" id="musicSeg"><button data-v="1" class="on">Музыка: вкл</button><button data-v="0">Музыка: выкл</button></div>
+    <button class="btn btn-primary" id="resumeBtn"><span>Продолжить</span></button>
+    <button class="btn btn-secondary" id="quitBtn" style="color:var(--text);border-color:rgba(255,255,255,.3)"><span>Выйти в меню</span></button>
+  </div>
+</section>
+
+<div id="loading"><div class="disp skew" style="font-size:48px">PADEL <span class="fuego-text">FUEGO</span></div><div class="bar"><i id="loadBar"></i></div><div class="sub" id="loadText">Загрузка…</div></div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
