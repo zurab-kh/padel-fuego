@@ -737,10 +737,12 @@ export function createScene(canvas, opts = {}) {
       { hand: V(0.22, 0.25, 2.12), rd: V(0.05, 0.4, 0.92), lhand: V(-0.35, 0.1, 1.3), pole: V(0.8, 0, 0.3), tw: 0 },
       { hand: V(-0.25, 0.38, 0.95), rd: V(-0.35, 0.45, -0.8), lhand: V(-0.4, -0.1, 0.95), pole: V(0.3, -0.4, -0.6), tw: -0.6 },
     ],
+    // underhand serve: take-back beside the right hip (never across the back), contact in front at hip height,
+    // short follow-through forward to chest height
     sv: [
-      { hand: V(0.38, -0.35, 0.62), rd: V(0.15, -0.6, -0.75), lhand: V(-0.05, 0.42, 1.0), pole: V(0.5, -0.4, -0.7), tw: 0.5 },
+      { hand: V(0.52, -0.16, 0.74), rd: V(0.4, -0.4, -0.82), lhand: V(0.02, 0.42, 1.0), pole: V(0.7, -0.2, -0.7), tw: 0.22 },
       { hand: V(0.3, 0.3, 0.78), rd: V(0.3, 0.85, -0.2), lhand: V(-0.3, 0.1, 1.0), pole: V(0.4, -0.3, -0.8), tw: 0 },
-      { hand: V(-0.02, 0.45, 1.42), rd: V(-0.1, 0.4, 0.9), lhand: V(-0.35, -0.05, 0.95), pole: V(0.3, -0.5, -0.7), tw: -0.4 },
+      { hand: V(0.14, 0.52, 1.18), rd: V(0.1, 0.55, 0.83), lhand: V(-0.3, 0.15, 1.0), pole: V(0.5, -0.4, -0.75), tw: -0.22 },
     ],
     lb: [
       { hand: V(0.52, -0.3, 0.82), rd: V(0.3, -0.55, -0.45), lhand: V(-0.2, 0.45, 1.1), pole: V(0.6, -0.4, -0.6), tw: 0.7 },
@@ -952,7 +954,7 @@ export function createScene(canvas, opts = {}) {
     const model = SkeletonUtils.clone(src.scene);
     const g = new THREE.Group(); const body = new THREE.Group(); g.add(body); body.add(model);
     const bones = {};
-    model.traverse((o) => { if (o.isBone) { const m = o.name.match(/(Hips|Spine1|Spine2|Spine|Neck|Head|RightArm|RightForeArm|RightHand|LeftArm|LeftForeArm|LeftHand)$/); if (m && !bones[m[1]]) bones[m[1]] = o; } });
+    model.traverse((o) => { if (o.isBone) { const m = o.name.match(/(Hips|Spine1|Spine2|Spine|Neck|Head|RightArm|RightForeArm|RightHand|LeftArm|LeftForeArm|LeftHand|LeftUpLeg|LeftLeg|LeftFoot|RightUpLeg|RightLeg|RightFoot)$/); if (m && !bones[m[1]]) bones[m[1]] = o; } });
     const mixer = new THREE.AnimationMixer(model);
     const acts = {};
     for (const k of ['idle', 'walk', 'run', 'sprint']) {
@@ -997,11 +999,11 @@ export function createScene(canvas, opts = {}) {
     const has = (n) => !!assets.strokes[n];
     if ((kind === 'bandeja' || kind === 'vibora') && has('bd')) return 'bd';
     if (over || kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return has('oh') ? 'oh' : 'bd';
-    if (kind === 'serve') return 'sv';
+    if (kind === 'serve') return 'svp';   // procedural underhand serve (the mocap cut turned the body away and hid the racket behind the back)
     if (kind === 'slice') return 'sl';   // no mocap cut yet: the procedural high-to-low swing
     if (side < 0) return 'bh';
     if (kind === 'lob' && has('lb')) return 'lb';
-    if (kind === 'volley' || kind === 'drop') return 'vo';
+    if (kind === 'volley' || kind === 'drop' || kind === 'chiquita') return 'vo';
     return 'fh';
   }
   // Which mocap stroke to show and at what clip time, so the clip's contact frame lands on the real contact.
@@ -1025,6 +1027,7 @@ export function createScene(canvas, opts = {}) {
   }
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
   const _upW = new THREE.Vector3(0, 1, 0);
+  const _fl = new THREE.Vector3(), _fr = new THREE.Vector3(), _hw = new THREE.Vector3(), _knee = new THREE.Vector3();
   const _leanAx = new THREE.Vector3(), _leanQ = new THREE.Quaternion(), _yawQ = new THREE.Quaternion(), _upAx = new THREE.Vector3(0, 1, 0);
   const _cx = new THREE.Vector3(), _cy = new THREE.Vector3(), _cz = new THREE.Vector3(), _pq = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
   function poseRealPlayer(pm, st, dt) {
@@ -1151,6 +1154,8 @@ export function createScene(canvas, opts = {}) {
       if (pm.stT[n] !== undefined) a.time = Math.min(assets.strokes[n].clip.duration - 0.01, Math.max(0, pm.stT[n]));
       a.setEffectiveWeight(w);
     }
+    // undo last frame's crouch (hips + leg IK) before the clips play: bones no clip rewrites must not accumulate it
+    if (pm.hipsPre && pm.bones.Hips) { pm.bones.Hips.position.copy(pm.hipsPre); for (const [bn, q] of pm.legPre) bn.quaternion.copy(q); pm.hipsPre = null; }
     pm.mixer.update(dt);
     // smash hop
     let hopT = 0;
@@ -1166,6 +1171,29 @@ export function createScene(canvas, opts = {}) {
     pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * Math.min(1, dt * 18);
     pm.body.position.x = pm.reachX; pm.body.position.z = pm.reachZ;
     pm.model.updateMatrixWorld(true);
+
+    // ---- knees: get down to a low ball (hips drop, two-bone leg IK keeps both feet planted) ----
+    {
+      let cr = 0;
+      const lowK = (h) => (h === undefined ? 0 : clamp01((0.8 - h) / 0.55));
+      if (sw && sw.p < 1 && !sw.over) cr = lowK(sw.h) * (sw.p < 0.5 ? 1 : 1 - (sw.p - 0.5) / 0.5);
+      else if (prep && prep.w > 0 && !prep.over) cr = lowK(prep.h) * prep.w;
+      if (prep && prep.kind === 'serve') cr = Math.max(cr, 0.35 * prep.w);
+      cr = Math.max(cr, (st.split > 0 && st.split < 1 ? Math.sin(st.split * Math.PI) * 0.25 : 0)); // split-step landing
+      pm.crouch = (pm.crouch || 0) + (cr * 0.125 - (pm.crouch || 0)) * Math.min(1, dt * 10);
+      const bb = pm.bones;
+      if (pm.crouch > 0.004 && bb.Hips && bb.LeftUpLeg && bb.LeftLeg && bb.LeftFoot && bb.RightUpLeg && bb.RightLeg && bb.RightFoot) {
+        pm.hipsPre = bb.Hips.position.clone();
+        pm.legPre = [bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, bb.RightUpLeg, bb.RightLeg, bb.RightFoot].map((bn) => [bn, bn.quaternion.clone()]);
+        bb.LeftFoot.getWorldPosition(_fl); bb.RightFoot.getWorldPosition(_fr);
+        bb.Hips.getWorldPosition(_hw); _hw.y -= pm.crouch;
+        bb.Hips.parent.worldToLocal(_hw); bb.Hips.position.copy(_hw); bb.Hips.updateMatrixWorld(true);
+        pm.body.getWorldQuaternion(_bodyQ); _knee.set(0, 0, 1).applyQuaternion(_bodyQ);
+        solveArm(bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, _fl, _knee, 1);
+        solveArm(bb.RightUpLeg, bb.RightLeg, bb.RightFoot, _fr, _knee, 1);
+        pm.model.updateMatrixWorld(true);
+      }
+    }
 
     // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
     const b = pm.bones;
@@ -1469,6 +1497,20 @@ export function createScene(canvas, opts = {}) {
   }
   const timing = flatRing(0xffffff);
   const goldC = new THREE.Color(0xffd23f), whiteC = new THREE.Color(0xdfe8ff);
+  // the service box the serve must land in: a soft pulsing panel on the turf while it's our serve
+  const svBox = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x22d3ff, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+  svBox.rotation.x = -Math.PI / 2; svBox.position.y = 0.013; svBox.visible = false; scene.add(svBox);
+  const svEdge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, toneMapped: false }));
+  svBox.add(svEdge);
+  function setServeBox(bx, zs, color) {
+    if (bx === null) { svBox.visible = false; return; }
+    svBox.visible = true; svBox.material.color.setHex(color);
+    svBox.scale.set(C.W - 0.1, C.SERVICE - 0.1, 1);
+    svBox.position.set(bx * C.W / 2, 0.013, zs * C.SERVICE / 2);
+    const pulse = Math.sin(performance.now() / 320);
+    svBox.material.opacity = 0.2 + 0.07 * pulse;
+    svEdge.material.color.setHex(color); svEdge.material.opacity = 0.65 + 0.25 * pulse;
+  }
   function setLanding(p, color) {
     if (!p) { landing.visible = false; return; }
     landing.visible = true; landing.position.set(p[0], 0.02, p[2]);
@@ -1498,6 +1540,7 @@ export function createScene(canvas, opts = {}) {
   let camReady = false;
   // adaptive resolution: the render scale follows the measured frame rate
   let prMax = 2, prScale = 1, fpsEma = 60, fpsT = 0;
+  const CAMW = { fov: 6, dy: -0.3, dz: -1.0, lz: 0.6 };   // wide-landscape camera trim (see camTargets / resize)
   function applyQuality() {
     const dpr = window.devicePixelRatio || 1;
     prMax = quality === 'high' ? Math.min(dpr, 2) : Math.min(dpr, 1.25);
@@ -1517,7 +1560,9 @@ export function createScene(canvas, opts = {}) {
     composer.setSize(w, h);
     bloom.resolution.set(size.x / 4, size.y / 4);
     camera.aspect = w / h;
-    camera.fov = camera.aspect < 1 ? 62 : 48;
+    // wide phone landscape: a narrower vertical angle and a lower aim fill the width with the court instead of sky
+    const wide = clamp01((camera.aspect - 1.5) / 0.7);
+    camera.fov = camera.aspect < 1 ? 62 : 48 - wide * CAMW.fov;
     camera.updateProjectionMatrix();
   }
   function camTargets(out, look) {
@@ -1528,8 +1573,9 @@ export function createScene(canvas, opts = {}) {
       out.set(fx * 0.62, 6.0 - (1 - depthK) * 0.6, s * (15.0 - (1 - depthK) * 2.0));
       look.set(fx * 0.5, 0.7, -s * 1.4);
     } else {
-      out.set(fx * 0.35, 5.6, s * (16.5 - (1 - depthK) * 1.5));
-      look.set(fx * 0.25, 0.6, -s * 1.2);
+      const wide = clamp01((camera.aspect - 1.5) / 0.7);
+      out.set(fx * 0.35, 5.6 - wide * CAMW.dy, s * (16.5 - (1 - depthK) * 1.5 - wide * CAMW.dz));
+      look.set(fx * 0.25, 0.6, s * (-1.2 + wide * CAMW.lz));
     }
   }
   function setView(team) { viewTeam = team; camReady = false; const s = teamSign(team); ends[s].visible = false; ends[-s].visible = true; }
@@ -1651,7 +1697,7 @@ export function createScene(canvas, opts = {}) {
     if (o.shadows !== undefined) renderer.shadowMap.enabled = o.shadows;
     if (o.pr !== undefined) { renderer.setPixelRatio(o.pr); resize(); }
   }
-  return { renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  return { setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

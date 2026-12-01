@@ -345,11 +345,11 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
  * kind: serve | drive | volley | lob | drop | smash | bandeja | vibora | por3
  * aim: -1..1 (player's right is +), power 0..1, q: 'perfect'|'good'|'stretch'
  */
-export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0 }) {
+export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', inSpd = 0 }) {
   const ts = teamSign(team), rs = rightSign(team);
   const opp = -ts; // opponent z sign
   const by = p[1];
-  const ground = kind === 'drive' || kind === 'volley' || kind === 'slice';
+  const ground = kind === 'drive' || kind === 'volley' || kind === 'slice' || kind === 'bajada' || kind === 'chiquita';
   // contact height: a ball at the shoelaces can only be lifted; a ball at chest height can be attacked
   const low = ground && by < 0.5, high = ground && by > 1.1 && by < 1.8;
   let pw = q === 'perfect' ? Math.min(1, power + 0.12) : q === 'stretch' ? power * 0.72 : power;
@@ -361,11 +361,17 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   if (low && q !== 'perfect') err *= 1.3;
   if (kind === 'drop' || kind === 'bandeja') err *= 0.75;
   if (kind === 'lob') err *= 0.72;
+  if (kind === 'volley' && q !== 'perfect') err *= 1 + Math.max(0, inSpd - 18) * 0.045;   // a hard ball on the volley is harder to control
+  if (kind === 'bajada') err *= 0.85;   // off the glass the ball sits up: a clean, readable contact
+  if (kind === 'chiquita') err *= 0.8;
+  if (kind === 'serve') err *= stype === 'kick' ? 0.75 : stype === 'slice' ? 0.9 : 1;
   const g = () => (rnd() + rnd() - 1) * 1.25; // triangular -1.25..1.25, small errors far more likely than big ones
   const jx = g() * err, jz = g() * err;
   let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
   let sv = 0, bx = 0;
-  const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0, slice: -2.4 };
+  const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0, slice: -2.4, bajada: 1.4, chiquita: 1.0 };
+  // pace off the opponent's ball: a firm racket returns part of the incoming speed (blocks and counters)
+  const pace = clamp((inSpd - 14) * (kind === 'volley' ? 0.3 : 0.2), 0, 4.5);
   let tp = (TOP[kind] ?? 0) + (fx === 'fire' ? 0.8 : 0);
   if (kind === 'drive') tp += pw * 0.6;   // a full swing brushes up: more pace, more dip
   if (low) tp += 0.5;
@@ -377,13 +383,17 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       tx = bx * clamp(2.5 + off * 2.6, 0.15, 5.4) + jx * 0.35;
       depth = 3.4 + pw * 3.2 + jz * 0.36;
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
-      T = dist / (12.5 + pw * 7);
-      clear = 0.1; sv = 1; sp = 0;
+      // three serves: flat (pace), cortado (backspin and slice: skids low, curls away), liftado (topspin: kicks
+      // high and deep toward the glass)
+      if (stype === 'slice') { tp = -2.2; depth = 3.6 + pw * 2.6 + jz * 0.3; T = dist / (11 + pw * 5); clear = 0.08; sp = 2.2 * bx; }
+      else if (stype === 'kick') { tp = 1.7; depth = 4.6 + pw * 2.0 + jz * 0.3; T = Math.hypot(tx - p[0], depth * opp - p[2]) / (9.5 + pw * 5); clear = 0.42; sp = 0; }
+      else { tp = -0.3; depth = 3.6 + pw * 3.2 + jz * (0.3 + pw * 0.45); T = dist / (13.5 + pw * 8); clear = 0.1 - pw * 0.04; sp = 0; }   // all pace, more risk
+      sv = 1;
       break;
     }
     case 'drive': case 'volley': {
       depth = kind === 'volley' ? 5 + pw * 3 : 6.6 + pw * 2.8;
-      const spd = (kind === 'volley' ? 10.5 : 13) + pw * (kind === 'volley' ? 6 : 8.5) + (fx === 'fire' ? 7 : 0);
+      const spd = (kind === 'volley' ? 10.5 : 13) + pw * (kind === 'volley' ? 6 : 8.5) + (fx === 'fire' ? 7 : 0) + pace;
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
       T = Math.max(0.42, dist / spd);
       clear = (low ? 0.3 : 0.16) - pw * 0.08;
@@ -392,10 +402,27 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     case 'slice': {
       // cortado: heavy backspin, flat and low over the net; skids on the turf and dies off the glass
       depth = 6.4 + pw * 2.4;
-      const spd = 11 + pw * 6;
+      const spd = 11 + pw * 6 + pace * 0.6;
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
       T = Math.max(0.5, dist / spd);
       clear = low ? 0.26 : 0.12;
+      break;
+    }
+    case 'bajada': {
+      // bajada de pared: the ball came off the back glass and sits up — step in and attack it down the court
+      depth = 7.0 + pw * 2.3;
+      const spd = 15.5 + pw * 9 + (fx === 'fire' ? 7 : 0) + pace * 0.5;
+      const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
+      T = Math.max(0.38, dist / spd);
+      clear = 0.14 - pw * 0.05;
+      break;
+    }
+    case 'chiquita': {
+      // chiquita: a soft, dipping ball from the back that dies at the feet of the net players
+      depth = 3.0 + pw * 1.7;
+      const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
+      T = Math.max(0.55, dist / (8.5 + pw * 3));
+      clear = 0.1;
       break;
     }
     case 'lob':
@@ -430,7 +457,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     const dAng = k * k * k * (q === 'stretch' ? 0.15 : 0.075) * (0.3 + pw) * (low ? 1.7 : 1);
     v[1] -= Math.hypot(v[0], v[2]) * dAng;
   }
-  return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, fx, sv, bx, sd: 1 + Math.floor(Math.random() * 99998) };
+  return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(Math.random() * 99998) };
 }
 
 /**
