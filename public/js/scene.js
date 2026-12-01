@@ -471,7 +471,7 @@ export function createScene(canvas, opts = {}) {
   }
 
   // ---------- Realistic rigged players (Meshy models, Mixamo skeleton) ----------
-  const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {} };
+  const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {}, loco: {}, cele: null };
   const loadingManager = new THREE.LoadingManager();
   function loadAssets(onProgress) {
     const loader = new GLTFLoader(loadingManager);
@@ -541,10 +541,15 @@ export function createScene(canvas, opts = {}) {
         assets.paddle.traverse((o) => { if (o.isMesh) { o.castShadow = true; const m = o.material; m.envMapIntensity = 1.2; } });
         assets.ok = true;
         // motion-captured strokes (video → MediaPipe → Mixamo skeleton); optional
-        return Promise.all(['fh', 'oh', 'sv', 'vo'].map((n) => fetch('assets/anims/stroke_' + n + '.json')
-          .then((r) => (r.ok ? r.json() : null))
-          .then((j) => { if (j) assets.strokes[n] = { clip: THREE.AnimationClip.parse(j), contact: (j.userData && j.userData.contact) || 2 }; })
-          .catch(() => {})));
+        return fetch('assets/anims/manifest.json').then((r) => (r.ok ? r.json() : { strokes: ['fh', 'oh', 'sv', 'vo'], loco: [], cele: false }))
+          .catch(() => ({ strokes: ['fh', 'oh', 'sv', 'vo'], loco: [], cele: false }))
+          .then((mf) => Promise.all([
+            ...mf.strokes.map((n) => fetch('assets/anims/stroke_' + n + '.json').then((r) => (r.ok ? r.json() : null))
+              .then((j) => { if (j) assets.strokes[n] = { clip: THREE.AnimationClip.parse(j), contact: (j.userData && j.userData.contact) || 2 }; }).catch(() => {})),
+            ...mf.loco.map((n) => fetch('assets/anims/loco_' + n + '.json').then((r) => (r.ok ? r.json() : null))
+              .then((j) => { if (j) assets.loco[n] = { clip: THREE.AnimationClip.parse(j), speed: (j.userData && j.userData.speed) || 1, reverse: !!(j.userData && j.userData.reverse) }; }).catch(() => {})),
+            mf.cele ? fetch('assets/anims/cele.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) assets.cele = { clip: THREE.AnimationClip.parse(j) }; }).catch(() => {}) : null,
+          ]));
       });
   }
 
@@ -718,9 +723,12 @@ export function createScene(canvas, opts = {}) {
   }
 
   function strokeClipName(kind, side, over) {
-    if (over || kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return 'oh';
+    const has = (n) => !!assets.strokes[n];
+    if ((kind === 'bandeja' || kind === 'vibora') && has('bd')) return 'bd';
+    if (over || kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return has('oh') ? 'oh' : 'bd';
     if (kind === 'serve') return 'sv';
     if (side < 0) return 'bh';
+    if (kind === 'lob' && has('lb')) return 'lb';
     if (kind === 'volley' || kind === 'drop') return 'vo';
     return 'fh';
   }
@@ -749,7 +757,9 @@ export function createScene(canvas, opts = {}) {
     const sp = st.speed || 0;
     // movement-relative facing: run where you go, backpedal when retreating, square up to hit
     let target = st.yaw || 0, back = false;
-    if (sp > 1.1 && st.mvx !== undefined) {
+    const LC = assets.loco, hasLoco = !!(LC.shufR && LC.shufL && LC.back);
+    const turnRun = sp > 4.8; // a real sprint: turn and run; otherwise stay square to the net
+    if (sp > 1.1 && st.mvx !== undefined && (!hasLoco || turnRun)) {
       const a = Math.atan2(st.mvx, st.mvz); // relative to facing-the-net, + = player's left in model space
       if (Math.abs(a) > 1.9) { back = true; target = a - Math.sign(a) * Math.PI; target = Math.max(-0.6, Math.min(0.6, target)); }
       else target = Math.max(-1.5, Math.min(1.5, a));
@@ -771,16 +781,57 @@ export function createScene(canvas, opts = {}) {
     let d = target - pm.yaw; pm.yaw += d * Math.min(1, dt * 9);
     pm.g.position.set(st.x, 0, st.z);
     pm.body.rotation.y = base + pm.yaw;
-    // locomotion blend
+    // locomotion blend: idle / walk / run / sprint (Meshy) + mocap ready, shuffle L/R, backpedal
     const W = { idle: 1 - smooth(0.25, 1.3, sp), walk: tri(sp, 0.4, 1.5, 2.8), run: tri(sp, 2.0, 3.6, 5.2), sprint: smooth(4.0, 5.6, sp) };
-    let sum = 0; for (const k in W) sum += W[k];
+    const LW = {};
+    if (hasLoco && !turnRun) {
+      const mv = smooth(0.25, 1.1, sp), inv = 1 / Math.max(sp, 1e-3);
+      const fw = Math.max(0, st.mvz || 0) * inv, bw = Math.max(0, -(st.mvz || 0)) * inv;
+      const lf = Math.max(0, st.mvx || 0) * inv, rt = Math.max(0, -(st.mvx || 0)) * inv;
+      const ready = LC.ready ? 1 - mv : 0;
+      W.idle *= LC.ready ? 0 : 1;
+      W.walk *= fw; W.run *= fw; W.sprint *= fw;
+      LW.ready = ready + (LC.ready ? 0 : 0);
+      LW.shufL = mv * lf; LW.shufR = mv * rt; LW.back = mv * bw;
+      if (!LC.ready) W.idle = 1 - mv;
+      // forward at jogging pace with no Meshy weight left (very slow forward step): use walk
+      if (fw > 0 && W.walk + W.run + W.sprint < 0.05) W.walk = mv * fw;
+    }
+    let sum = 0; for (const k in W) sum += W[k]; for (const k in LW) sum += LW[k];
+    sum = Math.max(sum, 1e-3);
     const dir = back ? -1 : 1;
     for (const k in pm.acts) {
       const a = pm.acts[k];
       pm.w[k] += ((W[k] || 0) / sum - pm.w[k]) * Math.min(1, dt * 10);
-      a.setEffectiveWeight(pm.w[k] * (1 - pm.strokeW));
+      a.setEffectiveWeight(pm.w[k] * (1 - pm.strokeW) * (1 - (pm.celeW || 0)));
       a.timeScale = k === 'idle' ? 1 : dir * Math.max(0.6, sp / (k === 'walk' ? 1.4 : k === 'run' ? 3.6 : 5.6));
     }
+    // celebration clip after a won point
+    const celeOn = !!assets.cele && (st.mood || 0) > 0.05;
+    if (celeOn && !pm.celeOn) pm.celeT = 0;
+    pm.celeOn = celeOn;
+    if (celeOn) pm.celeT += dt;
+    pm.celeW = (pm.celeW || 0) + ((celeOn ? 1 : 0) - (pm.celeW || 0)) * Math.min(1, dt * 6);
+    if (assets.cele && (pm.celeAct || pm.celeW > 0.001)) {
+      let a = pm.celeAct;
+      if (!a) { a = pm.celeAct = pm.mixer.clipAction(assets.cele.clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
+      a.timeScale = 0; a.enabled = true; a.time = Math.min(assets.cele.clip.duration - 0.01, pm.celeT || 0); a.setEffectiveWeight(pm.celeW);
+    }
+    const keepW = (1 - pm.strokeW) * (1 - (pm.celeW || 0));
+    pm.lw = pm.lw || {}; pm.lacts = pm.lacts || {};
+    let mocapLocoW = 0;
+    for (const k in LC) {
+      const tw = (LW[k] || 0) / sum;
+      pm.lw[k] = (pm.lw[k] || 0) + (tw - (pm.lw[k] || 0)) * Math.min(1, dt * 10);
+      let a = pm.lacts[k];
+      if (!a && pm.lw[k] < 0.001) continue;
+      if (!a) { a = pm.lacts[k] = pm.mixer.clipAction(LC[k].clip); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * LC[k].clip.duration; }
+      const sp0 = LC[k].speed || 0;
+      a.timeScale = (LC[k].reverse ? -1 : 1) * (k === 'ready' ? 1 : Math.max(0.6, Math.min(3.2, sp / Math.max(0.4, sp0))));
+      a.setEffectiveWeight(pm.lw[k] * keepW);
+      mocapLocoW += pm.lw[k];
+    }
+    pm.mocapLocoW = Math.min(1, mocapLocoW) * keepW;
     // mocap stroke layer: each clip scrubbed so its contact frame meets the real contact
     pm.stT = pm.stT || {};
     for (const n in assets.strokes) {
@@ -798,7 +849,7 @@ export function createScene(canvas, opts = {}) {
     let hopT = 0;
     if (sw && sw.p < 1 && sw.over) hopT = Math.sin(Math.min(1, sw.p * 1.25) * Math.PI) * 0.28 * (1 - pm.strokeW);
     if (st.split > 0 && st.split < 1) hopT += Math.sin(st.split * Math.PI) * 0.11;
-    if (st.mood > 0) hopT += Math.abs(Math.sin(performance.now() / 160)) * 0.12 * st.mood;
+    if (st.mood > 0 && !assets.cele) hopT += Math.abs(Math.sin(performance.now() / 160)) * 0.12 * st.mood;
     pm.body.position.y = hopT;
     pm.model.updateMatrixWorld(true);
 
@@ -807,7 +858,7 @@ export function createScene(canvas, opts = {}) {
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
     const K = strokeKeys(sw, prep, st.mood || 0);
     const runK = Math.min(1, sp / 5);
-    const wArm = (K.active ? 1 : 0.85 - runK * 0.35) * (1 - pm.strokeW);
+    const wArm = (K.active ? 1 : (0.85 - runK * 0.35) * (1 - (pm.mocapLocoW || 0))) * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
     // torso coil: shoulders turn back on the take-back and unwind through contact
     if (b.Spine) twistBone(b.Spine, K.tw * 0.45 * wArm);
     if (b.Spine2 || b.Spine1) twistBone(b.Spine2 || b.Spine1, K.tw * 0.55 * wArm);
@@ -827,8 +878,9 @@ export function createScene(canvas, opts = {}) {
     _y.set(-K.rd.x, K.rd.z, K.rd.y).normalize().applyQuaternion(_bodyQ);
     if (wArm < 1) {
       b.RightHand.getWorldPosition(_v1); b.RightForeArm.getWorldPosition(_v2); _v1.sub(_v2).normalize();
-      if (pm.strokeW > 0.01 && pm.finger) { pm.finger.getWorldPosition(_v2); _v3.copy(_v2).sub(_hand).normalize(); _v1.multiplyScalar(0.55).addScaledVector(_v3, 0.85).normalize(); }
-      _y.lerp(_v1, Math.max((1 - wArm) * 0.5, pm.strokeW)).normalize();
+      const handW = Math.max(pm.strokeW, pm.mocapLocoW || 0);
+      if (handW > 0.01 && pm.finger) { pm.finger.getWorldPosition(_v2); _v3.copy(_v2).sub(_hand).normalize(); _v1.multiplyScalar(0.55).addScaledVector(_v3, 0.85).normalize(); }
+      _y.lerp(_v1, Math.max((1 - wArm) * 0.5, handW)).normalize();
     }
     _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
     _x.copy(_fwd).addScaledVector(_y, -_fwd.dot(_y));
