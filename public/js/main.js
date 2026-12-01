@@ -1555,7 +1555,7 @@ function phaseWatch() {
 function setupInput() {
   const touch = $('touch'), cv = $('swipeCv'), g = cv.getContext('2d');
   const resize = () => { cv.width = innerWidth * Math.min(2, devicePixelRatio); cv.height = innerHeight * Math.min(2, devicePixelRatio); };
-  resize(); addEventListener('resize', resize);
+  resize(); addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 300));
   const sw = {};
   let trail = [];
   touch.addEventListener('pointerdown', (e) => {
@@ -1766,7 +1766,7 @@ function boot() {
   $('fsBtn').addEventListener('click', async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); try { await screen.orientation.lock('portrait'); } catch (e) { /* not supported */ } }
+      else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });   // the screen may rotate freely
     } catch (e) { /* ignore */ }
     fsLbl();
   });

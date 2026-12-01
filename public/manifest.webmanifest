@@ -3,7 +3,7 @@
   "short_name": "Padel Fuego",
   "start_url": "/",
   "display": "fullscreen",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#070B1A",
   "theme_color": "#070B1A",
   "icons": [

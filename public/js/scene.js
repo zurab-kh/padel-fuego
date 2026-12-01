@@ -4,7 +4,6 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -32,7 +31,8 @@ const radialTex = (inner, outer) => canvasTex(128, 128, (g, w, h) => {
 
 export function createScene(canvas, opts = {}) {
   let quality = opts.quality || 'high';
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  // antialias on the default framebuffer: nearly free on tile-based mobile GPUs, used when rendering without post-FX
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.92;
@@ -1484,16 +1484,6 @@ export function createScene(canvas, opts = {}) {
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.45, 1.6);
   composer.addPass(bloom);
-  const grade = new ShaderPass({
-    uniforms: { tDiffuse: { value: null }, vig: { value: 0.32 }, sat: { value: 1.08 } },
-    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: `uniform sampler2D tDiffuse; uniform float vig; uniform float sat; varying vec2 vUv;
-      void main(){ vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(0.2126,0.7152,0.0722));
-        c.rgb = mix(vec3(l), c.rgb, sat);
-        vec2 d = vUv - 0.5; float v = 1.0 - vig * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
-        gl_FragColor = vec4(c.rgb * v, c.a); }`,
-  });
-  composer.addPass(grade);
   composer.addPass(new OutputPass());
 
   // ---------- Camera (broadcast, follows own player) ----------
@@ -1509,7 +1499,8 @@ export function createScene(canvas, opts = {}) {
     renderer.shadowMap.enabled = quality !== 'low';
     sun.shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-    bloom.enabled = quality !== 'low';
+    // post-processing (MSAA target + bloom) costs over half the frame: only on «Максимум»; «Баланс»/«Эконом» render directly
+    bloom.enabled = quality === 'high';
     resize();
   }
   function resize() {
@@ -1518,7 +1509,7 @@ export function createScene(canvas, opts = {}) {
     renderer.getDrawingBufferSize(size);
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(w, h);
-    bloom.resolution.set(size.x / 2, size.y / 2);
+    bloom.resolution.set(size.x / 4, size.y / 4);
     camera.aspect = w / h;
     camera.fov = camera.aspect < 1 ? 62 : 48;
     camera.updateProjectionMatrix();
@@ -1538,6 +1529,11 @@ export function createScene(canvas, opts = {}) {
   function setView(team) { viewTeam = team; camReady = false; const s = teamSign(team); ends[s].visible = false; ends[-s].visible = true; }
   function setFollow(x, z, bx = x) { follow = x; followZ = z; followB = bx; }
   window.addEventListener('resize', resize);
+  // phones report the new size late after a rotation: re-measure a few times as it settles
+  const settle = () => { resize(); setTimeout(resize, 120); setTimeout(resize, 400); };
+  window.addEventListener('orientationchange', settle);
+  if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', settle);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
   applyQuality();
 
   function shake(a) { shakeAmp = Math.max(shakeAmp, a); }
@@ -1628,7 +1624,23 @@ export function createScene(canvas, opts = {}) {
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }
 
-  return { renderer, scene, camera, debugCam, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  // debug: measure the GPU cost of the frame under different settings (gl.finish makes the timing honest)
+  function bench(n = 6) {
+    const gl = renderer.getContext(), px = new Uint8Array(4);
+    const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    render(0); sync();
+    let tot = 0;
+    for (let i = 0; i < n; i++) { const t = performance.now(); render(0.016); sync(); tot += performance.now() - t; }
+    return tot / n;
+  }
+  function knob(o) {
+    if (o.samples !== undefined) { rt.samples = o.samples; rt.dispose(); }
+    if (o.bloom !== undefined) bloom.enabled = o.bloom;
+    if (o.soft !== undefined) { renderer.shadowMap.type = o.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap; scene.traverse((m) => { if (m.material) [].concat(m.material).forEach((x) => (x.needsUpdate = true)); }); }
+    if (o.shadows !== undefined) renderer.shadowMap.enabled = o.shadows;
+    if (o.pr !== undefined) { renderer.setPixelRatio(o.pr); resize(); }
+  }
+  return { renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
