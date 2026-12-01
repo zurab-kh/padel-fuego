@@ -1,5 +1,5 @@
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, computeTraj, posAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign } from './physics.js';
+import { C, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign } from './physics.js';
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
 
@@ -641,7 +641,7 @@ let replay = null;
 function record(now) {
   if (online) return;
   const b = ballPos(now);
-  recBuf.push({ t: now, ball: [b[0], b[1], b[2]], fx: traj ? traj.shot.fx : '', spin: traj ? { top: traj.shot.tp || 0, side: traj.shot.sp || 0 } : null, pl: players.map((p) => p.lastSt) });
+  recBuf.push({ t: now, ball: [b[0], b[1], b[2]], fx: traj ? traj.shot.fx : '', spin: traj ? Array.from(spinAt(traj, now, [0, 0, 0])) : null, pl: players.map((p) => p.lastSt) });
   while (recBuf.length && now - recBuf[0].t > 4.5) recBuf.shift();
 }
 function startReplay(at, endT) {
@@ -719,7 +719,7 @@ function prepFor(i, now) {
 }
 let lastTiming = null;
 let moodTeam = -1, moodUntil = 0;
-const ballTmp = [0, 0, 0];
+const ballTmp = [0, 0, 0], spinTmp = [0, 0, 0];
 let swipeNow = false;
 function ballPos(now) {
   if (traj) return posAt(traj, now, ballTmp);
@@ -737,7 +737,7 @@ function ballPos(now) {
 function renderBall(now) {
   const b = ballPos(now);
   const vis = G.phase !== 'lobby' && G.phase !== 'over';
-  scene.setBall(b, vis, traj ? traj.shot.fx : '', traj ? { top: traj.shot.tp || 0, side: traj.shot.sp || 0 } : null);
+  scene.setBall(b, vis, traj ? traj.shot.fx : '', traj ? spinAt(traj, now, spinTmp) : null);
   // landing marker for incoming ball
   let land = null;
   if (traj && mySlot >= 0 && ballComing(myTeam(), now) && !lastFenceT(now)) {
@@ -760,7 +760,7 @@ function renderBall(now) {
     const depth = { auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, drop: 1.9, drive: 6.6 + pw * 2.8 }[kind];
     const ax = kind === 'auto' ? autoAim(t) : g.aim;
     const low = ti && ti.by < 0.5 && !over;
-    let spread = (0.22 + 0.8 * pw * pw) * (low ? 1.3 : 1) * ({ smash: 1.25, lob: 0.8, drop: 0.75 }[kind] || 1) * 0.85;
+    let spread = (0.22 + 0.95 * pw * pw) * (low ? 1.3 : 1) * ({ smash: 1.25, lob: 0.72, drop: 0.75 }[kind] || 1) * 0.85;
     const x = clamp(rs * ax * 4.45, -4.8, 4.8);
     const risky = Math.abs(x) + spread > 4.95 || depth + spread > 9.95 || (low && pw > 0.55);
     scene.setAim([x, -teamSign(t) * depth], t === 0 ? 0xff7a1a : 0x22d3ff, Math.max(0.25, spread), risky);

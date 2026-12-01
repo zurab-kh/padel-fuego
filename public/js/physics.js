@@ -5,17 +5,59 @@
 export const C = {
   W: 5, L: 10, NET_H: 0.88, R: 0.06, G: 9.8, DT: 1 / 240,
   SERVICE: 6.95, BACK_GLASS: 3, BACK_TOP: 4, MAX_T: 7,
-  KD: 0.018,   // quadratic air drag (1/m)
-  KM: 0.11,    // Magnus factor per unit of topspin
+  KD: 0.018,   // quadratic air drag (1/m): ½·ρ·Cd·A/m for a 57 g, 6.7 cm ball
+  KS: 8e-4,    // Magnus: a = KS · (ω × v)  (ω in rad/s)
+  RS: 0.0335,  // real ball radius for spin / contact mechanics
+  ALPHA: 0.6,  // moment of inertia I = α·m·R² (pressurised rubber shell)
+  SPIN_TAU: 3.5, // spin half-life-ish: aerodynamic torque slowly bleeds spin (s)
+  W_TOP: 137.5,  // rad/s per unit of shot "topspin" (≈1300 rpm)
+  MU_FLOOR: 0.5, MU_GLASS: 0.22,
 };
+// net: 0.88 m in the middle, 0.92 m at the posts (FIP)
+export const netH = (x) => C.NET_H + 0.04 * Math.min(1, (x / C.W) * (x / C.W));
 
-// one free-flight integration step (gravity, drag, Magnus, side spin); mutates s = {vx,vy,vz,top,side}
+// one free-flight step: gravity, quadratic drag, Magnus from the full spin vector; mutates s = {vx,vy,vz,wx,wy,wz}
 function aero(s, dt) {
-  const sp = Math.hypot(s.vx, s.vy, s.vz), d = C.KD * sp * dt;
-  s.vx -= s.vx * d; s.vy -= s.vy * d; s.vz -= s.vz * d;
-  s.vy -= C.G * dt + C.KM * s.top * Math.hypot(s.vx, s.vz) * dt;
-  s.vx += s.side * dt;
-  s.side *= 0.996; s.top *= 0.9992;
+  const sp = Math.hypot(s.vx, s.vy, s.vz), d = C.KD * sp * dt, k = C.KS * dt;
+  const ax = k * (s.wy * s.vz - s.wz * s.vy), ay = k * (s.wz * s.vx - s.wx * s.vz), az = k * (s.wx * s.vy - s.wy * s.vx);
+  s.vx += ax - s.vx * d; s.vy += ay - s.vy * d - C.G * dt; s.vz += az - s.vz * d;
+  const f = 1 - dt / C.SPIN_TAU; s.wx *= f; s.wy *= f; s.wz *= f;
+}
+
+// Launch spin vector from the shot description: `top` (topspin units, <0 = slice) about the horizontal axis
+// across the flight, `sp` (world-x lateral acceleration at launch, m/s²) about the vertical.
+export function launchSpin(v, top, sp) {
+  const vh = Math.hypot(v[0], v[2]) || 1e-3, fx = v[0] / vh, fz = v[2] / vh;
+  const wt = C.W_TOP * (top || 0);
+  // up × f̂ = (fz, 0, -fx): topspin axis (ω × v points down for a forward ball)
+  let wx = wt * fz, wz = -wt * fx;
+  // side: lateral accel `sp` along world x at launch → ω_y = -(sp·rs)/(KS·|v_h|) with rs from the direction of play
+  const rs = v[2] < 0 ? 1 : -1;
+  let wy = -((sp || 0) * rs) / (C.KS * vh);
+  const m = Math.hypot(wx, wy, wz);
+  if (m > 520) { wx *= 520 / m; wy *= 520 / m; wz *= 520 / m; }
+  return [wx, wy, wz];
+}
+
+// Ball–surface impact with friction and spin (Cross/Garwin style): normal speed scaled by e; the contact patch
+// either slides (impulse μ(1+e)|vn|) or grips and rolls; the tangential impulse changes the spin.
+// n points from the surface to the ball.
+function impact(s, nx, ny, nz, e, mu) {
+  const vn = s.vx * nx + s.vy * ny + s.vz * nz;
+  if (vn >= 0) return 0;
+  const tx = s.vx - vn * nx, ty = s.vy - vn * ny, tz = s.vz - vn * nz;
+  const R = C.RS, rx = -R * nx, ry = -R * ny, rz = -R * nz;
+  const ux = tx + (s.wy * rz - s.wz * ry), uy = ty + (s.wz * rx - s.wx * rz), uz = tz + (s.wx * ry - s.wy * rx);
+  const us = Math.hypot(ux, uy, uz);
+  let dx = 0, dy = 0, dz = 0;
+  if (us > 1e-6) {
+    const j = Math.min(mu * (1 + e) * -vn, (us * C.ALPHA) / (1 + C.ALPHA));
+    dx = (-ux / us) * j; dy = (-uy / us) * j; dz = (-uz / us) * j;
+  }
+  s.vx = tx + dx - e * vn * nx; s.vy = ty + dy - e * vn * ny; s.vz = tz + dz - e * vn * nz;
+  const q = 1 / (C.ALPHA * R);
+  s.wx += (-ny * dz + nz * dy) * q; s.wy += (-nz * dx + nx * dz) * q; s.wz += (-nx * dy + ny * dx) * q;
+  return -vn;
 }
 
 export const sideOf = (z) => (z > 0 ? 0 : 1);
@@ -43,21 +85,21 @@ const nearPost = (u) => Math.abs(u - Math.round(u / COURT.postEvery) * COURT.pos
 
 /**
  * Simulate a shot from its start until MAX_T, with padel rules.
- * shot: { t0, p:[x,y,z], v:[vx,vy,vz], sp (lateral accel), team, kind, fx, sv (serve), bx (serve box x sign) }
+ * shot: { t0, p:[x,y,z], v:[vx,vy,vz], tp (topspin units), sp (launch lateral accel, m/s²), team, kind, fx, sv (serve), bx (serve box x sign) }
  */
 export function computeTraj(shot) {
   const DT = C.DT, n = Math.ceil(C.MAX_T / DT);
   const P = new Float32Array((n + 1) * 3);
+  const W = new Float32Array((n + 1) * 3);   // spin vector per step (rad/s) — drives the ball's visual rotation
   const B = new Int8Array(n + 1);
   const LIVE = new Uint8Array(n + 1);
   const events = [];
   let x = shot.p[0], y = shot.p[1], z = shot.p[2];
-  let vx = shot.v[0], vy = shot.v[1], vz = shot.v[2];
-  const air = { vx: 0, vy: 0, vz: 0, top: shot.tp || 0, side: shot.sp || 0 };
+  const w0 = shot.w || launchSpin(shot.v, shot.tp, shot.sp);
+  const st = { vx: shot.v[0], vy: shot.v[1], vz: shot.v[2], wx: w0[0], wy: w0[1], wz: w0[2] };
   const team = shot.team, recv = 1 - team;
   let crossed = sideOf(z) === recv;
   let bounces = 0, floorCount = 0, exited = false, outcome = null;
-  let wallCool = 0;
 
   const setOutcome = (i, winner, reason) => {
     if (outcome) return;
@@ -83,56 +125,60 @@ export function computeTraj(shot) {
     if (hard) return [-vn * (0.5 + 0.35 * r1), vt * 0.6 + (r2 - 0.5) * 0.9 * an, vyy * 0.6 + (r3 - 0.2) * 0.5 * an];
     return [-vn * (0.08 + 0.3 * r1), vt * (0.2 + 0.45 * r2) + (r3 - 0.5) * (1.5 + an * 0.15), vyy * (0.1 + 0.5 * r4) + (r5 - 0.55) * (1.5 + an * 0.2)];
   };
+  const scrambleSpin = (i) => { const k = 0.1 + 0.3 * rr(i, 7); st.wx = st.wx * k + (rr(i, 8) - 0.5) * 120; st.wy = st.wy * k + (rr(i, 9) - 0.5) * 120; st.wz *= k; };
 
   for (let i = 0; i <= n; i++) {
     P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
+    W[i * 3] = st.wx; W[i * 3 + 1] = st.wy; W[i * 3 + 2] = st.wz;
     B[i] = bounces; LIVE[i] = outcome ? 0 : 1;
     if (i === n) break;
 
-    if (stuck) { x += 0; continue; }
-    air.vx = vx; air.vy = vy; air.vz = vz;
-    const rolling = y <= C.R + 1e-4 && vy === 0;
-    if (!rolling) aero(air, DT); else { air.vx *= 0.994; air.vz *= 0.994; }
-    vx = air.vx; vy = air.vy; vz = air.vz;
-    let nx = x + vx * DT, ny = y + vy * DT, nz = z + vz * DT;
-    if (wallCool > 0) wallCool--;
+    if (stuck) continue;
+    const rolling = y <= C.R + 1e-4 && st.vy === 0;
+    if (!rolling) aero(st, DT);
+    else {
+      // rolling on the turf: sand and fibres slow it, the spin locks to the roll
+      st.vx *= 0.993; st.vz *= 0.993;
+      st.wx = st.vz / C.RS; st.wy *= 0.9; st.wz = -st.vx / C.RS;
+    }
+    let nx = x + st.vx * DT, ny = y + st.vy * DT, nz = z + st.vz * DT;
 
-    // Net
+    // Net (0.88 m centre, 0.92 m at the posts)
     if (!exited && (z > 0) !== (nz > 0) && Math.abs(nx) < C.W) {
       const f = z / (z - nz);
-      const yc = y + (ny - y) * f;
-      if (yc < C.NET_H + C.R * 0.5) {
-        const inV = vz, inS = Math.hypot(vx, vy, vz);
+      const yc = y + (ny - y) * f, nh = netH(nx);
+      if (yc < nh + C.R * 0.5) {
+        const inV = st.vz, inS = Math.hypot(st.vx, st.vy, st.vz);
         nz = (z > 0 ? 1 : -1) * C.R * 1.5;
-        vz = -vz * 0.18; vx *= 0.5; vy = Math.min(vy, 0) * 0.3;
+        st.vz = -st.vz * 0.18; st.vx *= 0.5; st.vy = Math.min(st.vy, 0) * 0.3;
+        st.wx *= 0.3; st.wy *= 0.3; st.wz *= 0.3;
         events.push({ t: i * DT, type: 'net', p: [nx, yc, 0], vz: inV, speed: inS });
         netTouched = true;
       } else {
-        if (yc < C.NET_H + C.R * 1.6) { // clipped the tape: loses pace, pops up a little
-          netTouched = true; vz *= 0.8; vx *= 0.9; vy = Math.max(vy, 0) * 0.5 + 0.6;
-          events.push({ t: i * DT, type: 'tape', p: [nx, C.NET_H, 0], vz, speed: Math.hypot(vx, vy, vz) });
+        if (yc < nh + C.R * 1.6) {
+          // clipped the tape: the cord grabs the bottom of the ball — loses pace, pops up, picks up backspin
+          netTouched = true;
+          const pen = 1 - (yc - nh - C.R * 0.5) / (C.R * 1.1);  // 1 = full clip, 0 = barely kissed
+          st.vz *= 0.85 - 0.25 * pen; st.vx *= 0.92; st.vy = Math.max(st.vy, 0) * 0.5 + 0.4 + 1.1 * pen;
+          st.wx *= 0.4; st.wz *= 0.4; st.wy *= 0.6;
+          events.push({ t: i * DT, type: 'tape', p: [nx, nh, 0], vz: st.vz, speed: Math.hypot(st.vx, st.vy, st.vz) });
         }
         if (sideOf(nz) === recv) crossed = true;
         else if (crossed && !outcome) setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
       }
     }
 
-    // Floor
-    if (ny < C.R && vy < 0) {
+    // Floor (artificial turf with sand): speed-dependent restitution, friction & spin at the contact
+    if (ny < C.R && st.vy < 0) {
       ny = C.R;
-      const impact = -vy;
-      const tp = air.top;
-      let e = clamp(0.84 - 0.011 * impact - 0.035 * tp, 0.5, 0.84), fr = clamp(0.77 + 0.07 * tp - 0.004 * impact, 0.38, 0.93);
-      air.top *= 0.45; air.side *= 0.5;
-      if (floorCount === 0 && shot.kind === 'drop') { e = 0.5; fr = 0.42; }
-      if (floorCount === 0 && shot.kind === 'bandeja') { e = 0.62; fr = 0.8; }
+      const imp = -st.vy;
+      let e = clamp(0.84 - 0.011 * imp, 0.5, 0.84), mu = C.MU_FLOOR;
+      if (floorCount === 0 && shot.kind === 'drop') { e = Math.min(e, 0.6); mu = 0.6; }   // soft touch: the sand eats it
       if (floorCount === 0 && shot.fx === 'por3' && !exited && sideOf(nz) === recv) {
-        vy = 13.2; vx = (nx >= 0 ? 1 : -1) * 7.8; vz *= 0.3;
-      } else {
-        vy = impact * e; vx *= fr; vz *= fr;
-      }
-      if (Math.abs(vy) < 0.7) vy = 0;
-      if (!exited) events.push({ t: i * DT, type: 'floor', p: [nx, ny, nz], speed: impact });
+        st.vy = 13.2; st.vx = (nx >= 0 ? 1 : -1) * 7.8; st.vz *= 0.3;
+      } else impact(st, 0, 1, 0, e, mu);
+      if (Math.abs(st.vy) < 0.7) st.vy = 0;
+      if (!exited) events.push({ t: i * DT, type: 'floor', p: [nx, ny, nz], speed: imp });
       if (!outcome && !exited) {
         const s = sideOf(nz);
         if (!crossed) setOutcome(i, recv, 'net');
@@ -146,37 +192,37 @@ export function computeTraj(shot) {
           if (bounces >= 2) setOutcome(i, team, 'doble');
         } else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
       }
-      if (vy === 0 && !outcome && bounces === 1) setOutcome(i, team, 'doble');
+      if (st.vy === 0 && !outcome && bounces === 1) setOutcome(i, team, 'doble');
       floorCount++;
-    } else if (ny <= C.R + 1e-4 && vy === 0) {
-      ny = C.R; vx *= 0.992; vz *= 0.992;
+    } else if (ny <= C.R + 1e-4 && st.vy === 0) {
+      ny = C.R;
     }
 
     // Walls
     if (!exited) {
       const az = Math.abs(nz), ax = Math.abs(nx);
       // back wall: glass to 3 m, mesh to 4 m
-      if (az > C.L - C.R && ax <= C.W && Math.sign(nz) * vz > 0 && ny <= C.BACK_TOP) {
-        const sp0 = Math.hypot(vx, vy, vz);
+      if (az > C.L - C.R && ax <= C.W && Math.sign(nz) * st.vz > 0 && ny <= C.BACK_TOP) {
+        const sp0 = Math.hypot(st.vx, st.vy, st.vz);
         const glass = ny <= C.BACK_GLASS - 0.03;
         const hard = !glass && (nearPost(nx + C.W) || ny < C.BACK_GLASS + 0.06);
         nz = Math.sign(nz) * (C.L - C.R);
-        if (glass) { const vn = Math.abs(vz); vz = -vz * glassE(vn); vx *= 0.86; vy = vy * 0.86 + clamp(air.top * 0.07 * vn, -2, 2); air.top *= 0.5; }
-        else { [vz, vx, vy] = fenceBounce(i, vz, vx, vy, hard); air.top = 0; air.side = 0; if (!hard && rr(i, 6) < 0.04) stuck = true; }
+        if (glass) impact(st, 0, 0, -Math.sign(nz), glassE(Math.abs(st.vz)), C.MU_GLASS);
+        else { [st.vz, st.vx, st.vy] = fenceBounce(i, st.vz, st.vx, st.vy, hard); scrambleSpin(i); if (!hard && rr(i, 6) < 0.04) stuck = true; }
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, 0, -Math.sign(nz), sp0);
-        if (stuck) { vx = vy = vz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
+        if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
       }
       // side walls
       const [gTop, mTop] = sideWall(Math.abs(nz));
-      if (Math.abs(nx) > C.W - C.R && Math.abs(nz) <= C.L && Math.sign(nx) * vx > 0 && ny <= mTop && !inDoor(Math.abs(nz), ny)) {
-        const sp0 = Math.hypot(vx, vy, vz);
+      if (Math.abs(nx) > C.W - C.R && Math.abs(nz) <= C.L && Math.sign(nx) * st.vx > 0 && ny <= mTop && !inDoor(Math.abs(nz), ny)) {
+        const sp0 = Math.hypot(st.vx, st.vy, st.vz);
         const glass = ny <= gTop - 0.03;
         const hard = !glass && (nearPost(Math.abs(nz)) || Math.abs(ny - gTop) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[0]) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[1]) < 0.06);
         nx = Math.sign(nx) * (C.W - C.R);
-        if (glass) { const vn = Math.abs(vx); vx = -vx * glassE(vn); vz *= 0.86; vy = vy * 0.86 + clamp(air.top * 0.05 * vn, -1.5, 1.5); air.top *= 0.5; }
-        else { [vx, vz, vy] = fenceBounce(i, vx, vz, vy, hard); air.top = 0; air.side = 0; if (!hard && rr(i, 6) < 0.04) stuck = true; }
+        if (glass) impact(st, -Math.sign(nx), 0, 0, glassE(Math.abs(st.vx)), C.MU_GLASS);
+        else { [st.vx, st.vz, st.vy] = fenceBounce(i, st.vx, st.vz, st.vy, hard); scrambleSpin(i); if (!hard && rr(i, 6) < 0.04) stuck = true; }
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, -Math.sign(nx), 0, sp0);
-        if (stuck) { vx = vy = vz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
+        if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
       }
       if (Math.abs(nx) > C.W + 0.35 || Math.abs(nz) > C.L + 0.35) {
         exited = true;
@@ -189,7 +235,14 @@ export function computeTraj(shot) {
     x = nx; y = ny; z = nz;
   }
   if (!outcome) setOutcome(n, bounces >= 1 ? team : recv, 'tiempo');
-  return { shot, P, B, LIVE, events, outcome, n, t0: shot.t0 };
+  return { shot, P, W, B, LIVE, events, outcome, n, t0: shot.t0 };
+}
+
+export function spinAt(traj, t, out) {
+  const i = idxAt(traj, t), W = traj.W;
+  if (!W) { out[0] = out[1] = out[2] = 0; return out; }
+  out[0] = W[i * 3]; out[1] = W[i * 3 + 1]; out[2] = W[i * 3 + 2];
+  return out;
 }
 
 export function idxAt(traj, t) {
@@ -218,31 +271,52 @@ export function hittableIdx(traj, i, team) {
 
 // Free flight until the ball comes down to the floor: landing point, time, height over the net.
 function fly(p, v, top, side) {
-  const st = { vx: v[0], vy: v[1], vz: v[2], top, side };
+  const w = launchSpin(v, top, side);
+  const st = { vx: v[0], vy: v[1], vz: v[2], wx: w[0], wy: w[1], wz: w[2] };
   let x = p[0], y = p[1], z = p[2], t = 0, netY = null;
   for (let k = 0; k < 1500; k++) {
     aero(st, C.DT);
     const nz = z + st.vz * C.DT;
-    if ((z > 0) !== (nz > 0) && netY === null) netY = y;
+    if ((z > 0) !== (nz > 0) && netY === null) netY = y - (netH(x) - C.NET_H);   // clearance relative to the local net height
     x += st.vx * C.DT; y += st.vy * C.DT; z = nz; t += C.DT;
     if (y <= C.R && st.vy < 0) break;
   }
   return { x, z, t, netY };
 }
 
-// Aim a shot at (tx, tz) with roughly flight time T, honouring drag, spin and net clearance.
+// Aim a shot at (tx, tz) with flight time ≈ T, honouring drag, the full Magnus force and net clearance.
+// Two unknowns are solved together: the launch elevation (for the flight time) and the horizontal
+// speed/heading (for the landing spot); the net clearance is a hard floor on the elevation.
 export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
   const v = [(tx - p[0]) / T, (C.R - p[1]) / T + 0.5 * C.G * T, (tz - p[2]) / T];
   const crosses = (p[2] > 0) !== (tz > 0);
-  for (let it = 0; it < 14; it++) {
+  let vyMin = -1e9;
+  for (let it = 0; it < 22; it++) {
     const r = fly(p, v, top, sp);
-    if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) { v[1] += 0.25 + (C.NET_H + minClear - r.netY) * 1.2; continue; }
+    if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) {
+      v[1] += 0.2 + (C.NET_H + minClear - r.netY) * 1.4; vyMin = v[1]; continue;
+    }
     const ex = tx - r.x, ez = tz - r.z;
-    if (Math.hypot(ex, ez) < 0.04) break;
+    const dT = T - r.t;
+    if (Math.hypot(ex, ez) < 0.03 && Math.abs(dT) < 0.02) break;
+    // elevation for the flight time (never below what the net needs)
+    v[1] = Math.max(vyMin, v[1] + dT * C.G * 0.45);
     const d0 = Math.max(0.3, Math.hypot(r.x - p[0], r.z - p[2])), d1 = Math.hypot(tx - p[0], tz - p[2]);
     const a0 = Math.atan2(r.x - p[0], r.z - p[2]), a1 = Math.atan2(tx - p[0], tz - p[2]);
     let da = a1 - a0; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
-    const hs = Math.min(40, Math.hypot(v[0], v[2]) * Math.pow(d1 / d0, 0.85));
+    const hs = Math.min(42, Math.hypot(v[0], v[2]) * Math.pow(d1 / d0, 0.85));
+    const a = Math.atan2(v[0], v[2]) + da;
+    v[0] = Math.sin(a) * hs; v[2] = Math.cos(a) * hs;
+  }
+  // final pass: whatever happened, keep the landing spot (the flight time is the soft goal)
+  for (let it = 0; it < 6; it++) {
+    const r = fly(p, v, top, sp);
+    if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) { v[1] += 0.2 + (C.NET_H + minClear - r.netY) * 1.4; continue; }
+    const d0 = Math.max(0.3, Math.hypot(r.x - p[0], r.z - p[2])), d1 = Math.hypot(tx - p[0], tz - p[2]);
+    if (Math.abs(d1 - d0) < 0.03) break;
+    const a0 = Math.atan2(r.x - p[0], r.z - p[2]), a1 = Math.atan2(tx - p[0], tz - p[2]);
+    let da = a1 - a0; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
+    const hs = Math.min(42, Math.hypot(v[0], v[2]) * Math.pow(d1 / d0, 0.85));
     const a = Math.atan2(v[0], v[2]) + da;
     v[0] = Math.sin(a) * hs; v[2] = Math.cos(a) * hs;
   }
@@ -265,11 +339,11 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   if (low) pw = Math.min(pw, 0.4 + by * 0.4);
   if (high) pw = Math.min(1, pw + 0.12);
   // risk: error grows with pace; a perfectly timed ball goes exactly where it was aimed
-  let err = q === 'perfect' ? 0.08 : q === 'good' ? 0.22 + 0.8 * pw * pw : 0.85 + 0.5 * pw;
+  let err = q === 'perfect' ? 0.08 : q === 'good' ? 0.22 + 0.95 * pw * pw : 0.9 + 0.55 * pw;
   if (kind === 'smash' || kind === 'vibora') err *= 1.25;
   if (low && q !== 'perfect') err *= 1.3;
   if (kind === 'drop' || kind === 'bandeja') err *= 0.75;
-  if (kind === 'lob') err *= 0.8;
+  if (kind === 'lob') err *= 0.72;
   const g = () => (rnd() + rnd() - 1) * 1.25; // triangular -1.25..1.25, small errors far more likely than big ones
   const jx = g() * err, jz = g() * err;
   let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
@@ -284,15 +358,15 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       bx = -(Math.sign(serverX) || 1);
       const off = aim * rs * bx; // aiming "outward" from the box center
       tx = bx * clamp(2.5 + off * 2.6, 0.15, 5.4) + jx * 0.35;
-      depth = 3.4 + pw * 3.2 + jz * 0.42;
+      depth = 3.4 + pw * 3.2 + jz * 0.36;
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
-      T = dist / (10.5 + pw * 6);
+      T = dist / (12.5 + pw * 7);
       clear = 0.1; sv = 1; sp = 0;
       break;
     }
     case 'drive': case 'volley': {
       depth = kind === 'volley' ? 5 + pw * 3 : 6.6 + pw * 2.8;
-      const spd = (kind === 'volley' ? 10 : 12) + pw * (kind === 'volley' ? 6 : 8) + (fx === 'fire' ? 7 : 0);
+      const spd = (kind === 'volley' ? 10.5 : 13) + pw * (kind === 'volley' ? 6 : 8.5) + (fx === 'fire' ? 7 : 0);
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
       T = Math.max(0.42, dist / spd);
       clear = (low ? 0.3 : 0.16) - pw * 0.08;
@@ -303,7 +377,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     case 'drop':
       depth = 1.3 + pw * 1.2; T = 0.8 + (1 - pw) * 0.25; clear = 0.1; break;
     case 'bandeja':
-      depth = 7.6 + pw * 1.4; T = 0.95 - pw * 0.15; clear = 0.25; break;
+      depth = 7.6 + pw * 1.4; T = 1.12 - pw * 0.18; clear = 0.25; break;
     case 'vibora':
       depth = 7 + pw * 1.5; T = 0.72 - pw * 0.12; clear = 0.2; sp = rs * (aim >= 0 ? -6 : 6); break;
     case 'smash':
@@ -325,8 +399,10 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   const v = solve(p, tx, tz, T, sp, clear, tp);
   // a mistimed flat swing occasionally comes off the frame low: the ball dips into the tape or the net
   if (!exact && (ground || kind === 'smash')) {
+    // launch-angle error (radians): racket face closed by a few degrees on a rushed or flat-out swing
     const k = rnd();
-    v[1] -= k * k * k * (q === 'stretch' ? 2.2 : 1.3) * (0.3 + pw) * (low ? 0.8 : 1);
+    const dAng = k * k * k * (q === 'stretch' ? 0.15 : 0.075) * (0.3 + pw) * (low ? 1.7 : 1);
+    v[1] -= Math.hypot(v[0], v[2]) * dAng;
   }
   return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, fx, sv, bx, sd: 1 + Math.floor(Math.random() * 99998) };
 }

@@ -970,11 +970,13 @@ export function createScene(canvas, opts = {}) {
       if (_spinAx.lengthSq() > 1e-8) {
         _spinAx.normalize();
         const onFloor = p[1] < BALL_R + 0.02;
-        // topspin rolls the ball forward over its top, slice rolls it back; side spin turns it about the vertical
-        const top = spin ? spin.top || 0 : 0, side = spin ? spin.side || 0 : 0;
-        const rate = onFloor ? (dist / BALL_R) : (0.35 + Math.abs(top) * 0.9) * (dist / BALL_R) * Math.sign(top || 1);
-        ball.rotateOnWorldAxis(_spinAx, rate);
-        if (side && !onFloor) ball.rotateOnWorldAxis(_up, side * 0.04);
+        const w = Array.isArray(spin) ? Math.hypot(spin[0], spin[1], spin[2]) : 0;
+        if (onFloor || w < 5) ball.rotateOnWorldAxis(_spinAx, dist / BALL_R);   // rolling
+        else {
+          // the real spin vector from the physics; real rates (30+ rev/s) would strobe, so show ~1/8 speed
+          _spinAx.set(spin[0] / w, spin[1] / w, spin[2] / w);
+          ball.rotateOnWorldAxis(_spinAx, Math.min(0.6, w * dt * 0.13));
+        }
       }
     }
     ballShadow.position.set(p[0], 0.015, p[2]);
