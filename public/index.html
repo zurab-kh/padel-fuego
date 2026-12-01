@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#070B1A">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Padel Fuego</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -57,7 +62,7 @@ input{font:inherit}
 .btn-secondary{background:var(--panel);border:1px solid var(--cyan);color:var(--cyan);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .btn[disabled]{opacity:.45;pointer-events:none}
 .row{display:flex;gap:10px;align-items:center}
-.linkbtn{color:var(--muted);font-weight:500;font-size:14px;display:flex;align-items:center;gap:8px;padding:8px}
+.linkbtn{color:var(--muted);font-weight:500;font-size:14px;display:flex;align-items:center;gap:6px;padding:8px 4px;white-space:nowrap}
 .iconbtn{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
 svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .head{display:flex;align-items:center;gap:14px}
@@ -147,6 +152,12 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #swipehelp{position:absolute;right:12px;bottom:calc(var(--sab) + 140px);font-size:10px;line-height:1.5;text-align:right;color:rgba(242,246,255,.55);font-weight:500}
 #swipehelp b{color:var(--cyan)}
 #flash{position:fixed;inset:0;z-index:11;pointer-events:none;background:radial-gradient(circle,rgba(255,210,63,.0) 40%,rgba(255,45,138,.35));opacity:0;transition:opacity .35s}
+#coach{position:absolute;left:50%;top:calc(var(--sat) + 120px);transform:translateX(-50%);width:min(88vw,380px);padding:12px 16px;border-radius:16px;font-size:15px;line-height:1.4;font-weight:500;text-align:center;border-color:rgba(255,210,63,.45);box-shadow:0 0 0 1px rgba(255,210,63,.15) inset}
+#replayTag{position:absolute;left:16px;top:calc(var(--sat) + 70px);display:flex;align-items:center;gap:8px;font-family:'Bebas Neue',sans-serif;font-size:24px;letter-spacing:.06em;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+#replayTag i{width:10px;height:10px;border-radius:50%;background:var(--bad);animation:pulse .8s infinite alternate}
+.row.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row.two .btn{font-size:16px}
+.set-group{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:18px;background:rgba(18,28,60,.45);border:1px solid var(--line)}
 #pause{z-index:30;background:rgba(4,6,15,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);justify-content:center}
 #loading{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px}
 #loading .bar{width:160px;height:4px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}
@@ -184,6 +195,8 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
     <div class="lb" id="meterLb">FUEGO</div>
   </div>
   <div id="hint"></div>
+  <div id="coach" class="glass hidden"></div>
+  <div id="replayTag" class="hidden"><i></i>Повтор</div>
 </div>
 <div id="flash"></div>
 
@@ -201,9 +214,10 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
       <div class="seg small" id="lenSeg"><button data-v="2">До 2 геймов</button><button data-v="4" class="on">До 4</button><button data-v="6">До 6</button></div>
     </div>
     <button class="btn btn-primary" id="playBots"><span>Играть с ботами</span></button>
-    <button class="btn btn-secondary" id="playOnline"><span>Онлайн</span></button>
+    <div class="row two"><button class="btn btn-secondary" id="playOnline"><span>Онлайн</span></button><button class="btn btn-secondary" id="playPractice"><span>Тренировка</span></button></div>
     <div class="row" style="justify-content:space-between">
       <button class="linkbtn" id="howBtn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>Как играть</button>
+      <button class="linkbtn" id="menuSettings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</button>
       <button class="linkbtn" id="sndBtn"><svg class="i" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg><span id="sndLbl">Звук: вкл</span></button>
     </div>
   </div>
@@ -272,11 +286,36 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
   <div class="screen-inner" style="flex:0;gap:12px">
     <div class="h1 disp skew" style="text-align:center;font-size:56px">ПАУЗА</div>
     <div class="note" style="text-align:center" id="pauseNote"></div>
-    <div class="seg" id="assistSeg"><button data-v="1">Автобег и автоблок: вкл</button><button data-v="0" class="on">Выкл</button></div>
-    <div class="seg" id="gfxSeg"><button data-v="high" class="on">Графика: макс</button><button data-v="mid">Баланс</button><button data-v="low">Эконом</button></div>
-    <div class="seg" id="musicSeg"><button data-v="1" class="on">Музыка: вкл</button><button data-v="0">Музыка: выкл</button></div>
     <button class="btn btn-primary" id="resumeBtn"><span>Продолжить</span></button>
+    <button class="btn btn-secondary" id="pauseSettings"><span>Настройки</span></button>
+    <button class="btn btn-secondary" id="fsBtn"><span>Во весь экран</span></button>
     <button class="btn btn-secondary" id="quitBtn" style="color:var(--text);border-color:rgba(255,255,255,.3)"><span>Выйти в меню</span></button>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<section class="screen hidden" id="settings" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass" id="setBack"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">НАСТРОЙКИ</div></div>
+    <div class="set-group">
+      <div class="lbl">Управление</div>
+      <div class="seg" id="leftySeg"><button data-v="0" class="on">Правша</button><button data-v="1">Левша</button></div>
+      <div class="note" style="margin-top:-4px">Левша: джойстик бега справа, удары — слева</div>
+      <div class="lbl">Чувствительность свайпа</div>
+      <div class="seg small" id="sensSeg"><button data-v="0.8">Спокойная</button><button data-v="1" class="on">Обычная</button><button data-v="1.25">Резкая</button></div>
+      <div class="lbl">Помощь</div>
+      <div class="seg small" id="assistSeg"><button data-v="0" class="on">Без автобега</button><button data-v="1">Автобег и автоблок</button></div>
+      <div class="seg small" id="hapticSeg"><button data-v="1" class="on">Вибрация</button><button data-v="0">Без вибрации</button></div>
+    </div>
+    <div class="set-group">
+      <div class="lbl">Графика</div>
+      <div class="seg small" id="gfxSeg"><button data-v="high" class="on">Максимум</button><button data-v="mid">Баланс</button><button data-v="low">Экономия батареи</button></div>
+      <div class="lbl">Звук</div>
+      <div class="seg small" id="musicSeg"><button data-v="1" class="on">Музыка</button><button data-v="0">Без музыки</button></div>
+    </div>
+    <button class="linkbtn" id="tutReset" style="align-self:flex-start">Показать обучение ещё раз</button>
+    <div class="spacer"></div>
+    <button class="btn btn-primary" id="setDone"><span>Готово</span></button>
   </div>
 </section>
 

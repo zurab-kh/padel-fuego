@@ -917,7 +917,7 @@ export function createScene(canvas, opts = {}) {
   const cFire1 = new THREE.Color(0xffd23f), cFire2 = new THREE.Color(0xff2d8a), cTmp = new THREE.Color();
   let lastBz = 0, lastBx = 0, lastBy = 0, lastBT = 0, ballSpeed = 0;
   const _spinAx = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _vel = new THREE.Vector3();
-  function setBall(p, visible, mode) {
+  function setBall(p, visible, mode, spin) {
     if (visible && (lastBz > 0) !== (p[2] > 0) && Math.abs(p[2] - lastBz) < 3 && Math.abs(p[0]) < 5 && p[1] < C.NET_H + 0.16 && p[1] > C.NET_H - 0.02) netGraze(p[0], p[2] - lastBz);
     const now = performance.now() / 1000, dt = Math.max(1e-3, now - lastBT);
     _vel.set(p[0] - lastBx, p[1] - lastBy, p[2] - lastBz);
@@ -927,7 +927,18 @@ export function createScene(canvas, opts = {}) {
     ball.visible = visible; ballShadow.visible = visible;
     if (!visible) { trailPos.length = 0; trail.forEach((s) => (s.visible = false)); return; }
     ball.position.set(p[0], p[1], p[2]);
-    if (dist > 1e-4 && dist < 2) { _spinAx.crossVectors(_up, _vel).normalize(); ball.rotateOnWorldAxis(_spinAx, (dist / BALL_R) * 0.6); }
+    if (dist > 1e-4 && dist < 2) {
+      _spinAx.crossVectors(_up, _vel);
+      if (_spinAx.lengthSq() > 1e-8) {
+        _spinAx.normalize();
+        const onFloor = p[1] < BALL_R + 0.02;
+        // topspin rolls the ball forward over its top, slice rolls it back; side spin turns it about the vertical
+        const top = spin ? spin.top || 0 : 0, side = spin ? spin.side || 0 : 0;
+        const rate = onFloor ? (dist / BALL_R) : (0.35 + Math.abs(top) * 0.9) * (dist / BALL_R) * Math.sign(top || 1);
+        ball.rotateOnWorldAxis(_spinAx, rate);
+        if (side && !onFloor) ball.rotateOnWorldAxis(_up, side * 0.04);
+      }
+    }
     ballShadow.position.set(p[0], 0.015, p[2]);
     const hgt = Math.max(0, p[1]);
     const sc = 0.4 + hgt * 0.2; ballShadow.scale.set(sc, sc, 1);
@@ -1065,10 +1076,12 @@ export function createScene(canvas, opts = {}) {
   let viewTeam = 0, shakeAmp = 0, punch = 0, follow = 0, followZ = 8, followB = 0;
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
   let camReady = false;
+  // adaptive resolution: the render scale follows the measured frame rate
+  let prMax = 2, prScale = 1, fpsEma = 60, fpsT = 0;
   function applyQuality() {
     const dpr = window.devicePixelRatio || 1;
-    const pr = quality === 'high' ? Math.min(dpr, 2) : Math.min(dpr, 1.25);
-    renderer.setPixelRatio(pr);
+    prMax = quality === 'high' ? Math.min(dpr, 2) : Math.min(dpr, 1.25);
+    renderer.setPixelRatio(Math.max(0.75, prMax * prScale));
     renderer.shadowMap.enabled = quality !== 'low';
     sun.shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -1107,8 +1120,49 @@ export function createScene(canvas, opts = {}) {
   function zoomPunch(a) { punch = Math.max(punch, a); }
   function setQuality(q) { quality = q; applyQuality(); }
 
+  function adaptResolution(dt) {
+    if (dt <= 0) return;
+    fpsEma += (1 / Math.max(dt, 1e-3) - fpsEma) * 0.05;
+    fpsT += dt;
+    if (fpsT < 2.5) return;
+    let next = prScale;
+    if (fpsEma < 42 && prScale > 0.55) next = Math.max(0.55, prScale - 0.15);
+    else if (fpsEma > 57 && prScale < 1) next = Math.min(1, prScale + 0.1);
+    if (next !== prScale) { prScale = next; renderer.setPixelRatio(Math.max(0.75, prMax * prScale)); resize(); fpsT = 0; }
+    else fpsT = 1.5;
+  }
+
+  // cinematic cameras: match intro fly-over and replay angle
+  let introT = -1, introDur = 0, replayOn = false;
+  const replayFocus = new THREE.Vector3();
+  function intro(dur) { introT = 0; introDur = dur; }
+  function setReplay(on, focus) { replayOn = on; if (focus) replayFocus.set(focus[0], 0.8, focus[2]); camReady = false; }
+  function cinematic(dt, out, look) {
+    if (replayOn) {
+      // low courtside angle near the net post, looking at the action
+      const sx = replayFocus.x >= 0 ? -1 : 1;
+      const fz = Number.isFinite(replayFocus.z) ? replayFocus.z : 0;
+      out.set(sx * 4.5, 2.5, Math.max(-3, Math.min(3, -fz * 0.2)));
+      look.set(replayFocus.x * 0.5, 1.0, fz);
+      return true;
+    }
+    if (introT >= 0) {
+      introT += dt;
+      const k = Math.min(1, introT / introDur), a = (1 - k) * Math.PI * 1.1 + 0.15;
+      const s = teamSign(viewTeam);
+      const final = new THREE.Vector3(), fLook = new THREE.Vector3(); camTargets(final, fLook);
+      out.set(Math.sin(a) * 18 * (1 - k * 0.3), 9 - k * 2.5, s * Math.cos(a) * 18 * (1 - k * 0.3));
+      out.lerp(final, k * k);
+      look.set(0, 0.5, 0).lerp(fLook, k * k);
+      if (k >= 1) introT = -1;
+      return true;
+    }
+    return false;
+  }
+
   let adOff = 0;
   function render(dt) {
+    adaptResolution(dt);
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     fenceUpdate(Math.min(dt, 0.05));
@@ -1119,8 +1173,9 @@ export function createScene(canvas, opts = {}) {
       const sc = (1 + r.t * 5) * r.size; r.m.scale.set(sc, sc, sc); r.m.material.opacity = (1 - r.t) * 0.4;
     }
     adOff += dt * 0.04; boards.forEach((t) => (t.offset.x = adOff)); ribbonTex.offset.x -= dt * 0.02;
-    camTargets(tmpV, camLook);
-    if (!camReady) { camPos.copy(tmpV); camReady = true; } else camPos.lerp(tmpV, Math.min(1, dt * 3.5));
+    const cine = cinematic(dt, tmpV, camLook);
+    if (!cine) camTargets(tmpV, camLook);
+    if (!camReady || cine) { camPos.copy(tmpV); camReady = true; } else camPos.lerp(tmpV, Math.min(1, dt * 3.5));
     shakeAmp *= Math.exp(-dt * 9); punch *= Math.exp(-dt * 6);
     camera.position.copy(camPos);
     if (punch > 0.001) camera.position.lerp(camLook, punch * 0.1);
@@ -1129,7 +1184,7 @@ export function createScene(canvas, opts = {}) {
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }
 
-  return { renderer, scene, camera, loadAssets, netHit, fenceHit, setAim, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  return { renderer, scene, camera, loadAssets, netHit, fenceHit, setAim, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

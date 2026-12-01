@@ -16,7 +16,7 @@ const store = {
 };
 const S = {
   name: store.get('name', ''), mode: store.get('mode', '1v1'), diff: store.get('diff', 1), len: store.get('len', 4),
-  assist: store.get('assist2', false), gfx: store.get('gfx', window.matchMedia && matchMedia('(pointer:coarse)').matches ? 'mid' : 'high'), sound: store.get('sound', true), music: store.get('music', true),
+  assist: store.get('assist2', false), lefty: store.get('lefty', false), sens: store.get('sens', 1), haptic: store.get('haptic', true), tut: store.get('tut1', false), gfx: store.get('gfx', window.matchMedia && matchMedia('(pointer:coarse)').matches ? 'mid' : 'high'), sound: store.get('sound', true), music: store.get('music', true),
 };
 
 const DIFF = [
@@ -49,7 +49,7 @@ let fxCursor = 0;
 let lastRid = -1, lastMsgId = -1, lastPhase = '';
 let fuego = 0;
 let stats = null;
-let swipe = null, lastD = 1e9;
+let swipe = null, lastD = 1e9, dragSwipe = null;
 let botMem = {};
 const clock = { samples: [], off: 0 };
 const Net = { room: null, game: null, myPeer: null, code: '', hostPeer: null, lastSend: 0, peerC: {}, seenHit: {}, lastLobbyKey: '', unsub: null, joinTimer: 0, available: false };
@@ -132,8 +132,22 @@ function acceptHit(shot) {
   return true;
 }
 
+function machineFeed(now) {
+  // ball machine on the far baseline feeds a mix of drives, lobs, drops and high balls
+  const r = Math.random();
+  const kind = r < 0.5 ? 'drive' : r < 0.72 ? 'lob' : r < 0.86 ? 'drop' : 'bandeja';
+  const p = [(Math.random() - 0.5) * 5, kind === 'bandeja' ? 2.3 : 1.0, -8.6];
+  const sh = makeShot({ kind, p, team: 1, aim: (Math.random() - 0.5) * 1.6, power: 0.3 + Math.random() * 0.5, q: 'good' });
+  sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = 1; sh.team = 1;
+  G.seq = sh.s; G.shot = sh; G.phase = 'rally'; G.rally = 0;
+  setTraj(sh, false);
+  sound.play('hit', 0.5, 0.8);
+}
+
 function hostUpdate(now) {
-  if (G.phase === 'serve') {
+  if (G.phase === 'serve' && G.practice) {
+    if (now - G.phaseAt > 0.9) machineFeed(now);
+  } else if (G.phase === 'serve') {
     const srv = G.slots[G.srv];
     if (srv.k === 'bot' && now - G.phaseAt > 1.15) botServe(G.srv, now);
   } else if (G.phase === 'rally' && traj && traj.outcome) {
@@ -149,6 +163,11 @@ function postMsg(a, b, w, kind) { G.msgId++; G.msg = { id: G.msgId, a, b, w, k: 
 
 function resolvePoint(o, now) {
   const st = slotTeam(G.srv);
+  if (G.practice) {
+    const good = o.winner === myTeam();
+    postMsg(good ? 'ЕСТЬ!' : 'МИМО', REASONS[o.reason] || '', o.winner, 'practice');
+    G.phase = 'point'; G.nextAt = now + 1.0; return;
+  }
   if (o.reason === 'let') { postMsg('LET', 'сетка — переподача', -1, 'fault'); G.phase = 'point'; G.nextAt = now + 1.3; return; }
   if (o.fault && G.faults === 0) {
     G.faults = 1; postMsg('FALTA', 'второй мяч · ' + REASONS[o.reason], -1, 'fault');
@@ -170,6 +189,10 @@ function resolvePoint(o, now) {
   }
   postMsg(kind === 'match' ? 'МАТЧ!' : kind === 'game' ? 'ГЕЙМ!' : o.reason === 'por3' ? 'POR 3!' : 'ОЧКО', reason, winner, kind);
   G.phase = 'point'; G.nextAt = now + (kind === 'match' ? 2.6 : kind === 'game' ? 2.4 : 1.9);
+  // highlight replay (offline): por 3 / door winners, smash winners, long rallies
+  const sh = G.shot;
+  const highlight = o.reason === 'por3' || o.reason === 'puerta' || (sh && (sh.kind === 'smash' || sh.kind === 'por3') && sh.team === winner) || (stats && stats.curRally >= 8);
+  if (!online && highlight && recBuf.length > 20) { startReplay(now + 0.7, traj ? traj.t0 + o.t : now); G.nextAt += 3.4; }
 }
 
 // ---------------------------------------------------------------- trajectory & fx
@@ -181,6 +204,10 @@ function setTraj(shot, fx) {
   if (fx) shotFx(shot);
 }
 
+function buzz(ms) { if (S.haptic && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) { /* ignore */ } }
+// hit-stop: offline only, game time briefly runs slower on the big moments
+let warpUntil = 0, warpScale = 1;
+function hitStop(dur, scale) { if (online) return; warpUntil = performance.now() + dur * 1000; warpScale = scale; }
 function shotFx(shot) {
   const pl = players[shot.by];
   if (pl) pl.swing = { t: hostNow(), kind: shot.kind, side: Math.sign((shot.p[0] - pl.x) * rightSign(slotTeam(shot.by))) || 1 };
@@ -193,10 +220,14 @@ function shotFx(shot) {
   if (shot.by === mySlot) scene.zoomPunch(big ? 0.9 : 0.35);
   // split-step: the other side gets ready as the ball is struck
   for (const o of teamSlots(1 - shot.team)) if (players[o]) players[o].splitT = hostNow();
+  const kmh = Math.round(spd * 3.6);
+  if (stats && shot.by === mySlot) { stats.maxKmh = Math.max(stats.maxKmh || 0, kmh); stats.hits = (stats.hits || 0) + 1; }
   if (shot.by === mySlot) {
-    if (navigator.vibrate) try { navigator.vibrate(shot.fx ? 40 : 14); } catch (e) { /* ignore */ }
-    showChip(SHOT_NAMES[shot.kind] + (shot.fx === 'fire' ? ' 🔥' : ''));
-  }
+    buzz(shot.fx ? 40 : 14);
+    showChip(SHOT_NAMES[shot.kind] + (shot.fx === 'fire' ? ' 🔥' : '') + (kmh >= 70 ? ' · ' + kmh + ' км/ч' : ''));
+    if (big) hitStop(0.16, 0.25);
+    coachEvent('hit');
+  } else if (kmh >= 95 && big) showChip(SHOT_NAMES[shot.kind] + ' · ' + kmh + ' км/ч');
 }
 
 function processEvents(now) {
@@ -463,7 +494,7 @@ function updateMe(dt, now) {
           players[mySlot].lastSide = ci.side;
           const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0 });
           if (sel.fx) fuego = 0;
-          if (q === 'perfect') { fuego = Math.min(1, fuego + 0.24); stats.perfect++; feedback('PERFECT', 'gold'); flash(); }
+          if (q === 'perfect') { fuego = Math.min(1, fuego + 0.24); stats.perfect++; feedback('PERFECT', 'gold'); flash(); hitStop(0.12, 0.3); buzz(25); }
           else {
             if (q === 'good') fuego = Math.min(1, fuego + 0.07);
             feedback(age >= 0.38 ? 'РАНО' : ci.d > lastD + 0.004 ? 'ПОЗДНО' : q === 'stretch' ? 'ДАЛЕКО' : 'ХОРОШО', q === 'good' ? 'ok' : 'bad');
@@ -509,9 +540,10 @@ function fireShot(sh, now) {
 }
 
 function gesture(sw) {
-  const len = Math.hypot(sw.dx, sw.dy);
+  const k = S.sens || 1;
+  const len = Math.hypot(sw.dx, sw.dy) * k;
   const speed = len / Math.max(sw.dur, 0.04);
-  const aim = clamp(sw.dx / 150, -1, 1);
+  const aim = clamp((sw.dx * k) / 150, -1, 1);
   const power = clamp((speed - 300) / 1700, 0, 1) * 0.7 + clamp((len - 40) / 220, 0, 1) * 0.3;
   return { len, speed, aim, power, dx: sw.dx, dy: sw.dy, curve: sw.curve };
 }
@@ -565,6 +597,34 @@ function timingInfo(now) {
 }
 
 // ---------------------------------------------------------------- per-frame
+// ---------------------------------------------------------------- replay
+const recBuf = [];
+let replay = null;
+function record(now) {
+  if (online) return;
+  const b = ballPos(now);
+  recBuf.push({ t: now, ball: [b[0], b[1], b[2]], fx: traj ? traj.shot.fx : '', spin: traj ? { top: traj.shot.tp || 0, side: traj.shot.sp || 0 } : null, pl: players.map((p) => p.lastSt) });
+  while (recBuf.length && now - recBuf[0].t > 4.5) recBuf.shift();
+}
+function startReplay(at, endT) {
+  const frames = recBuf.filter((f) => f.t >= endT - 3.0 && f.t <= endT + 0.4);
+  if (frames.length < 4) return;
+  replay = { at, frames, t0: frames[0].t, t1: frames[frames.length - 1].t, i: 0, lastRt: frames[0].t };
+}
+function playReplay(now, dt) {
+  if (!replay || now < replay.at) return false;
+  const rt = replay.t0 + (now - replay.at) * 0.45;
+  if (rt > replay.t1) { replay = null; scene.setReplay(false); $('replayTag').classList.add('hidden'); return false; }
+  while (replay.i < replay.frames.length - 1 && replay.frames[replay.i + 1].t <= rt) replay.i++;
+  const f = replay.frames[replay.i];
+  scene.setReplay(true, f.ball);
+  $('replayTag').classList.remove('hidden');
+  const rdt = Math.max(0, rt - replay.lastRt); replay.lastRt = rt;
+  f.pl.forEach((st, i) => { if (st && players[i]) scene.posePlayer(players[i].mesh, st, rdt); });
+  scene.setBall(f.ball, true, f.fx, f.spin);
+  return true;
+}
+
 function updatePlayers(dt, now) {
   updateMe(dt, now);
   for (let i = 0; i < players.length; i++) {
@@ -594,7 +654,9 @@ function updatePlayers(dt, now) {
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
     let mood = 0;
     if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil) mood = (t === moodTeam ? 1 : -0.8) * clamp((moodUntil - now) / 0.4, 0, 1);
-    scene.posePlayer(p.mesh, { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] }, dt);
+    const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
+    p.lastSt = st;
+    scene.posePlayer(p.mesh, st, dt);
   }
 }
 
@@ -636,7 +698,7 @@ function ballPos(now) {
 function renderBall(now) {
   const b = ballPos(now);
   const vis = G.phase !== 'lobby' && G.phase !== 'over';
-  scene.setBall(b, vis, traj ? traj.shot.fx : '');
+  scene.setBall(b, vis, traj ? traj.shot.fx : '', traj ? { top: traj.shot.tp || 0, side: traj.shot.sp || 0 } : null);
   // landing marker for incoming ball
   let land = null;
   if (traj && mySlot >= 0 && ballComing(myTeam(), now) && !lastFenceT(now)) {
@@ -650,8 +712,9 @@ function renderBall(now) {
   scene.setLanding(land, traj && traj.shot.fx ? 0xff2d8a : 0xffffff);
   const ti = timingInfo(now);
   lastTiming = ti;
-  if (swipe && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
-    const t = myTeam(), rs = rightSign(t), g = gesture(swipe);
+  const aimSw = dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18 ? dragSwipe : swipe;
+  if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
+    const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
     const over = ti && ti.by > 1.75;
     const kind = g.len < 22 ? 'auto' : g.dy > 0 && g.dy > Math.abs(g.dx) * 0.5 ? 'lob' : over ? 'smash' : g.len < 85 && g.speed < 950 ? 'drop' : 'drive';
     const depth = { auto: 6.5, lob: 9.1, smash: 6.2, drop: 1.9, drive: 6.6 + g.power * 2.8 }[kind];
@@ -868,7 +931,7 @@ function applyHost(h) {
     renderLobby();
     return;
   }
-  if (prevPhase === 'lobby' || !inGame) enterGame();
+  if (prevPhase === 'lobby' || !inGame) { enterGame(); matchIntro(); }
   else if (playersNeedRebuild()) rebuildKeep();
   if (h.rid !== lastRid) { lastRid = h.rid; G.rid = h.rid; onNewRally(); }
   // shot
@@ -920,13 +983,14 @@ function sendHost(now, force) {
 }
 
 // ---------------------------------------------------------------- UI
-const screens = ['menu', 'howto', 'online', 'lobby', 'results', 'pause'];
+const screens = ['menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings'];
+let settingsFrom = 'menu';
 function show(id) {
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
-  const game = id === null || id === 'pause';
+  const game = id === null || id === 'pause' || (id === 'settings' && inGame);
   $('hud').classList.toggle('hidden', !inGame);
   $('touch').classList.toggle('hidden', !inGame || id !== null);
-  sound.setMode(inGame && (id === null || id === 'pause') ? 'game' : 'menu');
+  sound.setMode(inGame && (id === null || id === 'pause' || id === 'settings') ? 'game' : 'menu');
   if (id === 'online') renderRoomList();
   return game;
 }
@@ -974,7 +1038,10 @@ function onMsg(m) {
   if (!m) return;
   const mine = mySlot >= 0 && m.w === myTeam();
   if (m.k === 'fault') { toast('FALTA', m.b, 'cyan'); return; }
+  if (m.k === 'practice') { toast(m.a, m.b, m.w === myTeam() ? 'fuego' : 'cyan'); return; }
+  if (m.w >= 0 && stats && G.shot && G.shot.by === mySlot) { if (m.w === myTeam()) stats.winners++; else stats.errors++; }
   if (m.w >= 0) {
+    if (m.w === myTeam()) buzz([20, 40, 20]);
     moodTeam = m.w; moodUntil = hostNow() + 1.5;
     if (stats) { if (mine) stats.won++; }
     if (mine) fuego = Math.min(1, fuego + 0.12);
@@ -992,7 +1059,11 @@ const txtCache = new Map();
 function setText(id, v) { v = String(v); if (txtCache.get(id) === v) return; txtCache.set(id, v); $(id).textContent = v; }
 function hud(now) {
   const sc = G.score;
-  for (const t of [0, 1]) {
+  if (G.practice) {
+    setText('tn0', 'Отбито'); setText('g0', ''); setText('p0', stats ? stats.hits : 0);
+    setText('tn1', 'PERFECT'); setText('g1', ''); setText('p1', stats ? stats.perfect : 0);
+    $('oro').classList.add('hidden');
+  } else for (const t of [0, 1]) {
     const names = teamSlots(t).map((s) => G.slots[s].n).join(' / ');
     setText('tn' + t, names || TEAM_NAMES[t]);
     setText('g' + t, sc.g[t]);
@@ -1081,7 +1152,15 @@ function renderRoomList() {
   }
 }
 
-function newStats() { return { perfect: 0, por3: 0, por3try: 0, won: 0, maxRally: 0, curRally: 0 }; }
+function newStats() { return { perfect: 0, por3: 0, por3try: 0, won: 0, maxRally: 0, curRally: 0, winners: 0, errors: 0, maxKmh: 0, hits: 0 }; }
+
+function matchIntro() {
+  scene.intro(2.6);
+  if (isHost && G) G.phaseAt = hostNow() + 1.6;
+  const names = [0, 1].map((t) => teamSlots(t).map((s) => G.slots[s].n).join(' / '));
+  if (!G.practice) toast(names[0] + '  —  ' + names[1], 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
+  else toast('ТРЕНИРОВКА', 'пушка подаёт — отбивай', 'cyan');
+}
 
 function enterGame() {
   inGame = true; paused = false;
@@ -1094,6 +1173,36 @@ function enterGame() {
   setTimeout(() => ($('swipehelp').style.display = 'none'), 9000);
 }
 
+function startPractice() {
+  online = false; isHost = true; Net.code = '';
+  G = newMatchState('1v1', 99, 1);
+  G.practice = true;
+  G.slots[0] = { k: 'human', peer: 'me', n: myName() };
+  G.slots[1] = { k: 'bot', peer: '', n: 'Пушка' };
+  mySlot = 0; fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
+  startMatch();
+  enterGame();
+  matchIntro(); coachStart();
+}
+
+// ---------------------------------------------------------------- coach (first match)
+let coach = null;
+function coachShow(text) { const c = $('coach'); c.textContent = text; c.classList.remove('hidden'); }
+function coachHide() { $('coach').classList.add('hidden'); }
+function coachStart() { if (S.tut || mySlot < 0) return; coach = { step: 'move', t: localNow() }; coachShow((S.lefty ? 'Правая' : 'Левая') + ' половина экрана — бег. Проведи пальцем в нужную сторону'); }
+function coachEvent(e) {
+  if (!coach) return;
+  if (e === 'hit' && (coach.step === 'swipe' || coach.step === 'move')) { coach.step = 'kinds'; coach.t = localNow(); coachShow('Отлично! Свайп вниз — свеча, короткий — укороченный, тап — авто'); }
+}
+function coachTick(now) {
+  if (!coach) return;
+  const t = localNow() - coach.t;
+  if (coach.step === 'move' && (joy.active || t > 5)) { coach.step = 'wait'; coach.t = localNow(); coachHide(); }
+  else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп вверх справа — удар. Попади, когда кольцо у ног станет золотым'); }
+  else if (coach.step === 'swipe' && t > 7) coachHide();
+  else if (coach.step === 'kinds' && t > 4.5) { coachHide(); coach = null; S.tut = true; store.set('tut1', true); }
+}
+
 function startOffline() {
   online = false; isHost = true; Net.code = '';
   G = newMatchState(S.mode, S.len, S.diff);
@@ -1101,6 +1210,7 @@ function startOffline() {
   mySlot = 0; fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
   startMatch();
   enterGame();
+  matchIntro(); coachStart();
 }
 
 function hostStart() {
@@ -1108,6 +1218,7 @@ function hostStart() {
   fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
   startMatch();
   enterGame();
+  matchIntro();
   hostLobbyPresence(true);
   sendHost(hostNow(), true);
 }
@@ -1129,7 +1240,8 @@ function showResults() {
   const dash = document.createElement('span'); dash.className = 'dash'; dash.textContent = '–';
   sc.append(String(a), dash, String(b));
   const st = $('resStats'); st.textContent = '';
-  const rows = [['Perfect-удары', stats ? stats.perfect : 0], ['Por 3', stats ? stats.por3 : 0], ['Выиграно очков', stats ? stats.won : 0], ['Лучший розыгрыш', (stats ? stats.maxRally : 0) + ' ударов']];
+  const st0 = stats || newStats();
+  const rows = [['Выиграно очков', st0.won], ['Виннеры', st0.winners], ['Ошибки', st0.errors], ['PERFECT-удары', st0.perfect], ['Самый быстрый удар', (st0.maxKmh || 0) + ' км/ч'], ['Лучший розыгрыш', st0.maxRally + ' ударов'], ['Por 3', st0.por3]];
   for (const [k, v] of rows) { const r = document.createElement('div'); r.className = 'stat'; const s1 = document.createElement('span'); s1.textContent = k; const s2 = document.createElement('span'); s2.textContent = v; r.append(s1, s2); st.appendChild(r); }
   $('rematchBtn').classList.toggle('hidden', online && !isHost);
   setStatus('res', online && !isHost ? 'Реванш запускает хост' : '');
@@ -1167,7 +1279,7 @@ function setupInput() {
     sound.unlock();
     e.preventDefault();
     try { touch.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
-    const left = e.clientX < innerWidth * 0.45 && e.pointerType !== 'mouse';
+    const left = (S.lefty ? e.clientX > innerWidth * 0.55 : e.clientX < innerWidth * 0.45) && e.pointerType !== 'mouse';
     if (left && joy.id === null) {
       joy.id = e.pointerId; joy.ox = e.clientX; joy.oy = e.clientY; joy.vx = joy.vy = 0; joy.active = true;
       const j = $('joy'); j.style.left = e.clientX + 'px'; j.style.top = e.clientY + 'px'; j.classList.add('on');
@@ -1184,14 +1296,18 @@ function setupInput() {
       joy.vx = dx / R; joy.vy = dy / R;
       $('knob').style.transform = `translate(${dx}px,${dy}px)`;
     } else if (sw[e.pointerId]) {
-      sw[e.pointerId].pts.push([e.clientX, e.clientY, performance.now()]);
+      const pts = sw[e.pointerId].pts;
+      pts.push([e.clientX, e.clientY, performance.now()]);
       trail.push([e.clientX, e.clientY, performance.now()]);
+      // live aim while the finger is still moving
+      const a = pts[0], b = pts[pts.length - 1];
+      dragSwipe = { at: localNow(), dx: b[0] - a[0], dy: b[1] - a[1], dur: Math.max(0.03, (b[2] - a[2]) / 1000), curve: 0 };
     }
   });
   const end = (e) => {
     if (e.pointerId === joy.id) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); return; }
     const s = sw[e.pointerId]; if (!s) return;
-    delete sw[e.pointerId];
+    delete sw[e.pointerId]; dragSwipe = null;
     s.pts.push([e.clientX, e.clientY, performance.now()]);
     registerSwipe(s.pts);
   };
@@ -1265,6 +1381,16 @@ function frame() {
   if (online && !isHost && G && G.phase === 'lobby') sendClient(false);
   if (!inGame || !G || G.phase === 'lobby') return;
   const frozen = paused && !online;
+  let rdt = dt;
+  if (!online && performance.now() < warpUntil) { pauseAccum += dt * (1 - warpScale); rdt = dt * warpScale; }
+  if (!frozen && replay && playReplay(hostNow(), dt)) {
+    const now = hostNow();
+    if (isHost) hostUpdate(now);
+    if (G.rid !== lastRid) { lastRid = G.rid; onNewRally(); replay = null; scene.setReplay(false); $('replayTag').classList.add('hidden'); }
+    hud(now);
+    scene.render(dt);
+    return;
+  }
   if (!frozen) {
     const now = hostNow();
     if (players.length && playersNeedRebuild()) rebuildKeep();
@@ -1278,11 +1404,13 @@ function frame() {
     if (mySlot >= 0 && players[mySlot]) { const bp = ballPos(now); scene.setFollow(players[mySlot].x, players[mySlot].z, Number.isFinite(bp[0]) ? bp[0] : players[mySlot].x); }
     processEvents(now);
     renderBall(now);
+    record(now);
+    coachTick(now);
     phaseWatch();
     hud(now);
     if (online) { if (isHost) sendHost(now, false); else sendClient(false); }
   }
-  scene.render(frozen ? 0 : dt);
+  scene.render(frozen ? 0 : rdt);
 }
 
 function processLobbyHost() {
@@ -1313,6 +1441,27 @@ function boot() {
   $('playBots').addEventListener('click', () => { sound.unlock(); startOffline(); });
   $('playOnline').addEventListener('click', () => { sound.unlock(); show('online'); });
   $('howBtn').addEventListener('click', () => show('howto'));
+  $('playPractice').addEventListener('click', () => { sound.unlock(); startPractice(); });
+  seg('leftySeg', S.lefty ? 1 : 0, (v) => { S.lefty = v === '1'; store.set('lefty', S.lefty); });
+  seg('sensSeg', S.sens, (v) => { S.sens = +v; store.set('sens', +v); });
+  seg('hapticSeg', S.haptic ? 1 : 0, (v) => { S.haptic = v === '1'; store.set('haptic', S.haptic); if (S.haptic) buzz(20); });
+  const openSettings = (from) => { settingsFrom = from; show('settings'); };
+  const closeSettings = () => show(settingsFrom);
+  $('menuSettings').addEventListener('click', () => openSettings('menu'));
+  $('pauseSettings').addEventListener('click', () => openSettings('pause'));
+  $('setBack').addEventListener('click', closeSettings);
+  $('setDone').addEventListener('click', closeSettings);
+  $('tutReset').addEventListener('click', () => { S.tut = false; store.set('tut1', false); $('tutReset').textContent = 'Обучение покажем в следующем матче'; });
+  const fsLbl = () => { const b = $('fsBtn'); if (b) b.querySelector('span').textContent = document.fullscreenElement ? 'Выйти из полноэкранного' : 'Во весь экран'; };
+  if (!document.documentElement.requestFullscreen) $('fsBtn').classList.add('hidden');
+  $('fsBtn').addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); try { await screen.orientation.lock('portrait'); } catch (e) { /* not supported */ } }
+    } catch (e) { /* ignore */ }
+    fsLbl();
+  });
+  document.addEventListener('fullscreenchange', fsLbl);
   document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => show('menu')));
   $('createRoom').addEventListener('click', createRoom);
   $('joinBtn').addEventListener('click', () => joinRoom($('codeIn').value));
@@ -1338,7 +1487,7 @@ function boot() {
 
   setupInput();
   initRoom();
-  if (location.hash === '#debug') window.__pf = { scene, get G() { return G; }, get players() { return players; } };
+  if (location.hash === '#debug') window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); };
   scene.loadAssets((f) => { if (bar) bar.style.width = Math.round(f * 100) + '%'; if (lt) lt.textContent = 'Загружаю игроков… ' + Math.round(f * 100) + '%'; })
