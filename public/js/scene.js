@@ -748,6 +748,17 @@ export function createScene(canvas, opts = {}) {
       { hand: V(0.1, 0.45, 1.6), rd: V(0.0, 0.3, 0.95), lhand: V(-0.35, 0.0, 1.0), pole: V(0.3, -0.5, -0.6), tw: -0.35 },
     ],
   };
+  // cortado (slice): high take-back by the shoulder, contact in front at hip height with an open face, finish forward-low
+  STROKES.sl = [
+    { hand: V(0.55, -0.22, 1.48), rd: V(0.2, -0.45, 0.87), lhand: V(-0.2, 0.45, 1.25), pole: V(0.6, -0.4, -0.6), tw: 0.9 },
+    { hand: V(0.36, 0.45, 0.95), rd: V(0.5, 0.82, 0.12), lhand: V(-0.35, 0.2, 1.05), pole: V(0.4, -0.4, -0.8), tw: 0.05 },
+    { hand: V(-0.08, 0.66, 0.84), rd: V(0.12, 0.98, 0.02), lhand: V(-0.45, 0.0, 1.0), pole: V(0.3, -0.6, -0.6), tw: -0.45 },
+  ];
+  STROKES.bsl = [
+    { hand: V(-0.5, -0.2, 1.46), rd: V(-0.2, -0.45, 0.87), lhand: V(-0.36, -0.08, 1.36), pole: V(-0.2, -0.3, -0.9), tw: -0.9 },
+    { hand: V(-0.34, 0.45, 0.95), rd: V(-0.5, 0.82, 0.12), lhand: V(-0.62, -0.1, 1.05), pole: V(-0.1, -0.4, -0.85), tw: -0.05 },
+    { hand: V(0.2, 0.62, 0.88), rd: V(-0.1, 0.98, 0.02), lhand: V(-0.62, -0.25, 1.0), pole: V(0.3, -0.5, -0.7), tw: 0.45 },
+  ];
   STROKES.win = { hand: V(0.28, 0.12, 2.05), rd: V(0.05, 0.15, 0.98), lhand: V(-0.3, 0.2, 1.25), pole: V(0.9, -0.1, 0.1), tw: -0.2 };
   STROKES.lose = { hand: V(0.24, 0.12, 0.78), rd: V(0.1, 0.25, -0.95), lhand: V(-0.22, 0.1, 0.82), pole: V(0.3, -0.3, -0.9), tw: 0 };
   const _key = { hand: V(0, 0, 0), rd: V(0, 0, 0), lhand: V(0, 0, 0), pole: V(0, 0, 0), tw: 0, active: false };
@@ -760,6 +771,7 @@ export function createScene(canvas, opts = {}) {
     if (kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return STROKES.oh;
     if (kind === 'serve') return STROKES.sv;
     if (kind === 'lob') return side < 0 ? STROKES.bh : STROKES.lb;
+    if (kind === 'slice') return side < 0 ? STROKES.bsl : STROKES.sl;
     return side < 0 ? STROKES.bh : STROKES.fh;
   }
   // swing: p 0..1 starting at contact; prep: take-back weight before contact
@@ -977,6 +989,7 @@ export function createScene(canvas, opts = {}) {
     if ((kind === 'bandeja' || kind === 'vibora') && has('bd')) return 'bd';
     if (over || kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return has('oh') ? 'oh' : 'bd';
     if (kind === 'serve') return 'sv';
+    if (kind === 'slice') return 'sl';   // no mocap cut yet: the procedural high-to-low swing
     if (side < 0) return 'bh';
     if (kind === 'lob' && has('lb')) return 'lb';
     if (kind === 'volley' || kind === 'drop') return 'vo';

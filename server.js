@@ -53,16 +53,26 @@ const server = http.createServer((req, res) => {
 });
 
 // ---- rooms ----
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024, perMessageDeflate: false });
 const rooms = new Map();            // name -> Map(peerId -> ws)
 let nextId = 1;
 const ROOM_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
 
-function send(ws, msg) { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+// Test-only network simulation (NETSIM_DELAY_MS / NETSIM_JITTER_MS): delays every frame the server sends,
+// keeping per-socket order, so a slow or VPN'd connection can be reproduced locally. Off in production.
+const SIM_D = +process.env.NETSIM_DELAY_MS || 0, SIM_J = +process.env.NETSIM_JITTER_MS || 0;
+function out(ws, data) {
+  if (ws.readyState !== 1) return;
+  if (!SIM_D && !SIM_J) return ws.send(data);
+  const at = Math.max(ws.simLast || 0, Date.now() + SIM_D + Math.random() * SIM_J);
+  ws.simLast = at;
+  setTimeout(() => { if (ws.readyState === 1) ws.send(data); }, at - Date.now());
+}
+function send(ws, msg) { out(ws, JSON.stringify(msg)); }
 function broadcast(room, msg, except) {
   const m = rooms.get(room); if (!m) return;
   const s = JSON.stringify(msg);
-  for (const [id, ws] of m) if (id !== except && ws.readyState === 1) ws.send(s);
+  for (const [id, ws] of m) if (id !== except) out(ws, s);
 }
 function leave(ws, room) {
   const m = rooms.get(room); if (!m || !m.has(ws.peer)) return;
@@ -72,6 +82,7 @@ function leave(ws, room) {
 }
 
 wss.on('connection', (ws) => {
+  if (ws._socket && ws._socket.setNoDelay) ws._socket.setNoDelay(true);   // no Nagle batching: each frame leaves at once
   ws.peer = 'p' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
   ws.rooms = new Map();             // room -> presence
   ws.alive = true;
@@ -83,6 +94,8 @@ wss.on('connection', (ws) => {
     const now = Date.now(); budget = Math.min(120, budget + (now - last) * 0.06); last = now;
     if (budget < 1) return; budget -= 1;
     let msg; try { msg = JSON.parse(raw); } catch { return; }
+    // clock sync: echo the client's stamp with the server's clock (NTP-style, the client keeps the fastest round trip)
+    if (msg && msg.t === 'time' && Number.isFinite(msg.c)) return send(ws, { t: 'time', c: msg.c, s: Date.now() });
     if (!msg || typeof msg.room !== 'string' || !ROOM_RE.test(msg.room)) return;
     const room = msg.room;
     if (msg.t === 'join') {
@@ -97,7 +110,7 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'pres') {
       if (!ws.rooms.has(room) || typeof msg.p !== 'object' || msg.p === null) return;
       ws.rooms.set(room, msg.p);
-      broadcast(room, { t: 'pres', room, peer: ws.peer, p: msg.p }, ws.peer);
+      broadcast(room, { t: 'pres', room, peer: ws.peer, p: msg.p, ts: Date.now() }, ws.peer);
     } else if (msg.t === 'leave') leave(ws, room);
   });
   ws.on('close', () => { for (const room of [...ws.rooms.keys()]) leave(ws, room); });

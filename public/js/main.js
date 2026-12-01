@@ -26,7 +26,10 @@ const DIFF = [
 ];
 const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'Инес', 'Рауль', 'Пепа'];
 const TEAM_NAMES = ['ОГОНЬ', 'ЛЁД'];
-const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE' };
+const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO' };
+// a mostly sideways swipe cuts the ball (cortado); its direction sets the aim
+const isSliceSwipe = (g) => g.len >= 60 && Math.abs(g.dx) > Math.abs(g.dy) * 1.6;
+const sliceAim = (g) => clamp(Math.sign(g.dx) * (0.35 + Math.min(1, Math.abs(g.dx) / 220) * 0.5), -1, 1);
 const REASONS = {
   doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через калитку!',
   propia: 'мяч в свою сетку', enganchada: 'мяч застрял в сетке', fuera: 'аут', net: 'в сетку', pared: 'в стекло без отскока',
@@ -54,10 +57,13 @@ let stats = null;
 let swipe = null, lastD = 1e9, dragSwipe = null;
 let botMem = {};
 const clock = { samples: [], off: 0 };
-const Net = { room: null, game: null, myPeer: null, code: '', hostPeer: null, lastSend: 0, peerC: {}, seenHit: {}, lastLobbyKey: '', unsub: null, joinTimer: 0, available: false };
+const Net = { room: null, game: null, myPeer: null, code: '', hostPeer: null, lastSend: 0, peerC: {}, seenHit: {}, lastLobbyKey: '', unsub: null, joinTimer: 0, available: false, urgent: false, jit: 0.01, delay: 0.1 };
 
 const localNow = () => Date.now() / 1000 - pauseAccum;
-const hostNow = () => (online && !isHost ? Date.now() / 1000 + clock.off : localNow());
+// Online, every player runs on the server's clock (NTP-style sync in netroom.js), so shot times, phases and
+// interpolation agree to a few ms whatever each phone's clock or network says. Fallback: the old host-relative clock.
+const netClock = () => !!(Net.room && Net.room.clockReady && Net.room.clockReady());
+const hostNow = () => (online ? (netClock() ? Net.room.serverNow() : isHost ? localNow() : Date.now() / 1000 + clock.off) : localNow());
 
 const nSlots = () => (G.mode === '2v2' ? 4 : 2);
 const slotTeam = (i) => (G.mode === '2v2' ? (i < 2 ? 0 : 1) : i);
@@ -90,6 +96,7 @@ function startMatch() {
 }
 
 function newRally() {
+  Net.urgent = true;
   G.rid++; G.phase = 'serve'; G.shot = null; traj = null; G.phaseAt = hostNow(); G.rally = 0;
   pendingLocal = null;
 }
@@ -131,6 +138,7 @@ function acceptHit(shot) {
   } else return false;
   G.seq = shot.s; G.shot = shot; G.phase = 'rally'; G.rally++;
   setTraj(shot, true);
+  Net.urgent = true;
   return true;
 }
 
@@ -164,6 +172,7 @@ function hostUpdate(now) {
 function postMsg(a, b, w, kind) { G.msgId++; G.msg = { id: G.msgId, a, b, w, k: kind }; }
 
 function resolvePoint(o, now) {
+  Net.urgent = true;
   const st = slotTeam(G.srv);
   if (G.practice) {
     const good = o.winner === myTeam();
@@ -198,9 +207,17 @@ function resolvePoint(o, now) {
 }
 
 // ---------------------------------------------------------------- trajectory & fx
+let ballCorr = null, ballCorrAt = 0;
 function setTraj(shot, fx) {
-  traj = computeTraj(shot);
   const now = hostNow();
+  const prev = online && traj && G && G.phase !== 'serve' ? posAt(traj, now - ballDebt, [0, 0, 0]) : null;
+  traj = computeTraj(shot);
+  if (fin(shot.t0) && ballDebt > now - shot.t0) ballDebt = Math.max(0, now - shot.t0);   // never draw a shot before it was hit
+  if (prev) {
+    const np = posAt(traj, now - ballDebt, [0, 0, 0]), d = [prev[0] - np[0], prev[1] - np[1], prev[2] - np[2]], m = Math.hypot(d[0], d[1], d[2]);
+    if (m > 0.03 && m < 6) { ballCorr = d; ballCorrAt = performance.now(); }
+    if (window.__pf) (window.__corrLog || (window.__corrLog = [])).push({ m: +m.toFixed(2), debt: +ballDebt.toFixed(3), late: +(now - shot.t0).toFixed(3), by: shot.by, me: mySlot, s: shot.s, host: isHost, kind: shot.kind, oldBy: traj ? null : null });
+  }
   fxCursor = 0;
   while (fxCursor < traj.events.length && traj.t0 + traj.events[fxCursor].t < now - 0.08) fxCursor++;
   if (fx) shotFx(shot);
@@ -224,7 +241,7 @@ function shotFx(shot) {
   if (pl) {
     const side = Math.sign((shot.p[0] - pl.x) * rightSign(slotTeam(shot.by))) || 1;
     const over = shot.kind === 'smash' || shot.kind === 'bandeja' || shot.kind === 'vibora' || shot.kind === 'por3';
-    pl.swing = { t: hostNow(), kind: shot.kind, side, reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
+    pl.swing = { t: Math.min(hostNow(), fin(shot.t0) ? shot.t0 : hostNow()), kind: shot.kind, side, reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
   }
   const spd = Math.hypot(shot.v[0], shot.v[1], shot.v[2]);
   const big = shot.kind === 'smash' || shot.kind === 'por3' || shot.kind === 'vibora' || shot.fx === 'fire';
@@ -449,6 +466,7 @@ function botHit(s, ci, now) {
     else kind = r < d.smash ? 'smash' : r < d.smash + 0.2 ? 'vibora' : 'bandeja';
   } else if (nearNet && ci.bounces === 0) kind = r < 0.16 ? 'drop' : 'volley';
   else if (oppAtNet && r < 0.42) kind = 'lob';
+  else if (ci.ball[1] < 1.05 && Math.random() < 0.26 + G.diff * 0.04) kind = 'slice';   // low ball from the back: cut it
   else if (r < 0.07 + G.diff * 0.04) kind = 'drop';
   // aim: away from a lone opponent; in 2v2 between the pair or at the feet of the net player
   let aim = clamp(-Math.sign(avg || (Math.random() - 0.5)) * (0.35 + Math.random() * 0.55) + (Math.random() - 0.5) * d.err, -1, 1);
@@ -569,6 +587,7 @@ function swipePreview(sw) {
   const len = Math.hypot(sw.dx, sw.dy), speed = len / Math.max(sw.dur, 0.04);
   if (len < 22) return 'авто';
   if (sw.dy > 0 && sw.dy > Math.abs(sw.dx) * 0.5) return 'GLOBO';
+  if (len >= 60 && Math.abs(sw.dx) > Math.abs(sw.dy) * 1.6) return 'CORTADO ' + (sw.dx > 0 ? '→' : '←');
   if (len < 85 && speed < 950) return 'DEJADA';
   const dir = sw.dx > 40 ? ' ↗' : sw.dx < -40 ? ' ↖' : ' ↑';
   return (fuego >= 1 ? 'FUEGO' : 'УДАР') + dir;
@@ -578,8 +597,8 @@ function fireShot(sh, now) {
   sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = mySlot;
   if (isHost) { if (!acceptHit(sh)) { /* ignored */ } }
   else {
-    pendingLocal = { s: sh.s, at: localNow() };
-    G.shot = sh; setTraj(sh, true);
+    pendingLocal = { s: sh.s, at: localNow(), by: mySlot };
+    G.seq = sh.s; G.phase = 'rally'; G.shot = sh; setTraj(sh, true);
     Net.myHit = sh; sendClient(true);
   }
 }
@@ -616,6 +635,7 @@ function selectShot(g, ci) {
     if (Math.abs(spin) > 2.5) return { kind: 'vibora', aim: g.aim, power: g.power };
     return { kind: 'smash', aim: g.aim, power: g.power };
   }
+  if (isSliceSwipe(g)) return { kind: 'slice', aim: sliceAim(g), power: g.power };
   if (g.len < 85 && g.speed < 950) return { kind: 'drop', aim: g.aim, power: g.power };
   const kind = ci.bounces === 0 && Math.abs(ci.ball[2]) < 5 ? 'volley' : 'drive';
   if (full && g.power > 0.35) return { kind, aim: g.aim, power: g.power, fx: 'fire', spin };
@@ -671,6 +691,8 @@ function playReplay(now, dt) {
 }
 
 function updatePlayers(dt, now) {
+  // interpolation delay follows the measured network jitter: tight on good links, more cushion on bad ones
+  if (online) Net.delay += (clamp(0.07 + Net.jit * 2.5 + (Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.08, 0.3) - Net.delay) * Math.min(1, dt * 0.8);
   updateMe(dt, now);
   for (let i = 0; i < players.length; i++) {
     if (i === mySlot) continue;
@@ -678,9 +700,10 @@ function updatePlayers(dt, now) {
     if (isHost && s.k === 'bot') { botThink(i, dt, now); p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, slotTeam(i)); }
     else {
       const ox = p.x, oz = p.z;
-      const k = Math.min(1, dt * 14);
-      p.x += (p.tx - p.x) * k; p.z += (p.tz - p.z) * k;
-      p.vx = (p.x - ox) / Math.max(dt, 1e-3); p.vz = (p.z - oz) / Math.max(dt, 1e-3);
+      if (online && sampleRemote(p, now - Net.delay, _rs)) { p.x = _rs[0]; p.z = _rs[1]; }
+      else { const k = Math.min(1, dt * 14); p.x += (p.tx - p.x) * k; p.z += (p.tz - p.z) * k; }
+      const kv = Math.min(1, dt * 12);
+      p.vx += ((p.x - ox) / Math.max(dt, 1e-3) - p.vx) * kv; p.vz += ((p.z - oz) / Math.max(dt, 1e-3) - p.vz) * kv;
     }
   }
   const ball = ballPos(now);
@@ -759,8 +782,38 @@ function ballPos(now) {
   return ballTmp;
 }
 
+// Remote-hit hold (online): as the ball reaches a remote human, its *display* clock eases off by up to the network
+// delay, so when their hit arrives the ball leaves the racket at the contact instant instead of having flown past.
+// If no hit comes (a miss), the display clock catches up within a few tenths of a second. Simulation time is untouched.
+let ballDebt = 0;
+function updateBallDebt(dt, now) {
+  if (!online || !traj || !G || G.phase !== 'rally') { ballDebt = Math.max(0, ballDebt - dt * 1.2); return; }
+  const td = now - ballDebt;
+  // whose reply is remote? On the host: other humans. On a client: everyone but me (the host runs the bots).
+  let rate = 0;
+  for (let i = 0; i < players.length; i++) {
+    const s = G.slots[i];
+    if (i === mySlot || !s || slotTeam(i) === traj.shot.team || (isHost && s.k !== 'human')) continue;
+    const ii = idxAt(traj, td);
+    if (!traj.LIVE[ii]) continue;
+    rate = Math.max(rate, 0.18);                                  // incoming to them: the ball runs at ~82 % speed
+    const ci = contactInfo(i, td);
+    if (ci && ci.d < 1.7) { rate = Math.max(rate, ci.d < 1.0 ? 0.9 : 0.6); }   // at their racket: slow right down
+  }
+  // a remote hit reaches us about one round trip after contact (their uplink + our downlink)
+  const rtt = Net.room && Net.room.rttMin ? Net.room.rttMin() / 1000 : 0.1;
+  const cap = clamp(rtt + 0.03 + Math.min(0.04, Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.03, 0.35);
+  if (rate > 0 && ballDebt < cap) ballDebt = Math.min(cap, ballDebt + dt * rate);
+  else if (rate === 0) ballDebt = Math.max(0, ballDebt - dt * 0.9);
+}
 function renderBall(now) {
+  now -= ballDebt;
   const b = ballPos(now);
+  if (ballCorr) {   // a late shot: the drawn ball glides onto the true trajectory over ~0.1 s instead of teleporting
+    const k = Math.exp(-(performance.now() - ballCorrAt) / 90);
+    if (k < 0.01) ballCorr = null;
+    else { b[0] += ballCorr[0] * k; b[1] = Math.max(0.03, b[1] + ballCorr[1] * k); b[2] += ballCorr[2] * k; }
+  }
   const vis = G.phase !== 'lobby' && G.phase !== 'over';
   scene.setBall(b, vis, traj ? traj.shot.fx : '', traj ? spinAt(traj, now, spinTmp) : null);
   // landing marker for incoming ball
@@ -780,10 +833,10 @@ function renderBall(now) {
   if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
     const over = ti && ti.by > 1.75;
-    const kind = g.len < 22 ? 'auto' : g.dy > 0 && g.dy > Math.abs(g.dx) * 0.5 ? 'lob' : over ? 'smash' : g.len < 85 && g.speed < 950 ? 'drop' : 'drive';
+    const kind = g.len < 22 ? 'auto' : g.dy > 0 && g.dy > Math.abs(g.dx) * 0.5 ? 'lob' : over ? 'smash' : isSliceSwipe(g) ? 'slice' : g.len < 85 && g.speed < 950 ? 'drop' : 'drive';
     const pw = kind === 'auto' ? 0.45 : g.power;
-    const depth = { auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, drop: 1.9, drive: 6.6 + pw * 2.8 }[kind];
-    const ax = kind === 'auto' ? autoAim(t) : g.aim;
+    const depth = { auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, drop: 1.9, drive: 6.6 + pw * 2.8, slice: 6.4 + pw * 2.4 }[kind];
+    const ax = kind === 'auto' ? autoAim(t) : kind === 'slice' ? sliceAim(g) : g.aim;
     const low = ti && ti.by < 0.5 && !over;
     let spread = (0.22 + 0.95 * pw * pw) * (low ? 1.3 : 1) * ({ smash: 1.25, lob: 0.72, drop: 0.75 }[kind] || 1) * 0.85;
     const x = clamp(rs * ax * 4.45, -4.8, 4.8);
@@ -923,7 +976,14 @@ function onGamePeers(ch) {
     for (const p of ch.peers) {
       if (p.isMe || p.peer === Net.hostPeer) continue;
       const c = p.presence && p.presence.c;
-      if (c && typeof c === 'object') Net.peerC[p.peer] = c;
+      if (c && typeof c === 'object') {
+        Net.peerC[p.peer] = c;
+        if (G && G.phase !== 'lobby') {
+          const i = G.slots.findIndex((s) => s.peer === p.peer);
+          if (i >= 0 && i !== mySlot && players[i] && fin(c.x) && fin(c.z) && fin(c.ts)) pushSample(players[i], c.ts, c.x, c.z);
+          peerHit(p.peer, c);
+        }
+      }
     }
   }
 }
@@ -948,21 +1008,70 @@ function hostSeats() {
   hostLobbyPresence(false);
 }
 
+function remoteShot(slot, h) {
+  if (!Array.isArray(h.p) || !Array.isArray(h.v) || h.p.length !== 3 || h.v.length !== 3 || ![...h.p, ...h.v, h.t0].every(fin)) return null;
+  if (Math.hypot(...h.v) > 45) return null;
+  return {
+    s: h.s, t0: h.t0, p: h.p, v: h.v, sp: fin(h.sp) ? clamp(h.sp, -9, 9) : 0, tp: fin(h.tp) ? clamp(h.tp, -3, 3) : 0, sd: fin(h.sd) ? Math.abs(h.sd | 0) % 100000 : 1, team: slotTeam(slot), by: slot,
+    kind: SHOT_NAMES[h.kind] ? h.kind : 'drive', fx: h.fx === 'fire' || h.fx === 'por3' ? h.fx : '', sv: h.sv ? 1 : 0, bx: h.bx === 1 ? 1 : -1,
+  };
+}
+// Client fast path: another player's hit arrives straight from that player (one server hop) instead of waiting
+// for the host to accept it and re-broadcast. Applied provisionally; the host's state confirms or overrides it.
+function peerHit(peer, c) {
+  const h = c && c.hit;
+  if (!G || isHost || !h || typeof h !== 'object' || !fin(h.s)) return;
+  const key = h.s + ':' + h.t0;
+  if (Net.seenHit[peer] === key) return;
+  Net.seenHit[peer] = key;
+  const slot = G.slots.findIndex((s) => s.peer === peer);
+  if (slot < 0 || slot === mySlot || h.s !== G.seq + 1) return;
+  const shot = remoteShot(slot, h); if (!shot) return;
+  if (G.phase === 'serve') { if (slot !== G.srv || !shot.sv) return; }
+  else if (G.phase === 'rally') { if (!traj || shot.sv || !hittableIdx(traj, idxAt(traj, shot.t0), shot.team)) return; }
+  else return;
+  G.seq = shot.s; G.shot = shot; G.phase = 'rally';
+  pendingLocal = { s: shot.s, at: localNow(), by: slot };
+  setTraj(shot, true);
+}
+
+// ---- remote players: timestamped snapshots, rendered a little in the past and interpolated ----
+function pushSample(p, t, x, z) {
+  if (!p || !fin(t) || !fin(x) || !fin(z)) return;
+  const b = p.nb || (p.nb = []);
+  if (b.length && t <= b[b.length - 1].t) return;
+  const nowS = performance.now() / 1000;
+  if (p.lastArr) { const ia = nowS - p.lastArr; Net.jit = Net.jit * 0.92 + Math.min(0.3, Math.abs(ia - 0.05)) * 0.08; }
+  p.lastArr = nowS;
+  b.push({ t, x, z }); if (b.length > 40) b.shift();
+}
+function sampleRemote(p, rt, out) {
+  const b = p.nb; if (!b || !b.length) return false;
+  if (rt <= b[0].t) { out[0] = b[0].x; out[1] = b[0].z; return true; }
+  for (let i = b.length - 1; i >= 0; i--) {
+    if (b[i].t > rt) continue;
+    const a = b[i], c = b[i + 1];
+    if (c) { const k = (rt - a.t) / Math.max(1e-4, c.t - a.t); out[0] = a.x + (c.x - a.x) * k; out[1] = a.z + (c.z - a.z) * k; return true; }
+    // ran out of snapshots (loss / a late packet): coast on the last velocity for a moment, easing off
+    const pr = b[i - 1], dt = Math.min(0.25, rt - a.t), ease = dt * (1 - dt / 0.5);
+    if (pr && a.t > pr.t) { out[0] = a.x + ((a.x - pr.x) / (a.t - pr.t)) * ease; out[1] = a.z + ((a.z - pr.z) / (a.t - pr.t)) * ease; }
+    else { out[0] = a.x; out[1] = a.z; }
+    return true;
+  }
+  return false;
+}
+const _rs = [0, 0];
+
 function processClientHits() {
   for (const [peer, c] of Object.entries(Net.peerC)) {
     const slot = G.slots.findIndex((s) => s.peer === peer);
     if (slot < 0) continue;
-    if (fin(c.x) && fin(c.z)) { players[slot].tx = clamp(c.x, -6, 6); players[slot].tz = clamp(c.z, -11, 11); }
+    if (fin(c.x) && fin(c.z)) { players[slot].tx = clamp(c.x, -6, 6); players[slot].tz = clamp(c.z, -11, 11); if (fin(c.ts)) pushSample(players[slot], c.ts, players[slot].tx, players[slot].tz); }
     const h = c.hit;
     if (h && typeof h === 'object' && fin(h.s) && Net.seenHit[peer] !== h.s + ':' + h.t0) {
       Net.seenHit[peer] = h.s + ':' + h.t0;
-      if (!Array.isArray(h.p) || !Array.isArray(h.v) || h.p.length !== 3 || h.v.length !== 3 || ![...h.p, ...h.v, h.t0].every(fin)) continue;
-      if (Math.hypot(...h.v) > 45) continue;
-      const shot = {
-        s: h.s, t0: h.t0, p: h.p, v: h.v, sp: fin(h.sp) ? clamp(h.sp, -9, 9) : 0, tp: fin(h.tp) ? clamp(h.tp, -3, 3) : 0, sd: fin(h.sd) ? Math.abs(h.sd | 0) % 100000 : 1, team: slotTeam(slot), by: slot,
-        kind: SHOT_NAMES[h.kind] ? h.kind : 'drive', fx: h.fx === 'fire' || h.fx === 'por3' ? h.fx : '', sv: h.sv ? 1 : 0, bx: h.bx === 1 ? 1 : -1,
-      };
-      acceptHit(shot);
+      const shot = remoteShot(slot, h);
+      if (shot) acceptHit(shot);
     }
   }
 }
@@ -981,7 +1090,7 @@ function packHost(now) {
 
 function applyHost(h) {
   if (!h || typeof h !== 'object' || h.v !== 1) return;
-  if (fin(h.now)) {
+  if (fin(h.now) && !netClock()) {
     clock.samples.push(h.now - Date.now() / 1000);
     if (clock.samples.length > 80) clock.samples.shift();
     clock.off = Math.max(...clock.samples) + 0.035;
@@ -993,7 +1102,11 @@ function applyHost(h) {
   const prevPhase = G.phase;
   G.phase = ['lobby', 'serve', 'rally', 'point', 'over'].includes(h.ph) ? h.ph : 'lobby';
   if (Array.isArray(h.sc)) G.score = { p: [h.sc[0] | 0, h.sc[1] | 0], g: [h.sc[2] | 0, h.sc[3] | 0] };
-  G.srv = clamp(h.srv | 0, 0, nSlots() - 1); G.faults = h.f | 0; G.seq = h.seq | 0; G.winner = fin(h.w) ? h.w : -1;
+  G.srv = clamp(h.srv | 0, 0, nSlots() - 1); G.faults = h.f | 0; G.winner = fin(h.w) ? h.w : -1;
+  // a provisional hit (mine or a peer's) the host hasn't echoed yet keeps the rally going locally
+  const prov = pendingLocal && pendingLocal.s > (h.seq | 0) && localNow() - pendingLocal.at < 1.2;
+  G.seq = prov ? pendingLocal.s : h.seq | 0;
+  if (prov && (G.phase === 'serve' || G.phase === 'rally')) G.phase = 'rally';
   if (fin(h.pa)) G.phaseAt = h.pa;
   mySlot = G.slots.findIndex((s) => s.k === 'human' && s.peer === Net.myPeer);
   if (G.phase === 'lobby') {
@@ -1008,11 +1121,11 @@ function applyHost(h) {
   const sh = h.shot;
   if (sh && Array.isArray(sh.p) && Array.isArray(sh.v)) {
     const cur = G.shot;
-    if (pendingLocal && sh.s >= pendingLocal.s && !(sh.s === pendingLocal.s && sh.by === mySlot)) pendingLocal = null;
+    if (pendingLocal && sh.s >= pendingLocal.s && !(sh.s === pendingLocal.s && sh.by === pendingLocal.by)) pendingLocal = null;
     if (!cur || cur.s !== sh.s || cur.by !== sh.by || cur.t0 !== sh.t0) {
-      const keepLocal = pendingLocal && sh.s < pendingLocal.s && localNow() - pendingLocal.at < 0.9;
+      const keepLocal = pendingLocal && sh.s < pendingLocal.s && localNow() - pendingLocal.at < 1.2;
       if (!keepLocal) {
-        const mine = pendingLocal && sh.s === pendingLocal.s && sh.by === mySlot;
+        const mine = pendingLocal && sh.s === pendingLocal.s && sh.by === pendingLocal.by;
         const shot = { ...sh, team: slotTeam(sh.by) };
         G.shot = shot;
         if (!mine) setTraj(shot, true); else if (!traj || traj.t0 !== shot.t0) setTraj(shot, false);
@@ -1021,10 +1134,10 @@ function applyHost(h) {
     }
   } else if (!sh && !pendingLocal) { G.shot = null; traj = null; }
   // other players' positions
-  if (Array.isArray(h.b)) h.b.forEach((q, i) => { if (Array.isArray(q) && players[i] && i !== mySlot && fin(q[0]) && fin(q[1])) { players[i].tx = q[0]; players[i].tz = q[1]; } });
+  if (Array.isArray(h.b)) h.b.forEach((q, i) => { if (Array.isArray(q) && players[i] && i !== mySlot && fin(q[0]) && fin(q[1])) { players[i].tx = q[0]; players[i].tz = q[1]; if (fin(h.now)) pushSample(players[i], h.now, q[0], q[1]); } });
   for (let i = 0; i < nSlots(); i++) {
     const s = G.slots[i]; if (i === mySlot || s.k !== 'human' || !players[i]) continue;
-    const c = Net.peerC[s.peer]; if (c && fin(c.x) && fin(c.z)) { players[i].tx = c.x; players[i].tz = c.z; }
+    const c = Net.peerC[s.peer]; if (c && fin(c.x) && fin(c.z)) { players[i].tx = c.x; players[i].tz = c.z; if (fin(c.ts)) pushSample(players[i], c.ts, c.x, c.z); }
   }
   if (h.m && h.m.id !== lastMsgId) { lastMsgId = h.m.id; G.msg = { id: h.m.id, a: String(h.m.a || '').slice(0, 20), b: String(h.m.b || '').slice(0, 60), w: h.m.w, k: h.m.k }; onMsg(G.msg); }
 }
@@ -1035,13 +1148,13 @@ function sendClient(force) {
   if (!force && t - Net.lastSend < 0.05) return;
   Net.lastSend = t;
   const p = mySlot >= 0 && players[mySlot];
-  const c = { n: myName(), w: Net.wantSeat ?? -1 };
+  const c = { n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()) };
   if (p) { c.x = r2(p.x); c.z = r2(p.z); }
   if (Net.myHit && G && Net.myHit.s > G.seq - 1) {
     const h = Net.myHit;
     c.hit = { s: h.s, t0: h.t0, p: h.p, v: h.v, sp: h.sp, tp: h.tp, sd: h.sd, kind: h.kind, fx: h.fx, sv: h.sv, bx: h.bx };
   }
-  Net.game.presence({ c }).catch(() => {});
+  Net.game.presence({ c }, !!force).catch(() => {});
 }
 
 function sendHost(now, force) {
@@ -1049,7 +1162,7 @@ function sendHost(now, force) {
   const t = localNow();
   if (!force && t - Net.lastSend < 0.05) return;
   Net.lastSend = t;
-  Net.game.presence({ h: packHost(now) }).catch(() => {});
+  Net.game.presence({ h: packHost(now) }, !!force).catch(() => {});
 }
 
 // ---------------------------------------------------------------- UI
@@ -1145,7 +1258,7 @@ function hud(now) {
   const arc = $('meterArc'); arc.setAttribute('stroke-dashoffset', String(270 * (1 - fuego)));
   $('meter').classList.toggle('full', fuego >= 1);
   setText('meterLb', fuego >= 1 ? 'FUEGO ГОТОВ' : 'FUEGO');
-  setText('netstat', online ? Net.code : '');
+  setText('netstat', online ? Net.code + (Net.room && Net.room.rtt && Net.room.rtt() ? ' · ' + Math.round(Net.room.rtt()) + 'мс' : '') : '');
   // hint
   if (G.phase === 'serve' && G.srv === mySlot) setHint(G.faults ? 'Вторая подача — свайп вверх' : 'Твоя подача — свайп вверх (влево/вправо — угол)', false);
   else if (G.phase === 'serve') setHint('Подаёт ' + G.slots[G.srv].n, false);
@@ -1361,9 +1474,10 @@ function setupInput() {
   });
   touch.addEventListener('pointermove', (e) => {
     if (e.pointerId === joy.id) {
+      // the base stays where the thumb first landed; past the rim the knob just pins to the edge (full speed)
       let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
       const d = Math.hypot(dx, dy), R = 52;
-      if (d > R) { joy.ox += (dx / d) * (d - R); joy.oy += (dy / d) * (d - R); dx = (dx / d) * R; dy = (dy / d) * R; const j = $('joy'); j.style.left = joy.ox + 'px'; j.style.top = joy.oy + 'px'; }
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
       joy.vx = dx / R; joy.vy = dy / R;
       $('knob').style.transform = `translate(${dx}px,${dy}px)`;
     } else if (sw[e.pointerId]) {
@@ -1473,13 +1587,14 @@ function frame() {
     const nSub = Math.max(1, Math.ceil(realDt / 0.04));
     for (let k = nSub - 1; k >= 0; k--) updatePlayers(realDt / nSub, now - (k * realDt) / nSub);
     if (mySlot >= 0 && players[mySlot]) { const bp = ballPos(now); scene.setFollow(players[mySlot].x, players[mySlot].z, Number.isFinite(bp[0]) ? bp[0] : players[mySlot].x); }
-    processEvents(now);
+    updateBallDebt(realDt, now);
+    processEvents(now - ballDebt);
     renderBall(now);
     record(now);
     coachTick(now);
     phaseWatch();
     hud(now);
-    if (online) { if (isHost) sendHost(now, false); else sendClient(false); }
+    if (online) { if (isHost) { sendHost(now, Net.urgent); Net.urgent = false; } else sendClient(false); }
   }
   scene.render(frozen ? 0 : rdt);
 }
@@ -1558,7 +1673,7 @@ function boot() {
 
   setupInput();
   initRoom();
-  if (/debug/.test(location.hash)) window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; } };
+  if (/debug/.test(location.hash)) window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); };
   scene.loadAssets((f) => { if (bar) bar.style.width = Math.round(f * 100) + '%'; if (lt) lt.textContent = 'Загружаю игроков… ' + Math.round(f * 100) + '%'; })

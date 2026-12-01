@@ -332,7 +332,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   const ts = teamSign(team), rs = rightSign(team);
   const opp = -ts; // opponent z sign
   const by = p[1];
-  const ground = kind === 'drive' || kind === 'volley';
+  const ground = kind === 'drive' || kind === 'volley' || kind === 'slice';
   // contact height: a ball at the shoelaces can only be lifted; a ball at chest height can be attacked
   const low = ground && by < 0.5, high = ground && by > 1.1 && by < 1.8;
   let pw = q === 'perfect' ? Math.min(1, power + 0.12) : q === 'stretch' ? power * 0.72 : power;
@@ -348,7 +348,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   const jx = g() * err, jz = g() * err;
   let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
   let sv = 0, bx = 0;
-  const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0 };
+  const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0, slice: -2.4 };
   let tp = (TOP[kind] ?? 0) + (fx === 'fire' ? 0.8 : 0);
   if (kind === 'drive') tp += pw * 0.6;   // a full swing brushes up: more pace, more dip
   if (low) tp += 0.5;
@@ -370,6 +370,15 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
       T = Math.max(0.42, dist / spd);
       clear = (low ? 0.3 : 0.16) - pw * 0.08;
+      break;
+    }
+    case 'slice': {
+      // cortado: heavy backspin, flat and low over the net; skids on the turf and dies off the glass
+      depth = 6.4 + pw * 2.4;
+      const spd = 11 + pw * 6;
+      const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
+      T = Math.max(0.5, dist / spd);
+      clear = low ? 0.26 : 0.12;
       break;
     }
     case 'lob':
