@@ -137,7 +137,7 @@ function machineFeed(now) {
   const r = Math.random();
   const kind = r < 0.5 ? 'drive' : r < 0.72 ? 'lob' : r < 0.86 ? 'drop' : 'bandeja';
   const p = [(Math.random() - 0.5) * 5, kind === 'bandeja' ? 2.3 : 1.0, -8.6];
-  const sh = makeShot({ kind, p, team: 1, aim: (Math.random() - 0.5) * 1.6, power: 0.3 + Math.random() * 0.5, q: 'good' });
+  const sh = makeShot({ kind, p, team: 1, aim: (Math.random() - 0.5) * 1.6, power: 0.3 + Math.random() * 0.5, q: 'perfect' });
   sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = 1; sh.team = 1;
   G.seq = sh.s; G.shot = sh; G.phase = 'rally'; G.rally = 0;
   setTraj(sh, false);
@@ -204,16 +204,32 @@ function setTraj(shot, fx) {
   if (fx) shotFx(shot);
 }
 
+// step into the ball: offset from the stroke's natural contact point to the real ball (world xz, ≤ 0.55 m)
+function reachVec(i, bx, bz, side) {
+  const p = players[i]; if (!p) return null;
+  const t = slotTeam(i), rs = rightSign(t), ts = teamSign(t);
+  let dx = bx - (p.x + rs * 0.45 * side), dz = bz - (p.z - ts * 0.35);
+  const d = Math.hypot(dx, dz);
+  if (d > 0.55) { dx *= 0.55 / d; dz *= 0.55 / d; }
+  return [dx, dz];
+}
 function buzz(ms) { if (S.haptic && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) { /* ignore */ } }
 // hit-stop: offline only, game time briefly runs slower on the big moments
 let warpUntil = 0, warpScale = 1;
 function hitStop(dur, scale) { if (online) return; warpUntil = performance.now() + dur * 1000; warpScale = scale; }
 function shotFx(shot) {
   const pl = players[shot.by];
-  if (pl) pl.swing = { t: hostNow(), kind: shot.kind, side: Math.sign((shot.p[0] - pl.x) * rightSign(slotTeam(shot.by))) || 1 };
-  const big = shot.kind === 'smash' || shot.kind === 'por3' || shot.kind === 'vibora' || shot.fx === 'fire';
+  if (pl) {
+    const side = Math.sign((shot.p[0] - pl.x) * rightSign(slotTeam(shot.by))) || 1;
+    const over = shot.kind === 'smash' || shot.kind === 'bandeja' || shot.kind === 'vibora' || shot.kind === 'por3';
+    pl.swing = { t: hostNow(), kind: shot.kind, side, reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
+  }
   const spd = Math.hypot(shot.v[0], shot.v[1], shot.v[2]);
+  const big = shot.kind === 'smash' || shot.kind === 'por3' || shot.kind === 'vibora' || shot.fx === 'fire';
   sound.play(big ? 'smash' : 'hit', clamp(0.35 + spd / 40, 0.4, 1), clamp(0.86 + spd / 120, 0.9, 1.15) + Math.random() * 0.05);
+  const dir = [shot.v[0] / (spd || 1), shot.v[1] / (spd || 1), shot.v[2] / (spd || 1)];
+  scene.ballImpact(dir, spd * 1.1);
+  scene.ripple(shot.p, dir, shot.fx ? 0xff7a1a : 0xffffff, 0.5 + spd / 35);
   if (shot.fx) scene.sparks(shot.p, 0xff2d8a, 34, 6, 1.5, true);
   else scene.sparks(shot.p, 0xd8e24a, 4, 1.2, 0.4);
   if (big) scene.shake(shot.fx ? 0.32 : 0.12);
@@ -235,12 +251,18 @@ function processEvents(now) {
   const ev = traj.events;
   while (fxCursor < ev.length && traj.t0 + ev[fxCursor].t <= now) {
     const e = ev[fxCursor++];
-    if (e.type === 'floor') { sound.play('bounce', clamp(e.speed / 9, 0.15, 0.8), 0.95 + Math.random() * 0.1); if (e.speed > 4) scene.sparks(e.p, 0xbfd8ff, 5, 1.2, 0.5); }
+    if (e.type === 'floor') {
+      sound.play('bounce', clamp(e.speed / 9, 0.15, 0.8), 0.95 + Math.random() * 0.1);
+      if (e.speed > 4) scene.sparks(e.p, 0xbfd8ff, 5, 1.2, 0.5);
+      scene.ballImpact([0, 1, 0], e.speed);
+      if (e.speed > 2.5) { const i = clamp(Math.round(e.t / C.DT), 2, traj.n - 2), P = traj.P; scene.bounceMark(e.p, P[(i + 2) * 3] - P[(i - 2) * 3], P[(i + 2) * 3 + 2] - P[(i - 2) * 3 + 2], e.speed); }
+    }
     else if (e.type === 'glass') {
+      scene.ballImpact(e.n, e.speed);
       sound.play('glass', clamp(e.speed / 18, 0.25, 1), 0.9 + Math.random() * 0.15);
       scene.ripple(e.p, e.n, 0x7fe9ff, 1 + e.speed / 20);
       if (e.speed > 13) scene.shake(0.12);
-    } else if (e.type === 'mesh') { sound.play('mesh', clamp(e.speed / 16, 0.3, 1), 0.92 + Math.random() * 0.16); scene.fenceHit(e.p, e.n, e.speed || 8); }
+    } else if (e.type === 'mesh') { scene.ballImpact(e.n, (e.speed || 8) * 0.6); sound.play('mesh', clamp(e.speed / 16, 0.3, 1), 0.92 + Math.random() * 0.16); scene.fenceHit(e.p, e.n, e.speed || 8); }
     else if (e.type === 'post') { sound.play('post', clamp(e.speed / 14, 0.35, 1), 0.95 + Math.random() * 0.1); scene.fenceHit(e.p, e.n, (e.speed || 8) * 0.6); scene.sparks(e.p, 0xdfe6ff, 6, 2, 0.5); }
     else if (e.type === 'stuck') { sound.play('mesh', 0.8, 0.8); toast('', 'мяч застрял в сетке!', 'cyan'); }
     else if (e.type === 'tape') { sound.play('bounce', 0.5, 1.3); scene.netHit(e.p[0], C.NET_H - 0.05, e.vz || 1, 3); }
@@ -477,6 +499,12 @@ function updateMe(dt, now) {
   } else { const k = Math.min(1, 10 * dt); p.vx -= p.vx * k; p.vz -= p.vz * k; }
   p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t);
 
+  // closest pass of the incoming ball (for early / late timing)
+  if (G.phase === 'rally' && traj) {
+    if (cmin.s !== traj.shot.s) { cmin.s = traj.shot.s; cmin.d = 1e9; cmin.t = 0; }
+    const c0 = contactInfo(mySlot, now);
+    if (c0 && c0.d < cmin.d) { cmin.d = c0.d; cmin.t = now; }
+  }
   // swipe execution
   if (swipe) {
     const age = localNow() - swipe.at;
@@ -491,13 +519,22 @@ function updateMe(dt, now) {
           const q = ci.d < 0.42 && age < 0.38 ? 'perfect' : ci.d < 0.85 ? 'good' : 'stretch';
           const g = gesture(swipe);
           const sel = selectShot(g, ci);
+          // timing bends the ball: early contact pulls it cross-court, late pushes it down the line
+          const receding = ci.d > lastD + 0.004;
+          const late = q !== 'perfect' && receding && swipe.at > cmin.t + 0.02;
+          const early = q !== 'perfect' && !late && age >= 0.38;
+          if (!ci.overhead && (late || early)) {
+            const amt = late ? clamp((now - cmin.t) / 0.25, 0.35, 1) : clamp((age - 0.38) / 0.6, 0.35, 1);
+            sel.aim = clamp(sel.aim + (late ? 1 : -1) * amt * 0.34 * ci.side, -1, 1);
+          }
+          const lowBall = !ci.overhead && ci.ball[1] < 0.5, attackBall = !ci.overhead && ci.ball[1] > 1.1;
           players[mySlot].lastSide = ci.side;
           const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0 });
           if (sel.fx) fuego = 0;
           if (q === 'perfect') { fuego = Math.min(1, fuego + 0.24); stats.perfect++; feedback('PERFECT', 'gold'); flash(); hitStop(0.12, 0.3); buzz(25); }
           else {
             if (q === 'good') fuego = Math.min(1, fuego + 0.07);
-            feedback(age >= 0.38 ? 'РАНО' : ci.d > lastD + 0.004 ? 'ПОЗДНО' : q === 'stretch' ? 'ДАЛЕКО' : 'ХОРОШО', q === 'good' ? 'ok' : 'bad');
+            feedback(early ? 'РАНО · В КРОСС' : late ? 'ПОЗДНО · ПО ЛИНИИ' : q === 'stretch' ? 'ДАЛЕКО' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall ? 'ok' : 'bad');
           }
           if (sel.fx === 'por3') stats.por3try++;
           fireShot(sh, now); swipe = null; lastD = 1e9;
@@ -520,6 +557,7 @@ function updateMe(dt, now) {
   }
 }
 let autoD = 1e9;
+const cmin = { s: -1, d: 1e9, t: 0 };
 function swipePreview(sw) {
   const len = Math.hypot(sw.dx, sw.dy), speed = len / Math.max(sw.dur, 0.04);
   if (len < 22) return 'авто';
@@ -593,7 +631,7 @@ function timingInfo(now) {
     if (d < best) { best = d; bi = i; }
   }
   if (bi < 0 || best > 1.2) return null;
-  return { dt: traj.t0 + bi * C.DT - now, d: best, bx: traj.P[bi * 3], by: traj.P[bi * 3 + 1] };
+  return { dt: traj.t0 + bi * C.DT - now, d: best, bx: traj.P[bi * 3], by: traj.P[bi * 3 + 1], bz: traj.P[bi * 3 + 2] };
 }
 
 // ---------------------------------------------------------------- per-frame
@@ -648,7 +686,7 @@ function updatePlayers(dt, now) {
     if (p.swing) {
       const k = p.swing.kind, over = k === 'smash' || k === 'bandeja' || k === 'vibora' || k === 'por3';
       const el = now - p.swing.t, ph = el / (over ? 0.62 : 0.55);
-      if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, over }; else if (el >= 1.25) p.swing = null;
+      if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
     }
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
@@ -666,7 +704,8 @@ function prepFor(i, now) {
   if (G.phase === 'serve' && G.srv === i) return { w: 0.35, side: 1, kind: 'serve', over: false, dt: 9 };
   if (!ballComing(t, now)) return null;
   let dt, bx, by;
-  if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; }
+  let bz = null;
+  if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; bz = ti.bz; }
   else {
     if (designated(t, now) !== i) return null;
     const ic = getIC(i, now, speedOf(i), 0.05); if (!ic) return null;
@@ -676,7 +715,7 @@ function prepFor(i, now) {
   if (w <= 0) return null;
   const side = Math.sign((bx - p.x) * rightSign(t)) || 1;
   const near = Math.abs(players[i].z) < 4.5;
-  return { w, side, over: by > 1.75, kind: near ? 'volley' : 'drive', dt };
+  return { w, side, over: by > 1.75, kind: near ? 'volley' : 'drive', dt, reach: bz !== null ? reachVec(i, bx, bz, by > 1.75 ? 0.4 : side) : null };
 }
 let lastTiming = null;
 let moodTeam = -1, moodUntil = 0;
@@ -717,9 +756,14 @@ function renderBall(now) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
     const over = ti && ti.by > 1.75;
     const kind = g.len < 22 ? 'auto' : g.dy > 0 && g.dy > Math.abs(g.dx) * 0.5 ? 'lob' : over ? 'smash' : g.len < 85 && g.speed < 950 ? 'drop' : 'drive';
-    const depth = { auto: 6.5, lob: 9.1, smash: 6.2, drop: 1.9, drive: 6.6 + g.power * 2.8 }[kind];
+    const pw = kind === 'auto' ? 0.45 : g.power;
+    const depth = { auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, drop: 1.9, drive: 6.6 + pw * 2.8 }[kind];
     const ax = kind === 'auto' ? autoAim(t) : g.aim;
-    scene.setAim([clamp(rs * ax * 4.1, -4.6, 4.6), -teamSign(t) * depth], t === 0 ? 0xff7a1a : 0x22d3ff);
+    const low = ti && ti.by < 0.5 && !over;
+    let spread = (0.22 + 0.8 * pw * pw) * (low ? 1.3 : 1) * ({ smash: 1.25, lob: 0.8, drop: 0.75 }[kind] || 1) * 0.85;
+    const x = clamp(rs * ax * 4.45, -4.8, 4.8);
+    const risky = Math.abs(x) + spread > 4.95 || depth + spread > 9.95 || (low && pw > 0.55);
+    scene.setAim([x, -teamSign(t) * depth], t === 0 ? 0xff7a1a : 0x22d3ff, Math.max(0.25, spread), risky);
   } else scene.setAim(null);
   if (ti && mySlot >= 0) {
     const p = players[mySlot];

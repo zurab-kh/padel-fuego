@@ -851,6 +851,13 @@ export function createScene(canvas, opts = {}) {
     if (st.split > 0 && st.split < 1) hopT += Math.sin(st.split * Math.PI) * 0.11;
     if (st.mood > 0 && !assets.cele) hopT += Math.abs(Math.sin(performance.now() / 160)) * 0.12 * st.mood;
     pm.body.position.y = hopT;
+    // step into the ball: ramp toward the real contact point on the take-back, ease back after the hit
+    let rx = 0, rz = 0;
+    if (sw && sw.reach) { const k = smooth(0.4, 0, sw.t); rx = sw.reach[0] * k; rz = sw.reach[1] * k; }
+    else if (prep && prep.reach) { const k = smooth(0, 1, prep.w); rx = prep.reach[0] * k; rz = prep.reach[1] * k; }
+    pm.reachX = (pm.reachX || 0) + (rx - (pm.reachX || 0)) * Math.min(1, dt * 18);
+    pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * Math.min(1, dt * 18);
+    pm.body.position.x = pm.reachX; pm.body.position.z = pm.reachZ;
     pm.model.updateMatrixWorld(true);
 
     // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
@@ -904,7 +911,31 @@ export function createScene(canvas, opts = {}) {
     for (const ph of [0, Math.PI]) { g.beginPath(); for (let x = 0; x <= w; x += 4) { const u = (x / w) * Math.PI * 2; const y = h / 2 + Math.sin(2 * u + ph) * h * 0.27; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
   });
   const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 28, 18), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.95, metalness: 0, envMapIntensity: 0.4 }));
-  ball.castShadow = true; scene.add(ball);
+  ball.castShadow = true;
+  // ballG carries squash & stretch (its local Y is the deformation axis); the ball inside spins freely
+  const ballG = new THREE.Group(); ballG.add(ball); scene.add(ballG);
+  let sqT = 1, sqAmp = 0; const sqAxis = new THREE.Vector3(0, 1, 0), _sqTmp = new THREE.Vector3(), _q = new THREE.Quaternion();
+  function ballImpact(n, speed) {
+    sqAxis.set(n[0], n[1], n[2]); if (sqAxis.lengthSq() < 1e-6) sqAxis.set(0, 1, 0); sqAxis.normalize();
+    sqT = 0; sqAmp = Math.min(0.42, Math.max(0.1, (speed || 8) / 45));
+  }
+  // bounce marks: the felt leaves a faint scuff on the turf that fades after a couple of seconds
+  const marks = [];
+  const markTex = canvasTex(64, 64, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2); gr.addColorStop(0, 'rgba(235,245,255,0.95)'); gr.addColorStop(0.55, 'rgba(235,245,255,0.45)'); gr.addColorStop(1, 'rgba(235,245,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.3), new THREE.MeshBasicMaterial({ map: markTex, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+    m.rotation.x = -Math.PI / 2; m.visible = false; scene.add(m); marks.push({ m, t: 9 });
+  }
+  let markNext = 0;
+  function bounceMark(p, vx, vz, speed) {
+    const k = marks[markNext]; markNext = (markNext + 1) % marks.length;
+    k.m.position.set(p[0], 0.014, p[2]); k.m.rotation.z = Math.atan2(vx || 0, vz || 1);
+    const len = 1 + Math.min(1.2, (speed || 6) / 14); k.m.scale.set(1, len, 1);
+    k.t = 0; k.m.visible = true;
+  }
+  function updateMarks(dt) {
+    for (const k of marks) { if (!k.m.visible) continue; k.t += dt; k.m.material.opacity = 0.42 * Math.max(0, 1 - k.t / 2.6); if (k.t > 2.6) k.m.visible = false; }
+  }
   const ballShadow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
   ballShadow.rotation.x = -Math.PI / 2; ballShadow.position.y = 0.015; scene.add(ballShadow);
   // trail: a faint motion streak on fast balls; flames only on FUEGO shots
@@ -924,9 +955,16 @@ export function createScene(canvas, opts = {}) {
     const dist = _vel.length();
     if (dist < 2) ballSpeed += (dist / dt - ballSpeed) * 0.5;
     lastBz = p[2]; lastBx = p[0]; lastBy = p[1]; lastBT = now;
-    ball.visible = visible; ballShadow.visible = visible;
-    if (!visible) { trailPos.length = 0; trail.forEach((s) => (s.visible = false)); return; }
-    ball.position.set(p[0], p[1], p[2]);
+    ball.visible = true; ballShadow.visible = visible;
+    if (!visible) { trailPos.length = 0; trail.forEach((s) => (s.visible = false)); ballG.visible = false; return; }
+    ballG.visible = true;
+    ballG.position.set(p[0], p[1], p[2]);
+    // squash on impact, stretch along the flight when it's fast
+    let axis = null, def = 0;
+    if (sqT < 1) { sqT = Math.min(1, sqT + dt / 0.11); def = -sqAmp * Math.sin(Math.min(1, sqT * 2.2) * Math.PI) * (1 - sqT * 0.6); axis = sqAxis; }
+    else if (ballSpeed > 14 && dist > 1e-4 && dist < 2) { def = Math.min(0.22, (ballSpeed - 14) / 90); axis = _sqTmp.copy(_vel).normalize(); }
+    if (axis) { ballG.quaternion.copy(_q.setFromUnitVectors(_up, axis)); ballG.scale.set(1 - def * 0.45, 1 + def, 1 - def * 0.45); }
+    else { ballG.scale.set(1, 1, 1); }
     if (dist > 1e-4 && dist < 2) {
       _spinAx.crossVectors(_up, _vel);
       if (_spinAx.lengthSq() > 1e-8) {
@@ -1041,7 +1079,11 @@ export function createScene(canvas, opts = {}) {
   };
   const landing = flatRing(0xffffff);
   const aimRing = flatRing(0xffffff);
-  function setAim(p, color) {
+  const spreadDisc = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false }));
+  spreadDisc.rotation.x = -Math.PI / 2; spreadDisc.visible = false; scene.add(spreadDisc);
+  function setAim(p, color, spread, risky) {
+    spreadDisc.visible = !!(p && spread);
+    if (p && spread) { spreadDisc.position.set(p[0], 0.019, p[1]); spreadDisc.scale.set(spread, spread, 1); spreadDisc.material.color.set(risky ? 0xff3b5c : color); spreadDisc.material.opacity = risky ? 0.26 : 0.14; }
     if (!p) { aimRing.visible = false; return; }
     aimRing.visible = true; aimRing.position.set(p[0], 0.022, p[1]);
     const k = 0.9 + Math.sin(performance.now() / 90) * 0.08; aimRing.scale.set(k * 1.3, k * 1.3, k * 1.3);
@@ -1166,6 +1208,7 @@ export function createScene(canvas, opts = {}) {
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     fenceUpdate(Math.min(dt, 0.05));
+    updateMarks(dt);
     for (const r of ripples) {
       if (!r.m.visible) continue;
       r.t += dt / 0.5;
@@ -1184,7 +1227,7 @@ export function createScene(canvas, opts = {}) {
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }
 
-  return { renderer, scene, camera, loadAssets, netHit, fenceHit, setAim, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  return { renderer, scene, camera, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

@@ -37,6 +37,7 @@ export function sideWall(az) {
   if (az >= 6) return [2, 3];
   return [0, 3];
 }
+const glassE = (vn) => clamp(0.72 - 0.012 * vn, 0.42, 0.68);
 const inDoor = (az, y) => az >= COURT.doorZ[0] && az <= COURT.doorZ[1] && y < COURT.doorH;
 const nearPost = (u) => Math.abs(u - Math.round(u / COURT.postEvery) * COURT.postEvery) < 0.07;
 
@@ -121,7 +122,7 @@ export function computeTraj(shot) {
       ny = C.R;
       const impact = -vy;
       const tp = air.top;
-      let e = clamp(0.72 - 0.04 * tp, 0.55, 0.8), fr = clamp(0.78 + 0.07 * tp, 0.4, 0.93);
+      let e = clamp(0.84 - 0.011 * impact - 0.035 * tp, 0.5, 0.84), fr = clamp(0.77 + 0.07 * tp - 0.004 * impact, 0.38, 0.93);
       air.top *= 0.45; air.side *= 0.5;
       if (floorCount === 0 && shot.kind === 'drop') { e = 0.5; fr = 0.42; }
       if (floorCount === 0 && shot.kind === 'bandeja') { e = 0.62; fr = 0.8; }
@@ -160,7 +161,7 @@ export function computeTraj(shot) {
         const glass = ny <= C.BACK_GLASS - 0.03;
         const hard = !glass && (nearPost(nx + C.W) || ny < C.BACK_GLASS + 0.06);
         nz = Math.sign(nz) * (C.L - C.R);
-        if (glass) { vz = -vz * 0.6; vx *= 0.86; vy *= 0.86; air.top *= 0.6; }
+        if (glass) { const vn = Math.abs(vz); vz = -vz * glassE(vn); vx *= 0.86; vy = vy * 0.86 + clamp(air.top * 0.07 * vn, -2, 2); air.top *= 0.5; }
         else { [vz, vx, vy] = fenceBounce(i, vz, vx, vy, hard); air.top = 0; air.side = 0; if (!hard && rr(i, 6) < 0.04) stuck = true; }
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, 0, -Math.sign(nz), sp0);
         if (stuck) { vx = vy = vz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
@@ -172,7 +173,7 @@ export function computeTraj(shot) {
         const glass = ny <= gTop - 0.03;
         const hard = !glass && (nearPost(Math.abs(nz)) || Math.abs(ny - gTop) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[0]) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[1]) < 0.06);
         nx = Math.sign(nx) * (C.W - C.R);
-        if (glass) { vx = -vx * 0.6; vz *= 0.86; vy *= 0.86; air.top *= 0.6; }
+        if (glass) { const vn = Math.abs(vx); vx = -vx * glassE(vn); vz *= 0.86; vy = vy * 0.86 + clamp(air.top * 0.05 * vn, -1.5, 1.5); air.top *= 0.5; }
         else { [vx, vz, vy] = fenceBounce(i, vx, vz, vy, hard); air.top = 0; air.side = 0; if (!hard && rr(i, 6) < 0.04) stuck = true; }
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, -Math.sign(nx), 0, sp0);
         if (stuck) { vx = vy = vz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
@@ -256,20 +257,34 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
 export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0 }) {
   const ts = teamSign(team), rs = rightSign(team);
   const opp = -ts; // opponent z sign
-  const err = q === 'perfect' ? 0 : q === 'good' ? 0.45 : 1.3;
-  const pw = q === 'perfect' ? Math.min(1, power + 0.12) : q === 'stretch' ? power * 0.72 : power;
-  const jx = (rnd() - 0.5) * 2 * err, jz = (rnd() - 0.5) * 2 * err;
-  let tx = rs * aim * 4.1, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
+  const by = p[1];
+  const ground = kind === 'drive' || kind === 'volley';
+  // contact height: a ball at the shoelaces can only be lifted; a ball at chest height can be attacked
+  const low = ground && by < 0.5, high = ground && by > 1.1 && by < 1.8;
+  let pw = q === 'perfect' ? Math.min(1, power + 0.12) : q === 'stretch' ? power * 0.72 : power;
+  if (low) pw = Math.min(pw, 0.4 + by * 0.4);
+  if (high) pw = Math.min(1, pw + 0.12);
+  // risk: error grows with pace; a perfectly timed ball goes exactly where it was aimed
+  let err = q === 'perfect' ? 0.08 : q === 'good' ? 0.22 + 0.8 * pw * pw : 0.85 + 0.5 * pw;
+  if (kind === 'smash' || kind === 'vibora') err *= 1.25;
+  if (low && q !== 'perfect') err *= 1.3;
+  if (kind === 'drop' || kind === 'bandeja') err *= 0.75;
+  if (kind === 'lob') err *= 0.8;
+  const g = () => (rnd() + rnd() - 1) * 1.25; // triangular -1.25..1.25, small errors far more likely than big ones
+  const jx = g() * err, jz = g() * err;
+  let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
   let sv = 0, bx = 0;
   const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0 };
   let tp = (TOP[kind] ?? 0) + (fx === 'fire' ? 0.8 : 0);
+  if (kind === 'drive') tp += pw * 0.6;   // a full swing brushes up: more pace, more dip
+  if (low) tp += 0.5;
 
   switch (kind) {
     case 'serve': {
       bx = -(Math.sign(serverX) || 1);
       const off = aim * rs * bx; // aiming "outward" from the box center
-      tx = bx * clamp(2.5 + off * 2.6, 0.15, 5.4) + jx * 0.3;
-      depth = 3.2 + pw * 3.2;
+      tx = bx * clamp(2.5 + off * 2.6, 0.15, 5.4) + jx * 0.35;
+      depth = 3.4 + pw * 3.2 + jz * 0.42;
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
       T = dist / (10.5 + pw * 6);
       clear = 0.1; sv = 1; sp = 0;
@@ -280,13 +295,13 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       const spd = (kind === 'volley' ? 10 : 12) + pw * (kind === 'volley' ? 6 : 8) + (fx === 'fire' ? 7 : 0);
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
       T = Math.max(0.42, dist / spd);
-      clear = 0.14;
+      clear = (low ? 0.3 : 0.16) - pw * 0.08;
       break;
     }
     case 'lob':
-      depth = 8.7 + pw * 0.9; T = 1.85 + pw * 0.45; clear = 1.5; break;
+      depth = 8.5 + pw * 0.95; T = 1.85 + pw * 0.45; clear = 1.5; break;
     case 'drop':
-      depth = 1.3 + pw * 1.2; T = 0.8 + (1 - pw) * 0.25; clear = 0.12; break;
+      depth = 1.3 + pw * 1.2; T = 0.8 + (1 - pw) * 0.25; clear = 0.1; break;
     case 'bandeja':
       depth = 7.6 + pw * 1.4; T = 0.95 - pw * 0.15; clear = 0.25; break;
     case 'vibora':
@@ -296,12 +311,23 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     case 'por3':
       tx = (aim >= 0 ? rs : -rs) * 1.9; depth = 5.4; T = 0.4; clear = 0.25; sp = 0; break;
   }
+  const exact = q === 'perfect' || kind === 'por3';
   if (kind !== 'serve' && kind !== 'por3') tx += jx;
-  let tz = opp * clamp(depth + (kind === 'por3' || kind === 'serve' ? 0 : jz), 0.7, 9.85);
-  if (kind !== 'serve') tx = clamp(tx, -4.75, 4.75);
-  // Stretch shots may sail long / wide: keep error but don't clamp so hard
-  if (q === 'stretch' && kind !== 'serve' && rnd() < 0.25) tz = opp * (depth + 1.6 + rnd() * 1.5);
+  let tz = kind === 'serve' ? opp * depth : opp * clamp(depth + (kind === 'por3' ? 0 : jz), 0.7, exact ? 9.6 : 10.8);
+  // a perfect hit stays inside the lines; anything else may sail wide into the side wall
+  if (kind !== 'serve') tx = clamp(tx, exact ? -4.6 : -5.4, exact ? 4.6 : 5.4);
+  // stretched shots can fly long; low, hurried or flat-out swings can find the net
+  if (q === 'stretch' && kind !== 'serve' && rnd() < 0.22) tz = opp * (depth + 1.4 + rnd() * 1.5);
+  if (!exact && kind !== 'lob' && kind !== 'serve') {
+    const netRisk = (q === 'stretch' ? 0.55 : 0.32) * (low ? 1.2 : 1) * (0.3 + pw);
+    clear -= rnd() * netRisk;
+  }
   const v = solve(p, tx, tz, T, sp, clear, tp);
+  // a mistimed flat swing occasionally comes off the frame low: the ball dips into the tape or the net
+  if (!exact && (ground || kind === 'smash')) {
+    const k = rnd();
+    v[1] -= k * k * k * (q === 'stretch' ? 2.2 : 1.3) * (0.3 + pw) * (low ? 0.8 : 1);
+  }
   return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, fx, sv, bx, sd: 1 + Math.floor(Math.random() * 99998) };
 }
 
