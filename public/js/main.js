@@ -2,6 +2,7 @@
 import { C, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign } from './physics.js';
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
+import { createUpdater } from './update.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -1166,7 +1167,7 @@ function sendHost(now, force) {
 }
 
 // ---------------------------------------------------------------- UI
-const screens = ['menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings'];
+const screens = ['menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news'];
 let settingsFrom = 'menu';
 function show(id) {
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
@@ -1339,11 +1340,19 @@ function renderRoomList() {
 function newStats() { return { perfect: 0, por3: 0, por3try: 0, won: 0, maxRally: 0, curRally: 0, winners: 0, errors: 0, maxKmh: 0, hits: 0 }; }
 
 function matchIntro() {
-  scene.intro(2.6);
+  scene.intro(2.6); introUntil = localNow() + 2.6;
   if (isHost && G) G.phaseAt = hostNow() + 1.6;
   const names = [0, 1].map((t) => teamSlots(t).map((s) => G.slots[s].n).join(' / '));
   if (!G.practice) toast(names[0] + '  —  ' + names[1], 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
   else toast('ТРЕНИРОВКА', 'пушка подаёт — отбивай', 'cyan');
+}
+
+let introUntil = 0;
+// tap during the fly-over: skip straight to play
+function skipIntro() {
+  if (localNow() > introUntil) return;
+  introUntil = 0; scene.skipIntro();
+  if (isHost && G && G.phase === 'serve' && G.phaseAt > hostNow()) G.phaseAt = hostNow();
 }
 
 function enterGame() {
@@ -1412,7 +1421,62 @@ function exitToMenu() {
   players.forEach((p) => scene.removePlayer(p.mesh)); players = [];
   scene.setBall([0, 0, 0], false); scene.setLanding(null); scene.setTiming(null);
   show('menu');
+  updater.resume();
 }
+
+// ---------------------------------------------------------------- release updates & what's new
+const fmtMB = (b) => (b / 1048576).toLocaleString('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const filesWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'файл' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'файла' : 'файлов');
+let newsPending = false, newsFrom = 'menu';
+const updUI = {
+  open() { $('upd').classList.remove('hidden', 'done'); $('updTitle').textContent = 'Обновляем Padel Fuego'; this.set(0); $('updSub').textContent = 'Проверяем новую версию…'; },
+  start({ total, files }) { this.total = total; this.files = files; this.set(0); $('updSub').textContent = files ? 'Загружаем ' + files + ' ' + filesWord(files) + ' · ' + fmtMB(total) + ' МБ' : 'Почти готово…'; },
+  progress(f, got, total) {
+    this.set(f);
+    $('updSub').textContent = fmtMB(got) + ' из ' + fmtMB(total) + ' МБ · ' + this.files + ' ' + filesWord(this.files);
+  },
+  set(f) {
+    const pc = Math.round(f * 100);
+    $('updPct').textContent = pc; $('updBar').style.width = pc + '%';
+    const ball = $('updBall'); ball.style.left = pc + '%'; ball.style.setProperty('--spin', Math.round(f * 900) + 'deg');
+  },
+  finish() { this.set(1); $('upd').classList.add('done'); $('updTitle').textContent = 'Готово'; $('updSub').textContent = 'Запускаем новую версию…'; },
+  fail() { if (!$('upd').classList.contains('hidden')) { $('updSub').textContent = 'Не удалось обновиться — продолжаем в текущей версии'; setTimeout(() => $('upd').classList.add('hidden'), 1800); } },
+  whatsNew() { newsPending = true; if (!$('loading')) openNews(true); },
+};
+async function openNews(fresh) {
+  let list = [];
+  try { list = await (await fetch('changelog.json', { cache: 'no-cache' })).json(); } catch (e) { return; }
+  if (!Array.isArray(list) || !list.length) return;
+  const seen = store.get('seenNews', '');
+  let idx = list.findIndex((e) => e.id === seen);
+  const show3 = fresh ? list.slice(0, idx > 0 ? Math.min(idx, 4) : 1) : list.slice(0, 4);
+  const box = $('newsList'); box.textContent = '';
+  for (const e of show3) {
+    const card = document.createElement('div'); card.className = 'news glass' + (fresh ? ' fresh' : '');
+    const when = document.createElement('div'); when.className = 'when'; when.textContent = String(e.date || '');
+    const h = document.createElement('h3'); h.textContent = String(e.title || '');
+    card.append(when, h);
+    for (const [key, label, cls] of [['added', 'Новое', 'g-add'], ['improved', 'Улучшено', 'g-imp'], ['fixed', 'Исправлено', 'g-fix']]) {
+      if (!Array.isArray(e[key]) || !e[key].length) continue;
+      const gt = document.createElement('div'); gt.className = 'gt'; gt.textContent = label;
+      const ul = document.createElement('ul'); ul.className = cls;
+      for (const it of e[key]) { const li = document.createElement('li'); li.textContent = String(it); ul.appendChild(li); }
+      card.append(gt, ul);
+    }
+    box.appendChild(card);
+  }
+  store.set('seenNews', list[0].id);
+  newsPending = false;
+  $('newsVer').textContent = updater.version ? 'Версия ' + updater.version : '';
+  newsFrom = inGame ? 'pause' : $('settings').classList.contains('hidden') ? 'menu' : 'settings';
+  show('news');
+}
+const updater = createUpdater({
+  ui: updUI,
+  busy: () => inGame,
+  onDeferred: () => toast('', 'Новая версия установится после матча', 'cyan'),
+});
 
 function showResults() {
   const w = G.winner, mine = mySlot >= 0 && w === myTeam();
@@ -1461,6 +1525,7 @@ function setupInput() {
   let trail = [];
   touch.addEventListener('pointerdown', (e) => {
     sound.unlock();
+    skipIntro();
     e.preventDefault();
     try { touch.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
     const left = (S.lefty ? e.clientX > innerWidth * 0.55 : e.clientX < innerWidth * 0.45) && e.pointerType !== 'mouse';
@@ -1561,7 +1626,10 @@ function togglePause() {
 let lastT = performance.now(), lastSimT = performance.now();
 function frame() {
   requestAnimationFrame(frame);
-  const t = performance.now(), dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
+  const t = performance.now(), dt = Math.min(0.05, (t - lastT) / 1000);
+  // a hitch (tab switch, a slow frame) must not let the match run on unseen: offline, game time waits for us
+  if (!online && inGame && t - lastT > 200) pauseAccum += (t - lastT - 33) / 1000;
+  lastT = t;
   if (online && isHost && G && G.phase === 'lobby') { processLobbyHost(); }
   if (online && !isHost && G && G.phase === 'lobby') sendClient(false);
   if (!inGame || !G || G.phase === 'lobby') return;
@@ -1673,11 +1741,17 @@ function boot() {
 
   setupInput();
   initRoom();
+  updater.start();
+  $('newsBtn').addEventListener('click', () => openNews(false));
+  $('newsOk').addEventListener('click', () => show(newsFrom));
+  $('newsBack').addEventListener('click', () => show(newsFrom));
+  $('setVer').textContent = updater.version ? 'Версия ' + updater.version : '';
   if (/debug/.test(location.hash)) window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; } };
   const bar = $('loadBar'), lt = $('loadText');
-  const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); };
+  const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); if (newsPending) openNews(true); };
+  const warm = () => { if (lt) lt.textContent = 'Готовлю корт…'; return new Promise((res) => requestAnimationFrame(() => { try { scene.prewarm(); } catch (e) { console.warn('prewarm', e); } res(); })); };
   scene.loadAssets((f) => { if (bar) bar.style.width = Math.round(f * 100) + '%'; if (lt) lt.textContent = 'Загружаю игроков… ' + Math.round(f * 100) + '%'; })
-    .then(() => { finish(); if (inGame && players.length) rebuildKeep(); }, (e) => { console.warn('models failed', e); if (lt) lt.textContent = 'Не удалось загрузить 3D-модели: ' + (e && e.message || e); setTimeout(finish, 2500); });
+    .then(warm).then(() => { finish(); if (inGame && players.length) rebuildKeep(); }, (e) => { console.warn('models failed', e); if (lt) lt.textContent = 'Не удалось загрузить 3D-модели: ' + (e && e.message || e); setTimeout(finish, 2500); });
   setTimeout(finish, 120000);
   requestAnimationFrame(frame);
 }

@@ -164,6 +164,34 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .row.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .row.two .btn{font-size:16px}
 .set-group{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:24px;background:rgba(18,28,60,.45);border:1px solid var(--line)}
+
+/* Release update overlay */
+#upd{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(120% 80% at 50% 0%,rgba(255,45,138,.16),transparent 60%),rgba(4,6,15,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:opacity .25s ease-out}
+#upd.hidden{display:none}
+.upd-card{width:min(100%,360px);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.upd-title{font-size:30px;line-height:1;text-wrap:balance}
+.upd-pct{font-size:96px;line-height:.85;font-variant-numeric:tabular-nums;margin-top:8px}
+.upd-pct small{font-size:40px;margin-left:4px}
+.upd-track{position:relative;width:100%;height:10px;border-radius:99px;background:rgba(255,255,255,.08);margin:18px 0 6px;box-shadow:inset 0 0 0 1px rgba(140,200,255,.14)}
+.upd-track i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:99px;background:var(--fuego);box-shadow:0 0 18px rgba(255,90,60,.45);transition:width .12s linear}
+.upd-track b{position:absolute;top:50%;left:0;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f6ff9a,#d8ec2c 45%,#a8bd12);box-shadow:0 4px 12px rgba(0,0,0,.45);transition:left .12s linear}
+.upd-track b::after{content:"";position:absolute;inset:3px;border-radius:50%;border:2px solid rgba(255,255,255,.85);border-left-color:transparent;border-right-color:transparent;transform:rotate(var(--spin,0deg))}
+.upd-sub{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:18px}
+#upd.done .upd-sub{color:var(--good)}
+/* What's new */
+.news-list{display:flex;flex-direction:column;gap:12px}
+.news{border-radius:22px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
+.news .when{font-size:12px;color:var(--muted)}
+.news h3{margin:0;font-size:24px;line-height:1.05;font-family:'Bebas Neue',Impact,sans-serif;letter-spacing:.02em;text-wrap:balance}
+.news ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+.news li{position:relative;padding-left:18px;font-size:14px;line-height:1.4;color:#d9e2fa;text-wrap:pretty}
+.news li::before{content:"";position:absolute;left:2px;top:.55em;width:8px;height:8px;border-radius:50%}
+.news .g-add li::before{background:var(--fuego)}
+.news .g-imp li::before{background:var(--cyan)}
+.news .g-fix li::before{background:var(--good)}
+.news .gt{font-size:12px;font-weight:700;color:var(--text);margin:2px 0 -2px}
+.news.fresh{box-shadow:0 0 0 1px rgba(255,122,26,.45),0 10px 40px rgba(255,45,138,.12)}
+.ver{font-size:11px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}
 #pause{z-index:30;background:rgba(4,6,15,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);justify-content:center}
 #loading{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px}
 #loading .bar{width:160px;height:4px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}
@@ -310,6 +338,27 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
   </div>
 </section>
 
+<!-- RELEASE UPDATE -->
+<section id="upd" class="hidden" aria-live="polite">
+  <div class="upd-card">
+    <div class="upd-title disp skew" id="updTitle">Обновляем Padel Fuego</div>
+    <div class="upd-pct disp fuego-text"><span id="updPct">0</span><small>%</small></div>
+    <div class="upd-track"><i id="updBar"></i><b id="updBall"></b></div>
+    <div class="upd-sub" id="updSub">Проверяем новую версию…</div>
+  </div>
+</section>
+
+<!-- WHAT'S NEW -->
+<section class="screen hidden" id="news" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass" id="newsBack" aria-label="Назад"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">ЧТО НОВОГО</div></div>
+    <div class="news-list" id="newsList"></div>
+    <div class="spacer"></div>
+    <button class="btn btn-primary" id="newsOk"><span>Играть</span></button>
+    <div class="ver" id="newsVer"></div>
+  </div>
+</section>
+
 <!-- SETTINGS -->
 <section class="screen hidden" id="settings" style="background:var(--bg)">
   <div class="screen-inner">
@@ -331,8 +380,10 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
       <div class="seg small" id="musicSeg"><button data-v="1" class="on">Музыка</button><button data-v="0">Без музыки</button></div>
     </div>
     <button class="linkbtn" id="tutReset" style="align-self:flex-start">Показать обучение ещё раз</button>
+    <button class="linkbtn" id="newsBtn" style="align-self:flex-start">Что нового</button>
     <div class="spacer"></div>
     <button class="btn btn-primary" id="setDone"><span>Готово</span></button>
+    <div class="ver" id="setVer"></div>
   </div>
 </section>
 

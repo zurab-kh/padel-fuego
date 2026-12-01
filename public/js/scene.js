@@ -1489,6 +1489,24 @@ export function createScene(canvas, opts = {}) {
   function debugCam(pos, look) { dbgCam = pos ? [new THREE.Vector3(...pos), new THREE.Vector3(...look)] : null; }
   const replayFocus = new THREE.Vector3();
   function intro(dur) { introT = 0; introDur = dur; }
+  function skipIntro() { if (introT >= 0 && introT < introDur) introT = introDur; }
+  // First match without a hitch: build one of each player model behind the loading screen and draw it once with
+  // the full pipeline (skinning, shadows, bloom), so shaders are compiled and textures uploaded before play starts.
+  function prewarm() {
+    if (!assets.ok) return 0;
+    const t0 = performance.now(), tmp = [];
+    for (let v = 0; v < assets.chars.length; v++) {
+      const pm = makeRealPlayer(v % 2, ' ', v === 0, v);
+      poseRealPlayer(pm, { x: -3 + v * 2, z: v % 2 ? -6 : 6, yaw: 0, speed: 0, mvx: 0, mvz: 0, swing: null, prep: null, split: 2, mood: 0, ball: [0, 1, 0] }, 0.016);
+      tmp.push(pm);
+    }
+    setBall([0, 1, 0], true, '', null);
+    try { renderer.compile(scene, camera); } catch (e) { /* older drivers */ }
+    render(0.016);
+    tmp.forEach(removePlayer);
+    setBall([0, 0, 0], false);
+    return performance.now() - t0;
+  }
   function setReplay(on, focus) { replayOn = on; if (focus) replayFocus.set(focus[0], 0.8, focus[2]); camReady = false; }
   function cinematic(dt, out, look) {
     if (replayOn) {
@@ -1538,7 +1556,7 @@ export function createScene(canvas, opts = {}) {
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }
 
-  return { renderer, scene, camera, debugCam, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  return { renderer, scene, camera, debugCam, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

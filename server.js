@@ -16,12 +16,39 @@ const TYPES = {
   '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
 };
 
+// ---- release manifest: content hash of every public file; the version is a hash of all of them ----
+const crypto = require('crypto');
+function buildManifest() {
+  const files = {};
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full); continue; }
+      const rel = '/' + path.relative(ROOT, full).split(path.sep).join('/');
+      if (rel === '/sw.js') continue;                       // the worker updates through the browser's own channel
+      const buf = fs.readFileSync(full);
+      files[rel] = { h: crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16), s: buf.length };
+    }
+  };
+  walk(ROOT);
+  const version = crypto.createHash('sha1').update(Object.keys(files).sort().map((k) => k + ':' + files[k].h).join('|')).digest('hex').slice(0, 10);
+  return { version, files };
+}
+const MANIFEST = buildManifest();
+const MANIFEST_JSON = JSON.stringify(MANIFEST);
+console.log('release', MANIFEST.version, Object.keys(MANIFEST.files).length, 'files');
+
 const GZIP = new Set(['.html', '.js', '.json', '.css', '.svg', '.webmanifest']);
 const gzCache = new Map();
 
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/healthz') { res.writeHead(200); return res.end('ok'); }
+  if (url === '/asset-manifest.json') {
+    const body = zlib.gzipSync(MANIFEST_JSON);
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Encoding': 'gzip', 'Content-Length': body.length });
+    return res.end(body);
+  }
   if (url.endsWith('/')) url += 'index.html';
   const file = path.normalize(path.join(ROOT, url));
   if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
@@ -29,8 +56,12 @@ const server = http.createServer((req, res) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file).toLowerCase();
     const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Vary': 'Accept-Encoding' };
-    headers['Cache-Control'] = ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=604800';
-    const etag = '"' + st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36) + '"';
+    // content-hash ETag: a redeploy that leaves a file unchanged keeps its ETag, so browsers revalidate with 304
+    const rel = '/' + path.relative(ROOT, file).split(path.sep).join('/');
+    headers['Cache-Control'] = ext === '.html' || ext === '.js' || ext === '.json' ? 'no-cache' : 'public, max-age=604800';
+    if (rel === '/sw.js') headers['Service-Worker-Allowed'] = '/';
+    const known = MANIFEST.files[rel];
+    const etag = '"' + (known ? known.h : st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36)) + '"';
     headers.ETag = etag;
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
     // text assets (scripts, animation & model JSON) go out gzipped; cached in memory per file version
