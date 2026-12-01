@@ -29,22 +29,24 @@ const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо
 const TEAM_NAMES = ['ОГОНЬ', 'ЛЁД'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO' };
 // Swipe language (screen up = toward the net):
-//   ball below the shoulder: SIDEWAYS drive (volley at the net) · UP lob · DOWN cortado (slice) · SHORT & slow dejada
+//   ball below the shoulder: UP (bottom→top, release) drive/forehand — volley at the net · UP and HOLD the finger = lob ·
+//                            DOWN (top→bottom) cortado · SIDEWAYS drive too · SHORT & slow dejada
 //   ball overhead:           UP smash · DOWN bandeja · SIDEWAYS víbora · FUEGO full + up/sideways = por 3
-//   tap: automatic shot. Sideways swipes aim with their direction and length; up/down swipes aim with their tilt.
+//   tap: automatic shot. Power = swipe speed and length. Up/down swipes aim with their tilt, sideways by direction.
 function swipeClass(g) {
   if (g.len < 22) return 'tap';
   const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
   if (ax > ay * 1.15) return 'side';
+  if (g.hold && g.dy < 0) return 'uphold';
   if (g.len < 60 && g.speed < 950) return 'short';
   return g.dy < 0 ? 'up' : 'down';
 }
 const sideAim = (g) => clamp(g.dx / 190, -1, 1);
 const tiltAim = (g) => clamp(g.dx / 130, -1, 1);
 function shotKindFor(cls, over, nearNet, noBounce) {
-  if (over) return cls === 'up' ? 'smash' : cls === 'side' ? 'vibora' : 'bandeja';
-  if (cls === 'side') return nearNet && noBounce ? 'volley' : 'drive';
-  return cls === 'up' ? 'lob' : cls === 'down' ? 'slice' : cls === 'short' ? 'drop' : 'drive';
+  if (over) return cls === 'up' || cls === 'uphold' ? 'smash' : cls === 'side' ? 'vibora' : 'bandeja';
+  if (cls === 'up' || cls === 'side') return nearNet && noBounce ? 'volley' : 'drive';
+  return cls === 'uphold' ? 'lob' : cls === 'down' ? 'slice' : cls === 'short' ? 'drop' : 'drive';
 }
 const REASONS = {
   doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через калитку!',
@@ -553,8 +555,11 @@ function updateMe(dt, now) {
   } else if (G.phase === 'point' && now - G.phaseAt > 0.9) {
     const sp = servePositions()[mySlot]; moveToward(p, sp[0], sp[1], 2.3, dt);
   } else {
-    // no auto-run, no footwork magnet: the player moves only when you move them
-    const k = Math.min(1, 10 * dt); p.vx -= p.vx * k; p.vz -= p.vz * k;
+    // no auto-run. Only a light magnet: with the joystick released, if the ideal hitting spot is within ~30 cm and
+    // the ball arrives within 0.6 s, the player takes that last small step; otherwise they stand still.
+    const ic = G.phase === 'rally' && ballComing(t, now) && designated(t, now) === mySlot ? getIC(mySlot, now, 3, 0.02) : null;
+    if (ic && ic.t - now < 0.6 && Math.hypot(ic.x - p.x, ic.z - p.z) < 0.3) moveToward(p, ic.x, ic.z, 1.6, dt);
+    else { const k = Math.min(1, 10 * dt); p.vx -= p.vx * k; p.vz -= p.vz * k; }
   }
   const ox = p.x, oz = p.z;
   p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t, ox, oz);
@@ -612,13 +617,13 @@ function updateMe(dt, now) {
 }
 const cmin = { s: -1, d: 1e9, t: 0 };
 function swipePreview(sw) {
-  const len = Math.hypot(sw.dx, sw.dy), g = { len, speed: len / Math.max(sw.dur, 0.04), dx: sw.dx, dy: sw.dy };
+  const len = Math.hypot(sw.dx, sw.dy), g = { len, speed: len / Math.max(sw.dur, 0.04), dx: sw.dx, dy: sw.dy, hold: !!sw.hold };
   const cls = swipeClass(g);
   if (cls === 'tap') return 'авто';
   const over = lastTiming && lastTiming.by > 1.75;
   if (over && fuego >= 1 && cls !== 'down') return 'POR 3';
   const kind = shotKindFor(cls, over, false, false);
-  return (fuego >= 1 && (kind === 'drive') ? 'FUEGO ' : '') + SHOT_NAMES[kind] + (cls === 'side' ? (sw.dx > 0 ? ' →' : ' ←') : '');
+  return (fuego >= 1 && (kind === 'drive' || kind === 'volley') ? 'FUEGO ' : '') + SHOT_NAMES[kind] + (cls === 'side' ? (sw.dx > 0 ? ' →' : ' ←') : '');
 }
 
 function fireShot(sh, now) {
@@ -637,7 +642,7 @@ function gesture(sw) {
   const speed = len / Math.max(sw.dur, 0.04);
   const aim = clamp((sw.dx * k) / 150, -1, 1);
   const power = clamp((speed - 300) / 1700, 0, 1) * 0.7 + clamp((len - 40) / 220, 0, 1) * 0.3;
-  return { len, speed, aim, power, dx: sw.dx, dy: sw.dy, curve: sw.curve };
+  return { len, speed, aim, power, dx: sw.dx, dy: sw.dy, curve: sw.curve, hold: !!sw.hold };
 }
 
 function autoAim(t) {
@@ -659,15 +664,16 @@ function selectShot(g, ci) {
     return { kind: 'drive', aim: autoAim(t), power: 0.45 };
   }
   if (ci.overhead) {
-    if (full && cls !== 'down') return { kind: 'por3', aim: cls === 'side' ? sideAim(g) : tiltAim(g), power: 1, fx: 'por3' };
-    if (cls === 'up') return { kind: 'smash', aim: tiltAim(g), power: g.power };
+    if (full && cls !== 'down' && cls !== 'short') return { kind: 'por3', aim: cls === 'side' ? sideAim(g) : tiltAim(g), power: 1, fx: 'por3' };
+    if (cls === 'up' || cls === 'uphold') return { kind: 'smash', aim: tiltAim(g), power: g.power };
     if (cls === 'side') return { kind: 'vibora', aim: sideAim(g), power: g.power };
     return { kind: 'bandeja', aim: tiltAim(g), power: cls === 'short' ? Math.min(0.4, g.power) : g.power };
   }
   const kind = shotKindFor(cls, false, nearNet, noBounce);
   if (kind === 'lob' || kind === 'slice' || kind === 'drop') return { kind, aim: tiltAim(g), power: g.power };
-  if (full && g.power > 0.35) return { kind, aim: sideAim(g), power: g.power, fx: 'fire', spin };
-  return { kind, aim: sideAim(g), power: g.power, spin };
+  const aim = cls === 'side' ? sideAim(g) : tiltAim(g);
+  if (full && g.power > 0.35) return { kind, aim, power: g.power, fx: 'fire', spin };
+  return { kind, aim, power: g.power, spin };
 }
 
 // Timing ring: when does the ball pass closest to my sweet spot?
@@ -1414,13 +1420,13 @@ function coachHide() { $('coach').classList.add('hidden'); }
 function coachStart() { if (S.tut || mySlot < 0) return; coach = { step: 'move', t: localNow() }; coachShow((S.lefty ? 'Правая' : 'Левая') + ' половина экрана — бег. Проведи пальцем в нужную сторону'); }
 function coachEvent(e) {
   if (!coach) return;
-  if (e === 'hit' && (coach.step === 'swipe' || coach.step === 'move')) { coach.step = 'kinds'; coach.t = localNow(); coachShow('Отлично! Вверх — свеча, вниз — резаный, короткий — укороченный. Над головой: вверх — смэш, вниз — бандеха'); }
+  if (e === 'hit' && (coach.step === 'swipe' || coach.step === 'move')) { coach.step = 'kinds'; coach.t = localNow(); coachShow('Отлично! Вверх и задержи палец — свеча, вниз — резаный, короткий — укороченный. Над головой: вверх — смэш, вниз — бандеха'); }
 }
 function coachTick(now) {
   if (!coach) return;
   const t = localNow() - coach.t;
   if (coach.step === 'move' && (joy.active || t > 5)) { coach.step = 'wait'; coach.t = localNow(); coachHide(); }
-  else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп вбок справа — драйв. Попади, когда кольцо у ног станет золотым'); }
+  else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп снизу вверх справа — удар. Попади, когда кольцо у ног станет золотым'); }
   else if (coach.step === 'swipe' && t > 7) coachHide();
   else if (coach.step === 'kinds' && t > 4.5) { coachHide(); coach = null; S.tut = true; store.set('tut1', true); }
 }
@@ -1563,7 +1569,7 @@ function setupInput() {
       const j = $('joy'); j.style.left = e.clientX + 'px'; j.style.top = e.clientY + 'px'; j.classList.add('on');
       $('knob').style.transform = 'translate(0,0)';
     } else {
-      sw[e.pointerId] = { pts: [[e.clientX, e.clientY, performance.now()]] };
+      sw[e.pointerId] = { pts: [[e.clientX, e.clientY, performance.now()]], lastMove: performance.now(), fired: false };
     }
   });
   touch.addEventListener('pointermove', (e) => {
@@ -1575,7 +1581,10 @@ function setupInput() {
       joy.vx = dx / R; joy.vy = dy / R;
       $('knob').style.transform = `translate(${dx}px,${dy}px)`;
     } else if (sw[e.pointerId]) {
-      const pts = sw[e.pointerId].pts;
+      const s = sw[e.pointerId], pts = s.pts;
+      if (s.fired) return;
+      const last = pts[pts.length - 1];
+      if (Math.hypot(e.clientX - last[0], e.clientY - last[1]) > 5) s.lastMove = performance.now();
       pts.push([e.clientX, e.clientY, performance.now()]);
       trail.push([e.clientX, e.clientY, performance.now()]);
       // live aim while the finger is still moving
@@ -1587,8 +1596,11 @@ function setupInput() {
     if (e.pointerId === joy.id) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); return; }
     const s = sw[e.pointerId]; if (!s) return;
     delete sw[e.pointerId]; dragSwipe = null;
-    s.pts.push([e.clientX, e.clientY, performance.now()]);
-    registerSwipe(s.pts);
+    if (s.fired) return;   // already sent as a held lob
+    // ignore a still tail before release (speed = the stroke itself)
+    const moving = s.pts.filter((q) => q[2] <= s.lastMove + 1);
+    moving.push([e.clientX, e.clientY, Math.min(performance.now(), s.lastMove + 16)]);
+    registerSwipe(moving);
   };
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
@@ -1596,6 +1608,16 @@ function setupInput() {
   const draw = () => {
     requestAnimationFrame(draw);
     const k = Math.min(2, devicePixelRatio), t = performance.now();
+    // swipe up and keep the finger still ~0.28 s → a lob, sent right away (no need to release)
+    for (const id in sw) {
+      const s = sw[id]; if (s.fired || s.pts.length < 2) continue;
+      const a = s.pts[0], b = s.pts[s.pts.length - 1], dy = b[1] - a[1], dx = b[0] - a[0];
+      if (t - s.lastMove >= 280 && dy < -40 && Math.abs(dy) >= Math.abs(dx) * 0.87) {
+        s.fired = true; dragSwipe = null;
+        registerSwipe(s.pts.filter((q) => q[2] <= s.lastMove + 1), true);
+        buzz(12); showChip('GLOBO');
+      }
+    }
     g.clearRect(0, 0, cv.width, cv.height);
     trail = trail.filter((p) => t - p[2] < 220);
     if (trail.length > 1) {
@@ -1623,7 +1645,7 @@ function setupInput() {
   addEventListener('keyup', (e) => { keys[e.code] = false; });
 }
 
-function registerSwipe(pts) {
+function registerSwipe(pts, hold = false) {
   if (!inGame || paused || mySlot < 0) return;
   const a = pts[0], b = pts[pts.length - 1];
   const dx = b[0] - a[0], dy = b[1] - a[1], dur = Math.max(0.03, (b[2] - a[2]) / 1000);
@@ -1634,7 +1656,7 @@ function registerSwipe(pts) {
     const l1 = Math.hypot(...v1), l2 = Math.hypot(...v2);
     if (l1 > 8 && l2 > 8) curve = Math.asin(clamp((v1[0] * v2[1] - v1[1] * v2[0]) / (l1 * l2), -1, 1));
   }
-  swipe = { at: localNow(), dx, dy, dur, curve };
+  swipe = { at: localNow(), dx, dy, dur, curve, hold };
   lastD = 1e9;
 }
 
@@ -1779,7 +1801,7 @@ function boot() {
   $('newsOk').addEventListener('click', () => show(newsFrom));
   $('newsBack').addEventListener('click', () => show(newsFrom));
   $('setVer').textContent = updater.version ? 'Версия ' + updater.version : '';
-  if (/debug/.test(location.hash)) window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; } };
+  if (/debug/.test(location.hash)) window.__pf = { scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); if (newsPending) openNews(true); };
   const warm = () => { if (lt) lt.textContent = 'Готовлю корт…'; return new Promise((res) => requestAnimationFrame(() => { try { scene.prewarm(); } catch (e) { console.warn('prewarm', e); } res(); })); };
