@@ -64,7 +64,7 @@ export function computeTraj(shot) {
   };
   const seed = (shot.sd || 1) % 100000;
   const rr = (i, k) => hr(seed * 0.0137 + i * 0.371, k * 1.731 + seed * 0.0029);
-  let stuck = false;
+  let stuck = false, netTouched = false;
   const wallHit = (i, kind, side, px, py, pz, nx, nz, speed) => {
     events.push({ t: i * DT, type: kind, p: [px, py, pz], n: [nx, 0, nz], speed });
     if (outcome) return;
@@ -105,7 +105,12 @@ export function computeTraj(shot) {
         nz = (z > 0 ? 1 : -1) * C.R * 1.5;
         vz = -vz * 0.18; vx *= 0.5; vy = Math.min(vy, 0) * 0.3;
         events.push({ t: i * DT, type: 'net', p: [nx, yc, 0], vz: inV, speed: inS });
+        netTouched = true;
       } else {
+        if (yc < C.NET_H + C.R * 1.6) { // clipped the tape: loses pace, pops up a little
+          netTouched = true; vz *= 0.8; vx *= 0.9; vy = Math.max(vy, 0) * 0.5 + 0.6;
+          events.push({ t: i * DT, type: 'tape', p: [nx, C.NET_H, 0], vz, speed: Math.hypot(vx, vy, vz) });
+        }
         if (sideOf(nz) === recv) crossed = true;
         else if (crossed && !outcome) setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
       }
@@ -135,6 +140,7 @@ export function computeTraj(shot) {
           if (bounces === 1 && shot.sv) {
             const inBox = Math.abs(nz) <= C.SERVICE && Math.abs(nx) <= C.W && Math.sign(nx || 1) === shot.bx;
             if (!inBox) setOutcome(i, recv, 'saque');
+            else if (netTouched && !outcome) { outcome = { t: i * DT, winner: -1, reason: 'let', fault: false }; }
           }
           if (bounces >= 2) setOutcome(i, team, 'doble');
         } else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');

@@ -123,11 +123,14 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .board .srv.on{visibility:visible}
 .oro{margin-top:3px;font-size:9px;font-weight:700;letter-spacing:.12em;text-align:center;border-radius:99px;padding:2px 0;background:rgba(255,210,63,.18);color:var(--gold)}
 .netstat{font-size:10px;color:var(--muted);text-align:right;width:42px}
-#toast{position:absolute;left:0;right:0;top:30%;text-align:center;pointer-events:none}
-#toast .big{font-size:clamp(54px,16vw,92px);line-height:.9;display:inline-block;filter:drop-shadow(0 0 16px rgba(255,45,138,.5))}
+#toast{position:absolute;left:0;right:0;top:17%;text-align:center;pointer-events:none}
+#toast .big{font-size:clamp(40px,11vw,64px);line-height:.9;display:inline-block;text-shadow:0 2px 12px rgba(0,0,0,.55)}
 #toast .small{margin-top:8px;display:inline-block;font-weight:700;font-size:13px;letter-spacing:.1em;text-transform:uppercase;padding:5px 12px;border-radius:99px}
 .pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
 @keyframes pop{0%{transform:scale(1.6) skewX(-8deg);opacity:0}100%{transform:scale(1) skewX(-8deg);opacity:1}}
+#feedback{position:absolute;left:50%;bottom:calc(var(--sab) + 96px);transform:translate(-50%,8px) skewX(-8deg);font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:.04em;opacity:0;transition:opacity .15s,transform .15s;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.6)}
+#feedback.show{opacity:1;transform:translate(-50%,0) skewX(-8deg)}
+#feedback.gold{color:var(--gold)}#feedback.ok{color:#fff}#feedback.bad{color:#ff8a8a}
 #shotchip{position:absolute;left:50%;top:44%;transform:translateX(-50%);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);padding:5px 12px;border-radius:99px;opacity:0;transition:opacity .25s}
 #hint{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 14px);text-align:center;font-size:13px;font-weight:500;color:rgba(242,246,255,.8);text-shadow:0 1px 6px #000}
 #meter{position:absolute;right:16px;bottom:calc(var(--sab) + 44px);width:68px;height:68px}
@@ -173,6 +176,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
   </div>
   <div id="toast"></div>
   <div id="shotchip" class="glass"></div>
+  <div id="feedback" class="fb"></div>
   <div id="joy"><div id="knob"></div></div>
   <div id="swipehelp">свайп <b>вверх</b> — удар<br>коротко — <b>dejada</b><br>вниз — <b>globo</b><br>тап — авто</div>
   <div id="meter"><svg viewBox="0 0 100 100"><defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FF2D8A"/><stop offset=".5" stop-color="#FF7A1A"/><stop offset="1" stop-color="#FFD23F"/></linearGradient></defs><circle cx="50" cy="50" r="43" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="10"/><circle id="meterArc" cx="50" cy="50" r="43" fill="none" stroke="url(#fg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="270" stroke-dashoffset="270"/></svg>

@@ -422,7 +422,7 @@ export function createScene(canvas, opts = {}) {
     return { g, body, legs, chest, armPivot, elbow, headG, ring, label, team, runPhase: Math.random() * 6 };
   }
 
-  function removePlayer(pm) { if (pm) { scene.remove(pm.g); if (pm.paddle) scene.remove(pm.paddle); if (pm.mixer) pm.mixer.stopAllAction(); } }
+  function removePlayer(pm) { if (pm) { scene.remove(pm.g); if (pm.paddle) scene.remove(pm.paddle); if (pm.swoosh) scene.remove(pm.swoosh.m); if (pm.mixer) pm.mixer.stopAllAction(); } }
 
   function posePlayer(pm, st, dt) { if (pm.real) return poseRealPlayer(pm, st, dt); return poseSimplePlayer(pm, st, dt); }
   function makePlayer(team, name, isMe, variant = 0) { return assets.ok ? makeRealPlayer(team, name, isMe, variant) : makeSimplePlayer(team, name, isMe); }
@@ -628,6 +628,8 @@ export function createScene(canvas, opts = {}) {
       { hand: V(0.1, 0.45, 1.6), rd: V(0.0, 0.3, 0.95), lhand: V(-0.35, 0.0, 1.0), pole: V(0.3, -0.5, -0.6), tw: -0.35 },
     ],
   };
+  STROKES.win = { hand: V(0.28, 0.12, 2.05), rd: V(0.05, 0.15, 0.98), lhand: V(-0.3, 0.2, 1.25), pole: V(0.9, -0.1, 0.1), tw: -0.2 };
+  STROKES.lose = { hand: V(0.24, 0.12, 0.78), rd: V(0.1, 0.25, -0.95), lhand: V(-0.22, 0.1, 0.82), pole: V(0.3, -0.3, -0.9), tw: 0 };
   const _key = { hand: V(0, 0, 0), rd: V(0, 0, 0), lhand: V(0, 0, 0), pole: V(0, 0, 0), tw: 0, active: false };
   function lerpKey(a, b, t) {
     for (const k of ['hand', 'rd', 'lhand', 'pole']) _key[k].copy(a[k]).lerp(b[k], t);
@@ -641,8 +643,9 @@ export function createScene(canvas, opts = {}) {
     return side < 0 ? STROKES.bh : STROKES.fh;
   }
   // swing: p 0..1 starting at contact; prep: take-back weight before contact
-  function strokeKeys(sw, prep) {
+  function strokeKeys(sw, prep, mood) {
     const R = STROKES.ready;
+    if (mood && !(sw && sw.p < 1)) { const k = lerpKey(R, mood > 0 ? STROKES.win : STROKES.lose, Math.min(1, Math.abs(mood))); k.active = true; return k; }
     if (sw && sw.p < 1) {
       const [B, Cc, F] = strokeOf(sw.kind, sw.side), p = sw.p;
       const k = p < 0.08 ? lerpKey(B, Cc, ease(p / 0.08)) : p < 0.45 ? lerpKey(Cc, F, easeIO((p - 0.08) / 0.37)) : lerpKey(F, R, easeIO((p - 0.45) / 0.55));
@@ -705,7 +708,7 @@ export function createScene(canvas, opts = {}) {
     }
     const label = labelSprite(name, TEAM_CSS[team]); label.position.y = 2.15; g.add(label);
     scene.add(g);
-    return { real: true, g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
+    return { real: true, swoosh: makeSwoosh(), g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
   }
 
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
@@ -740,13 +743,15 @@ export function createScene(canvas, opts = {}) {
     // smash hop
     let hopT = 0;
     if (sw && sw.p < 1 && sw.over) hopT = Math.sin(Math.min(1, sw.p * 1.25) * Math.PI) * 0.28;
+    if (st.split > 0 && st.split < 1) hopT += Math.sin(st.split * Math.PI) * 0.11;
+    if (st.mood > 0) hopT += Math.abs(Math.sin(performance.now() / 160)) * 0.12 * st.mood;
     pm.body.position.y = hopT;
     pm.model.updateMatrixWorld(true);
 
     // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
     const b = pm.bones;
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
-    const K = strokeKeys(sw, prep);
+    const K = strokeKeys(sw, prep, st.mood || 0);
     const runK = Math.min(1, sp / 5);
     const wArm = K.active ? 1 : 0.85 - runK * 0.35;
     // torso coil: shoulders turn back on the take-back and unwind through contact
@@ -756,6 +761,12 @@ export function createScene(canvas, opts = {}) {
     solveArm(b.RightArm, b.RightForeArm, b.RightHand, toWorld(K.hand, _tA), toWorld(K.pole, _tP).sub(pm.body.getWorldPosition(_tO)), wArm);
     if (b.LeftArm && b.LeftForeArm && b.LeftHand)
       solveArm(b.LeftArm, b.LeftForeArm, b.LeftHand, toWorld(K.lhand, _tA), toWorld(_tQ.set(-0.6, -0.4, -0.7), _tP).sub(pm.body.getWorldPosition(_tO)), wArm * 0.9);
+    // head follows the ball
+    if (st.ball && (b.Neck || b.Head)) {
+      pm.body.getWorldQuaternion(_bodyQ); _fwd.set(0, 0, 1).applyQuaternion(_bodyQ); _fwd.y = 0; _fwd.normalize();
+      _v1.set(st.ball[0] - st.x, 0, st.ball[2] - st.z);
+      if (_v1.lengthSq() > 0.04) { _v1.normalize(); const ang = Math.atan2(_fwd.x * _v1.z - _fwd.z * _v1.x, _fwd.dot(_v1)); twistBone(b.Neck || b.Head, -Math.max(-1.1, Math.min(1.1, ang)) * (st.mood < 0 ? 0 : 0.7)); }
+    }
     // racket: grip in the right hand, head along the stroke's racket direction
     b.RightHand.getWorldPosition(_hand);
     pm.body.getWorldQuaternion(_bodyQ);
@@ -769,49 +780,89 @@ export function createScene(canvas, opts = {}) {
     _m.makeBasis(_x, _y, _z);
     pm.paddle.quaternion.setFromRotationMatrix(_m);
     pm.paddle.position.copy(_hand).addScaledVector(_y, 0.035);
+    _v1.copy(pm.paddle.position).addScaledVector(_y, 0.16); _v2.copy(pm.paddle.position).addScaledVector(_y, 0.44);
+    updateSwoosh(pm.swoosh, _v1, _v2, !!(sw && sw.p < 0.45 && sw.p > 0));
     if (pm.ring) pm.ring.material.opacity = 0.6 + Math.sin(performance.now() / 260) * 0.3;
   }
 
-  // ---------- Ball ----------
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 16), new THREE.MeshStandardMaterial({ color: 0xd8ff2a, emissive: 0xb8ff00, emissiveIntensity: 0.55, roughness: 0.6 }));
+  // ---------- Ball: felt + seam, real spin, no glow ----------
+  const BALL_R = 0.075;
+  const feltTex = canvasTex(512, 256, (g, w, h) => {
+    g.fillStyle = '#cfe63a'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 9000; i++) { const v = Math.random(); g.fillStyle = v < 0.5 ? `rgba(255,255,200,${Math.random() * 0.18})` : `rgba(90,110,0,${Math.random() * 0.16})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    g.strokeStyle = 'rgba(250,250,240,0.95)'; g.lineWidth = 9; g.lineCap = 'round';
+    for (const ph of [0, Math.PI]) { g.beginPath(); for (let x = 0; x <= w; x += 4) { const u = (x / w) * Math.PI * 2; const y = h / 2 + Math.sin(2 * u + ph) * h * 0.27; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
+  });
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 28, 18), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.95, metalness: 0, envMapIntensity: 0.4 }));
   ball.castShadow = true; scene.add(ball);
-  const ballGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xeaff70, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-  ballGlow.scale.set(0.6, 0.6, 1); ball.add(ballGlow);
   const ballShadow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
   ballShadow.rotation.x = -Math.PI / 2; ballShadow.position.y = 0.015; scene.add(ballShadow);
-  const TRAIL = 28;
+  // trail: a faint motion streak on fast balls; flames only on FUEGO shots
+  const TRAIL = 22;
   const trailPos = []; const trail = [];
   for (let i = 0; i < TRAIL; i++) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false }));
     sp.visible = false; scene.add(sp); trail.push(sp);
   }
-  const cWhite = new THREE.Color(0xf4ffb0), cFire1 = new THREE.Color(0xffd23f), cFire2 = new THREE.Color(0xff2d8a), cTmp = new THREE.Color();
-  let lastBz = 0, lastBx = 0, lastBy = 0;
+  const cFire1 = new THREE.Color(0xffd23f), cFire2 = new THREE.Color(0xff2d8a), cTmp = new THREE.Color();
+  let lastBz = 0, lastBx = 0, lastBy = 0, lastBT = 0, ballSpeed = 0;
+  const _spinAx = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _vel = new THREE.Vector3();
   function setBall(p, visible, mode) {
     if (visible && (lastBz > 0) !== (p[2] > 0) && Math.abs(p[2] - lastBz) < 3 && Math.abs(p[0]) < 5 && p[1] < C.NET_H + 0.16 && p[1] > C.NET_H - 0.02) netGraze(p[0], p[2] - lastBz);
-    lastBz = p[2]; lastBx = p[0]; lastBy = p[1];
+    const now = performance.now() / 1000, dt = Math.max(1e-3, now - lastBT);
+    _vel.set(p[0] - lastBx, p[1] - lastBy, p[2] - lastBz);
+    const dist = _vel.length();
+    if (dist < 2) ballSpeed += (dist / dt - ballSpeed) * 0.5;
+    lastBz = p[2]; lastBx = p[0]; lastBy = p[1]; lastBT = now;
     ball.visible = visible; ballShadow.visible = visible;
     if (!visible) { trailPos.length = 0; trail.forEach((s) => (s.visible = false)); return; }
     ball.position.set(p[0], p[1], p[2]);
-    ball.rotation.x += 0.3; ball.rotation.y += 0.2;
+    if (dist > 1e-4 && dist < 2) { _spinAx.crossVectors(_up, _vel).normalize(); ball.rotateOnWorldAxis(_spinAx, (dist / BALL_R) * 0.6); }
     ballShadow.position.set(p[0], 0.015, p[2]);
     const hgt = Math.max(0, p[1]);
-    const sc = 0.5 + hgt * 0.22; ballShadow.scale.set(sc, sc, 1);
-    ballShadow.material.opacity = Math.max(0.12, 0.6 - hgt * 0.14);
+    const sc = 0.4 + hgt * 0.2; ballShadow.scale.set(sc, sc, 1);
+    ballShadow.material.opacity = Math.max(0.12, 0.65 - hgt * 0.14);
     trailPos.unshift([p[0], p[1], p[2]]); if (trailPos.length > TRAIL) trailPos.length = TRAIL;
     const fire = mode === 'fire' || mode === 'por3';
+    const streak = fire ? 1 : Math.min(1, Math.max(0, (ballSpeed - 16) / 14));
     for (let i = 0; i < TRAIL; i++) {
-      const s = trail[i], q = trailPos[i];
-      if (!q || i === 0) { s.visible = false; continue; }
-      const k = 1 - i / TRAIL;
-      s.visible = true; s.position.set(q[0], q[1], q[2]);
-      const size = (fire ? 0.6 : 0.2) * (0.35 + k * 0.75);
-      s.scale.set(size, size, 1);
-      if (fire) cTmp.copy(cFire1).lerp(cFire2, 1 - k).multiplyScalar(3); else cTmp.copy(cWhite);
-      s.material.color.copy(cTmp); s.material.opacity = (fire ? 0.95 : 0.35) * k * k;
+      const sp = trail[i], q = trailPos[i];
+      if (!q || i === 0 || streak <= 0 || (!fire && i > 8)) { sp.visible = false; continue; }
+      const k = 1 - i / (fire ? TRAIL : 9);
+      sp.visible = true; sp.position.set(q[0], q[1], q[2]);
+      const size = fire ? 0.55 * (0.35 + k * 0.75) : BALL_R * 2.2 * (0.5 + k * 0.5);
+      sp.scale.set(size, size, 1);
+      if (fire) { cTmp.copy(cFire1).lerp(cFire2, 1 - k).multiplyScalar(2.5); sp.material.blending = THREE.AdditiveBlending; }
+      else { cTmp.set(0xe8f2a0); sp.material.blending = THREE.NormalBlending; }
+      sp.material.color.copy(cTmp); sp.material.opacity = (fire ? 0.9 : 0.22 * streak) * k * k;
     }
-    ballGlow.material.color.set(fire ? 0xffa040 : 0xeaff70).multiplyScalar(fire ? 3 : 1.2);
-    ballGlow.scale.setScalar(fire ? 1.3 : 0.6);
+  }
+
+  // ---------- Racket swoosh: the swept area between throat and tip during a stroke ----------
+  function makeSwoosh() {
+    const N = 16;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(N * 2 * 3), col = new Float32Array(N * 2 * 4), idx = [];
+    for (let i = 0; i < N - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    geo.setIndex(idx); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    m.frustumCulled = false; m.visible = false; scene.add(m);
+    return { m, N, pts: [] };
+  }
+  function updateSwoosh(sw, a, b, active) {
+    if (active) { sw.pts.unshift([a.x, a.y, a.z, b.x, b.y, b.z]); if (sw.pts.length > sw.N) sw.pts.length = sw.N; }
+    else if (sw.pts.length) sw.pts.pop();
+    if (sw.pts.length < 2) { sw.m.visible = false; return; }
+    sw.m.visible = true;
+    const pos = sw.m.geometry.attributes.position.array, col = sw.m.geometry.attributes.color.array;
+    for (let i = 0; i < sw.N; i++) {
+      const q = sw.pts[Math.min(i, sw.pts.length - 1)];
+      pos.set([q[0], q[1], q[2]], i * 6); pos.set([q[3], q[4], q[5]], i * 6 + 3);
+      const al = i < sw.pts.length ? 0.32 * (1 - i / sw.pts.length) : 0;
+      col.set([1, 1, 1, al * 0.25], i * 8); col.set([1, 1, 1, al], i * 8 + 4);
+    }
+    sw.m.geometry.attributes.position.needsUpdate = true; sw.m.geometry.attributes.color.needsUpdate = true;
+    sw.m.geometry.computeBoundingSphere();
   }
 
   // ---------- Particles ----------
@@ -825,15 +876,15 @@ export function createScene(canvas, opts = {}) {
   const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.14, map: glowTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
   points.frustumCulled = false; scene.add(points);
   let pNext = 0;
-  function sparks(p, color, n = 16, speed = 4, up = 1.5) {
-    const c = new THREE.Color(color);
+  function sparks(p, color, n = 16, speed = 4, up = 1.5, glow = false) {
+    const c = new THREE.Color(color); const gm = glow ? 3 : 0.55;
     for (let k = 0; k < n; k++) {
       const i = pNext; pNext = (pNext + 1) % PN;
       pPos[i * 3] = p[0]; pPos[i * 3 + 1] = p[1]; pPos[i * 3 + 2] = p[2];
       const a = Math.random() * Math.PI * 2, r = Math.random() * speed;
       pVel[i * 3] = Math.cos(a) * r; pVel[i * 3 + 1] = Math.random() * speed * 0.6 + up; pVel[i * 3 + 2] = Math.sin(a) * r;
       pMax[i] = pLife[i] = 0.35 + Math.random() * 0.5;
-      pBase[i * 3] = c.r * 3; pBase[i * 3 + 1] = c.g * 3; pBase[i * 3 + 2] = c.b * 3;
+      pBase[i * 3] = c.r * gm; pBase[i * 3 + 1] = c.g * gm; pBase[i * 3 + 2] = c.b * gm;
     }
   }
   function updateParticles(dt) {
@@ -868,20 +919,27 @@ export function createScene(canvas, opts = {}) {
     m.rotation.x = -Math.PI / 2; m.visible = false; scene.add(m); return m;
   };
   const landing = flatRing(0xffffff);
+  const aimRing = flatRing(0xffffff);
+  function setAim(p, color) {
+    if (!p) { aimRing.visible = false; return; }
+    aimRing.visible = true; aimRing.position.set(p[0], 0.022, p[1]);
+    const k = 0.9 + Math.sin(performance.now() / 90) * 0.08; aimRing.scale.set(k * 1.3, k * 1.3, k * 1.3);
+    aimRing.material.color.set(color); aimRing.material.opacity = 0.75; aimRing.material.blending = THREE.NormalBlending;
+  }
   const timing = flatRing(0xffffff);
-  const goldC = new THREE.Color(0xffd23f).multiplyScalar(2.4), whiteC = new THREE.Color(0xdfe8ff);
+  const goldC = new THREE.Color(0xffd23f), whiteC = new THREE.Color(0xdfe8ff);
   function setLanding(p, color) {
     if (!p) { landing.visible = false; return; }
     landing.visible = true; landing.position.set(p[0], 0.02, p[2]);
     const s = 0.75 + Math.sin(performance.now() / 120) * 0.12; landing.scale.set(s, s, s);
-    landing.material.color.set(color || 0xffffff);
+    landing.material.color.set(color || 0xffffff); landing.material.opacity = 0.4;
   }
   function setTiming(p, r, gold) {
     if (!p) { timing.visible = false; return; }
     timing.visible = true; timing.position.set(p[0], 0.025, p[1]);
     timing.scale.setScalar(r / 0.41);
     timing.material.color.copy(gold ? goldC : whiteC);
-    timing.material.opacity = gold ? 1 : 0.5;
+    timing.material.opacity = gold ? 0.85 : 0.3;
   }
 
   // ---------- Post-processing ----------
@@ -948,7 +1006,7 @@ export function createScene(canvas, opts = {}) {
       if (!r.m.visible) continue;
       r.t += dt / 0.5;
       if (r.t >= 1) { r.m.visible = false; continue; }
-      const sc = (1 + r.t * 5) * r.size; r.m.scale.set(sc, sc, sc); r.m.material.opacity = (1 - r.t) * 0.95;
+      const sc = (1 + r.t * 5) * r.size; r.m.scale.set(sc, sc, sc); r.m.material.opacity = (1 - r.t) * 0.4;
     }
     adOff += dt * 0.04; boards.forEach((t) => (t.offset.x = adOff)); ribbonTex.offset.x -= dt * 0.02;
     camTargets(tmpV, camLook);
@@ -961,7 +1019,7 @@ export function createScene(canvas, opts = {}) {
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }
 
-  return { renderer, scene, camera, loadAssets, netHit, fenceHit, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  return { renderer, scene, camera, loadAssets, netHit, fenceHit, setAim, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
