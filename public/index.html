@@ -144,14 +144,17 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #feedback.gold{color:var(--gold)}#feedback.ok{color:#fff}#feedback.bad{color:#ff8a8a}
 #shotchip{font-variant-numeric:tabular-nums;position:absolute;left:50%;top:calc(var(--sat) + 74px);transform:translateX(-50%);white-space:nowrap;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);padding:5px 12px;border-radius:99px;opacity:0;transition:opacity .25s}
 #hint{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 14px);text-align:center;font-size:13px;font-weight:500;color:rgba(242,246,255,.8);text-shadow:0 1px 6px #000}
-#meter{position:absolute;right:16px;bottom:calc(var(--sab) + 44px);width:68px;height:68px}
+#meter{position:absolute;right:16px;bottom:calc(var(--sab) + 44px);width:66px;height:66px;border-radius:50%;background:radial-gradient(circle at 50% 40%,rgba(40,48,80,.55),rgba(8,11,24,.72));box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.35)}
+#meter .fl svg{transition:transform .3s cubic-bezier(.2,.8,.2,1),filter .3s;transform:scale(calc(.86 + var(--fz,0) * .2));filter:saturate(calc(.45 + var(--fz,0) * .55)) brightness(calc(.75 + var(--fz,0) * .3))}
 #meter svg{width:100%;height:100%;transform:rotate(-90deg)}
 #meter .fl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--orange)}
-#meter.full{animation:pulse .8s infinite alternate}
-#meter.full .fl{color:var(--gold)}
+#meter.full{animation:ember 2.2s ease-in-out infinite}
+@keyframes ember{0%,100%{box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.35),0 0 0 0 rgba(255,140,60,0)}50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 6px 18px rgba(0,0,0,.35),0 0 22px 2px rgba(255,140,60,.38)}}
+#meter.full .fl svg{animation:flick 1.6s ease-in-out infinite}
+@keyframes flick{0%,100%{transform:scale(1.06) translateY(0)}50%{transform:scale(1.1) translateY(-1px)}}
 @keyframes pulse{from{filter:drop-shadow(0 0 4px #ff7a1a)}to{filter:drop-shadow(0 0 18px #ff2d8a)}}
-#meter .lb{position:absolute;left:50%;top:100%;transform:translateX(-50%);font-size:9px;font-weight:700;letter-spacing:.12em;white-space:nowrap;margin-top:3px;color:var(--muted)}
-#meter.full .lb{color:var(--gold)}
+#meter .lb{position:absolute;left:50%;top:100%;transform:translateX(-50%);font-size:9px;font-weight:700;letter-spacing:.14em;white-space:nowrap;margin-top:5px;color:var(--muted)}
+#meter.full .lb{color:#FFC978}
 #joy{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);opacity:0;transition:opacity .15s}
 #joy.on{opacity:1}
 #knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.25);backdrop-filter:blur(6px)}
@@ -165,6 +168,23 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .row.two .btn{font-size:16px}
 .set-group{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:24px;background:rgba(18,28,60,.45);border:1px solid var(--line)}
 
+
+/* Guide */
+.guide h2{margin:10px 2px -4px;font-size:15px;font-weight:700;color:var(--text);letter-spacing:.01em}
+.guide .tip p{margin:0;font-size:14px;line-height:1.5;color:#d3dcf5;text-wrap:pretty}
+.guide .tip p+p{margin-top:8px}
+.guide .tip ul{margin:6px 0 8px;padding-left:18px;font-size:14px;line-height:1.5;color:#d3dcf5}
+.guide .gold{color:var(--gold)}
+.fuego-tip{box-shadow:0 0 0 1px rgba(255,140,60,.28)}
+.shot{border-radius:20px;padding:12px 14px;display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:start}
+.shot .ic{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:rgba(34,211,255,.1);color:var(--cyan)}
+.gi{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.gi .b{fill:var(--ball);stroke:none}
+.shot .nm{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.shot .nm b{font-size:16px}
+.shot .nm span{font-size:12px;color:var(--cyan);font-weight:700}
+.shot p{margin:4px 0 0;font-size:13.5px;line-height:1.45;color:#cfd8f3;text-wrap:pretty}
+.shot p.when{color:var(--muted);font-size:12.5px}
 /* Release update overlay */
 #upd{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(120% 80% at 50% 0%,rgba(255,45,138,.16),transparent 60%),rgba(4,6,15,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:opacity .25s ease-out}
 #upd.hidden{display:none}
@@ -234,9 +254,9 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
   <div id="shotchip" class="glass"></div>
   <div id="feedback" class="fb"></div>
   <div id="joy"><div id="knob"></div></div>
-  <div id="swipehelp">свайп <b>вверх</b> — удар<br><b>вбок</b> — cortado<br>коротко — <b>dejada</b><br>вниз — <b>globo</b><br>тап — авто</div>
-  <div id="meter"><svg viewBox="0 0 100 100"><defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FF2D8A"/><stop offset=".5" stop-color="#FF7A1A"/><stop offset="1" stop-color="#FFD23F"/></linearGradient></defs><circle cx="50" cy="50" r="43" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="10"/><circle id="meterArc" cx="50" cy="50" r="43" fill="none" stroke="url(#fg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="270" stroke-dashoffset="270"/></svg>
-    <div class="fl"><svg class="i" viewBox="0 0 24 24" style="width:26px;height:26px"><path d="M12 2c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5.5 1-8.5z"/></svg></div>
+  <div id="swipehelp"><b>вбок</b> — драйв<br><b>вверх</b> — свеча<br><b>вниз</b> — резаный<br>над головой: <b>↑</b> смэш · <b>↓</b> бандеха<br>тап — авто</div>
+  <div id="meter"><svg viewBox="0 0 100 100"><defs><linearGradient id="fg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#B3261E"/><stop offset=".55" stop-color="#FF7A1A"/><stop offset="1" stop-color="#FFD98A"/></linearGradient></defs><circle cx="50" cy="50" r="44" fill="none" stroke="rgba(255,255,255,.09)" stroke-width="5"/><circle id="meterArc" cx="50" cy="50" r="44" fill="none" stroke="url(#fg)" stroke-width="5" stroke-linecap="round" stroke-dasharray="276.5" stroke-dashoffset="276.5"/></svg>
+    <div class="fl"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><defs><linearGradient id="flg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#C2321A"/><stop offset=".6" stop-color="#FF8A2B"/><stop offset="1" stop-color="#FFD98A"/></linearGradient><linearGradient id="flc" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FFB347"/><stop offset="1" stop-color="#FFF4D6"/></linearGradient></defs><path fill="url(#flg)" d="M12.2 2.3c.6 3 3.4 4.6 4.6 7.4 1.6 3.7-.4 8.9-4.8 9.9-4.3.9-7.6-2.3-7.3-6.2.2-2.6 1.7-4.3 3-5.4-.2 1.7.3 3 1.4 3.6.1-3.5.8-6.6 3.1-9.3z"/><path fill="url(#flc)" d="M12.4 10.6c.4 1.6 2 2.5 2.4 4.1.5 2-.8 3.8-2.7 4-1.9.2-3.3-1.3-3.1-3 .1-1.2.9-2 1.6-2.5 0 .9.3 1.4.9 1.7 0-1.6.3-3.1.9-4.3z"/></svg></div>
     <div class="lb" id="meterLb">FUEGO</div>
   </div>
   <div id="hint"></div>
@@ -270,18 +290,49 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 
 <!-- HOW TO -->
 <section class="screen hidden" id="howto" style="background:var(--bg)">
-  <div class="screen-inner">
-    <div class="head"><button class="iconbtn glass back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">КАК ИГРАТЬ</div></div>
-    <div class="how">
-      <div class="it glass"><div class="g fuego-text">01</div><p><b>Левый палец — бег.</b> Джойстик появляется там, где коснёшься. Отпустил — игрок стоит. В паузе можно включить автобег к мячу и автоблок.</p></div>
-      <div class="it glass"><div class="g fuego-text">02</div><p><b>Правый палец — удар.</b> Свайп заранее: игрок ударит в лучший момент. Направление свайпа = направление удара, скорость свайпа = сила. Изгиб свайпа закручивает мяч.</p></div>
-      <div class="it glass"><div class="g fuego-text">03</div><p><b>Кольцо тайминга</b> сжимается вокруг игрока. Попал свайпом, когда оно <b style="color:var(--gold)">золотое</b>, — <b>PERFECT</b>: быстрее, точнее и копит шкалу FUEGO.</p></div>
-      <div class="it glass"><div class="g fuego-text">04</div><p><b>Удары:</b> вверх — драйв/смэш · вбок — <b>cortado</b> (резаный: низко над сеткой, тормозит после отскока, «умирает» у стекла) · коротко и медленно — <b>dejada</b> · вниз — <b>globo</b> (свечка за спину) · тап — авто (над головой — <b>bandeja</b>).</p></div>
-      <div class="it glass"><div class="g fuego-text">05</div><p><b>Стёкла в игре!</b> Мяч после отскока можно брать от задней и боковой стены. Сначала отскок на твоей стороне, потом стена — ок. В стекло соперника без отскока — аут.</p></div>
-      <div class="it glass"><div class="g fuego-text">06</div><p><b>FUEGO заполнен?</b> Смэш свайпом вверх над головой = <b>POR 3</b>: мяч отскакивает и вылетает за борт. Внизу — огненный драйв.</p></div>
-      <div class="it glass"><div class="g fuego-text">07</div><p><b>Счёт:</b> 15-30-40-гейм, при 40:40 — <b>punto de oro</b>, решающее очко. Подача снизу по диагонали в квадрат, две попытки.</p></div>
+  <div class="screen-inner guide">
+    <div class="head"><button class="iconbtn glass" id="howBack" aria-label="Назад"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">КАК ИГРАТЬ</div></div>
+
+    <h2>Управление</h2>
+    <div class="glass card tip"><p><b>Левая половина экрана — бег.</b> Коснись и веди палец: джойстик остаётся там, где ты коснулся, и не уезжает за пальцем. Отпустил — игрок стоит.</p>
+      <p><b>Правая половина — удар.</b> Свайпни заранее, пока мяч летит к тебе: игрок сам ударит в лучший момент. Вид удара задаёт направление свайпа, силу — его скорость и длина.</p>
+      <p><b>Кольцо у ног</b> сжимается к моменту удара. Свайп, когда оно <b class="gold">золотое</b>, — это <b>PERFECT</b>: мяч летит точно туда, куда целился, быстрее, и шкала FUEGO растёт.</p></div>
+
+    <h2>Мяч ниже плеча</h2>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M15 7l5 5-5 5M9 7l-5 5 5 5"/></svg></div><div><div class="nm"><b>Драйв</b><span>свайп вбок → или ←</span></div><p>Быстрый плоский удар с верхним вращением, низко над сеткой. Куда ведёшь — туда и летит мяч; длиннее и быстрее свайп — сильнее удар. У сетки, если мяч ещё не отскочил, это <b>воле</b> — удар с лёта.</p><p class="when">Когда: основной удар, чтобы давить и выводить соперника из позиции.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M7 9l5-5 5 5"/></svg></div><div><div class="nm"><b>Свеча · globo</b><span>свайп вверх, снизу вверх</span></div><p>Мяч взлетает на 6–7 метров и опускается за спины соперников у задней стены. Наклон свайпа влево или вправо — угол.</p><p class="when">Когда: соперники прижались к сетке. Слишком сильно — улетит в заднее стекло без отскока.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M7 15l5 5 5-5"/></svg></div><div><div class="nm"><b>Резаный · cortado</b><span>свайп вниз, сверху вниз</span></div><p>Удар с сильным обратным вращением: летит низко над сеткой, после отскока тормозит и едва поднимается, а от заднего стекла почти не отскакивает — «умирает».</p><p class="when">Когда: из обороны, чтобы соперник не смог атаковать низкий мяч.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16v-5M9 13.5l3-3 3 3"/><circle cx="12" cy="19" r="1.4"/></svg></div><div><div class="nm"><b>Укороченный · dejada</b><span>короткий медленный свайп</span></div><p>Мяч мягко перелетает сетку и падает сразу за ней.</p><p class="when">Когда: соперники стоят далеко у задней стены.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" opacity=".45"/></svg></div><div><div class="nm"><b>Автоудар</b><span>тап</span></div><p>Игрок сам выберет удар и направление: подальше от соперника.</p><p class="when">Когда: не успеваешь подумать — главное, отбить.</p></div></div>
+
+    <h2>Мяч над головой</h2>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M7 9l5-5 5 5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Смэш · remate</b><span>свайп вверх</span></div><p>Сильный удар сверху вниз в корт соперника: чем быстрее свайп, тем мощнее. Мяч бьёт в пол и далеко отскакивает от стекла.</p><p class="when">Когда: высокая свеча у сетки — добивай.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M7 15l5 5 5-5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Бандеха</b><span>свайп вниз</span></div><p>Контролируемый резаный удар сверху: мяч летит глубоко и медленно, прижимает соперников к задней стене, а ты остаёшься у сетки.</p><p class="when">Когда: свеча неудобная для смэша, и нельзя отдать сетку.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M15 7l5 5-5 5M9 7l-5 5 5 5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Вибора</b><span>свайп вбок</span></div><p>Резаный удар сверху с боковым вращением: мяч уходит к боковому стеклу и отскакивает в сторону.</p><p class="when">Когда: хочешь атаковать, но без риска смэша.</p></div></div>
+
+    <h2>Подача</h2>
+    <div class="glass card tip"><p><b>Свайп вверх</b>, наклон влево или вправо — угол. Подача снизу после отскока, ниже пояса, по диагонали в квадрат соперника. Две попытки; мяч задел сетку и попал в квадрат — переподача.</p></div>
+
+    <h2>FUEGO — огненный удар</h2>
+    <div class="glass card tip fuego-tip">
+      <p>Шкала FUEGO — кольцо с пламенем справа внизу. Она копится за хорошую игру:</p>
+      <ul><li><b>PERFECT</b> — +24%</li><li>хороший удар — +7%</li><li>выигранное очко — +12%</li></ul>
+      <p>Когда шкала полная, кольцо разгорается и под ним появляется <b class="gold">«FUEGO ГОТОВ»</b>. Следующий сильный удар станет огненным:</p>
+      <ul><li><b>драйв</b> — примерно на 25 км/ч быстрее и с сильным верхним вращением, за ним тянется пламя;</li>
+        <li><b>смэш</b> над головой (свайп вверх или вбок) — <b>POR 3</b>: мяч после отскока вылетает за боковое ограждение.</li></ul>
+      <p>После огненного удара шкала обнуляется — копи заново.</p>
     </div>
-    <button class="btn btn-secondary back" style="margin-top:4px"><span>Понятно</span></button>
+
+    <h2>Стекло, сетка и игра за кортом</h2>
+    <div class="glass card tip"><p><b>Стекло в игре.</b> После отскока на твоей половине мяч можно отбить и после удара о заднее или боковое стекло. В стекло соперника без отскока — аут.</p>
+      <p><b>Сетка-рабица</b> отбивает мяч непредсказуемо — читай отскок.</p>
+      <p><b>Мяч вылетел за ограждение</b> через дверь или над ним после отскока на твоей половине? Выбегай через дверь и отбей его, пока он не коснулся земли. Ответ должен перелететь ограждение или пройти в дверь и попасть в корт соперника.</p>
+      <p><b>Риск.</b> Сильный удар к линии может уйти в аут или в сетку, PERFECT всегда точен. Мяч у самых ног сильно не ударишь, мяч на уровне груди — атакуй.</p></div>
+
+    <h2>Счёт</h2>
+    <div class="glass card tip"><p>15 — 30 — 40 — гейм. При 40:40 — <b>punto de oro</b>, решающее очко. Матч — до выбранного числа геймов.</p></div>
+
+    <button class="btn btn-primary" id="howOk" style="margin-top:6px"><span>Понятно</span></button>
   </div>
 </section>
 
@@ -380,6 +431,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
       <div class="seg small" id="musicSeg"><button data-v="1" class="on">Музыка</button><button data-v="0">Без музыки</button></div>
     </div>
     <button class="linkbtn" id="tutReset" style="align-self:flex-start">Показать обучение ещё раз</button>
+    <button class="linkbtn" id="guideBtn" style="align-self:flex-start">Как бить удары и что такое FUEGO</button>
     <button class="linkbtn" id="newsBtn" style="align-self:flex-start">Что нового</button>
     <div class="spacer"></div>
     <button class="btn btn-primary" id="setDone"><span>Готово</span></button>

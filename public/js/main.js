@@ -28,9 +28,24 @@ const DIFF = [
 const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'Инес', 'Рауль', 'Пепа'];
 const TEAM_NAMES = ['ОГОНЬ', 'ЛЁД'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO' };
-// a mostly sideways swipe cuts the ball (cortado); its direction sets the aim
-const isSliceSwipe = (g) => g.len >= 60 && Math.abs(g.dx) > Math.abs(g.dy) * 1.6;
-const sliceAim = (g) => clamp(Math.sign(g.dx) * (0.35 + Math.min(1, Math.abs(g.dx) / 220) * 0.5), -1, 1);
+// Swipe language (screen up = toward the net):
+//   ball below the shoulder: SIDEWAYS drive (volley at the net) · UP lob · DOWN cortado (slice) · SHORT & slow dejada
+//   ball overhead:           UP smash · DOWN bandeja · SIDEWAYS víbora · FUEGO full + up/sideways = por 3
+//   tap: automatic shot. Sideways swipes aim with their direction and length; up/down swipes aim with their tilt.
+function swipeClass(g) {
+  if (g.len < 22) return 'tap';
+  const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
+  if (ax > ay * 1.15) return 'side';
+  if (g.len < 60 && g.speed < 950) return 'short';
+  return g.dy < 0 ? 'up' : 'down';
+}
+const sideAim = (g) => clamp(g.dx / 190, -1, 1);
+const tiltAim = (g) => clamp(g.dx / 130, -1, 1);
+function shotKindFor(cls, over, nearNet, noBounce) {
+  if (over) return cls === 'up' ? 'smash' : cls === 'side' ? 'vibora' : 'bandeja';
+  if (cls === 'side') return nearNet && noBounce ? 'volley' : 'drive';
+  return cls === 'up' ? 'lob' : cls === 'down' ? 'slice' : cls === 'short' ? 'drop' : 'drive';
+}
 const REASONS = {
   doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через калитку!',
   propia: 'мяч в свою сетку', enganchada: 'мяч застрял в сетке', fuera: 'аут', net: 'в сетку', pared: 'в стекло без отскока',
@@ -250,7 +265,7 @@ function shotFx(shot) {
   const dir = [shot.v[0] / (spd || 1), shot.v[1] / (spd || 1), shot.v[2] / (spd || 1)];
   scene.ballImpact(dir, spd * 1.1);
   scene.ripple(shot.p, dir, shot.fx ? 0xff7a1a : 0xffffff, 0.5 + spd / 35);
-  if (shot.fx) scene.sparks(shot.p, 0xff2d8a, 34, 6, 1.5, true);
+  if (shot.fx) scene.sparks(shot.p, 0xff9a3c, 16, 3.2, 1.0, false);
   else scene.sparks(shot.p, 0xd8e24a, 4, 1.2, 0.4);
   if (big) scene.shake(shot.fx ? 0.32 : 0.12);
   if (shot.by === mySlot) scene.zoomPunch(big ? 0.9 : 0.35);
@@ -284,6 +299,10 @@ function processEvents(now) {
       if (e.speed > 13) scene.shake(0.12);
     } else if (e.type === 'mesh') { scene.ballImpact(e.n, (e.speed || 8) * 0.6); sound.play('mesh', clamp(e.speed / 16, 0.3, 1), 0.92 + Math.random() * 0.16); scene.fenceHit(e.p, e.n, e.speed || 8); }
     else if (e.type === 'post') { sound.play('post', clamp(e.speed / 14, 0.35, 1), 0.95 + Math.random() * 0.1); scene.fenceHit(e.p, e.n, (e.speed || 8) * 0.6); scene.sparks(e.p, 0xdfe6ff, 6, 2, 0.5); }
+    else if (e.type === 'exit') {
+      const o = traj.outcome;
+      if (o && (o.reason === 'puerta' || o.reason === 'por3') && o.t > e.t + 0.15 && traj.shot.team !== myTeam() && mySlot >= 0) showChip('МЯЧ ЗА КОРТОМ — БЕГИ ЧЕРЕЗ ДВЕРЬ');
+    }
     else if (e.type === 'stuck') { sound.play('mesh', 0.8, 0.8); toast('', 'мяч застрял в сетке!', 'cyan'); }
     else if (e.type === 'tape') { sound.play('bounce', 0.5, 1.3); scene.netHit(e.p[0], C.NET_H - 0.05, e.vz || 1, 3); }
     else if (e.type === 'net') { sound.play('bounce', 0.55, 0.62); scene.netHit(e.p[0], e.p[1], e.vz || 1, e.speed || 8); }
@@ -373,7 +392,21 @@ function ballComing(t, now) {
   return traj && G.phase === 'rally' && traj.shot.team !== t && traj.LIVE[idxAt(traj, now)];
 }
 
+// The enclosure is solid for players except the access doors (|z| 1.9–2.9 m on each side of each half):
+// inside ↔ outside goes through the door, so a target on the other side of the fence routes via it.
+const FENCE_IN = 4.75, FENCE_OUT = 5.35, DOOR_LO = 1.9 + 0.22, DOOR_HI = 2.9 - 0.22, DOOR_Z = 2.4;
+const isInside = (x, z) => Math.abs(x) < (FENCE_IN + FENCE_OUT) / 2 && Math.abs(z) < 10.05;
+function routeTo(p, tx, tz) {
+  const pin = isInside(p.x, p.z), tin = isInside(tx, tz);
+  if (pin === tin) return [tx, tz];
+  const sx = Math.sign(pin ? tx : p.x) || 1, dz = (Math.sign(p.z) || 1) * DOOR_Z;
+  const atDoorZ = Math.abs(Math.abs(p.z) - DOOR_Z) < 0.25;
+  if (pin) return Math.abs(p.x) < FENCE_IN - 0.2 && !atDoorZ ? [sx * (FENCE_IN - 0.15), dz] : [sx * (FENCE_OUT + 0.3), dz];
+  return Math.abs(p.x) > FENCE_OUT + 0.15 && !atDoorZ ? [sx * (FENCE_OUT + 0.25), dz] : [sx * (FENCE_IN - 0.3), dz];
+}
+
 function moveToward(p, tx, tz, speed, dt) {
+  [tx, tz] = routeTo(p, tx, tz);
   const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
   let wx = 0, wz = 0;
   if (d > 0.05) { const sp = Math.min(speed, d * 6); wx = (dx / d) * sp; wz = (dz / d) * sp; }
@@ -381,10 +414,22 @@ function moveToward(p, tx, tz, speed, dt) {
   p.vx += (wx - p.vx) * k; p.vz += (wz - p.vz) * k;
 }
 
-function clampHalf(p, t) {
-  p.x = clamp(p.x, -4.75, 4.75);
+function clampHalf(p, t, ox = p.x, oz = p.z) {
   const ts = teamSign(t);
-  p.z = ts * clamp(ts * p.z, 0.45, 9.75);
+  p.x = clamp(p.x, -7.1, 7.1);
+  p.z = ts * clamp(ts * p.z, 0.45, 11.8);
+  const az = Math.abs(p.z), door = az > DOOR_LO && az < DOOR_HI;
+  if (isInside(ox, oz)) {
+    // inside the glass box: walls at the court edge, open only at the door
+    if (!door) p.x = clamp(p.x, -FENCE_IN, FENCE_IN);
+    if (Math.abs(p.x) > FENCE_IN) p.z = Math.sign(p.z) * clamp(az, DOOR_LO, DOOR_HI);   // in the doorway
+    p.z = ts * clamp(ts * p.z, 0.45, 9.75);
+  } else if (Math.abs(p.x) < FENCE_OUT && Math.abs(p.z) < 10.35) {
+    // outside, touching the fence: only the door opening lets you in
+    if (door && Math.abs(ox) >= FENCE_IN) p.z = Math.sign(p.z) * clamp(az, DOOR_LO, DOOR_HI);
+    else if (Math.abs(ox) >= FENCE_OUT - 0.02) p.x = Math.sign(ox) * FENCE_OUT;
+    else p.z = Math.sign(oz) * 10.35;
+  }
 }
 
 const tmpB = [0, 0, 0];
@@ -518,7 +563,8 @@ function updateMe(dt, now) {
     }
     moveToward(p, target[0], target[1], 4.9, dt);
   } else { const k = Math.min(1, 10 * dt); p.vx -= p.vx * k; p.vz -= p.vz * k; }
-  p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t);
+  const ox = p.x, oz = p.z;
+  p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t, ox, oz);
 
   if (pendingServe && (!serving || pendingServe.rid !== G.rid)) pendingServe = null;
   if (pendingServe && now >= pendingServe.at) {
@@ -585,13 +631,13 @@ function updateMe(dt, now) {
 let autoD = 1e9;
 const cmin = { s: -1, d: 1e9, t: 0 };
 function swipePreview(sw) {
-  const len = Math.hypot(sw.dx, sw.dy), speed = len / Math.max(sw.dur, 0.04);
-  if (len < 22) return 'авто';
-  if (sw.dy > 0 && sw.dy > Math.abs(sw.dx) * 0.5) return 'GLOBO';
-  if (len >= 60 && Math.abs(sw.dx) > Math.abs(sw.dy) * 1.6) return 'CORTADO ' + (sw.dx > 0 ? '→' : '←');
-  if (len < 85 && speed < 950) return 'DEJADA';
-  const dir = sw.dx > 40 ? ' ↗' : sw.dx < -40 ? ' ↖' : ' ↑';
-  return (fuego >= 1 ? 'FUEGO' : 'УДАР') + dir;
+  const len = Math.hypot(sw.dx, sw.dy), g = { len, speed: len / Math.max(sw.dur, 0.04), dx: sw.dx, dy: sw.dy };
+  const cls = swipeClass(g);
+  if (cls === 'tap') return 'авто';
+  const over = lastTiming && lastTiming.by > 1.75;
+  if (over && fuego >= 1 && cls !== 'down') return 'POR 3';
+  const kind = shotKindFor(cls, over, false, false);
+  return (fuego >= 1 && (kind === 'drive') ? 'FUEGO ' : '') + SHOT_NAMES[kind] + (cls === 'side' ? (sw.dx > 0 ? ' →' : ' ←') : '');
 }
 
 function fireShot(sh, now) {
@@ -624,23 +670,23 @@ function selectShot(g, ci) {
   const t = myTeam();
   const spin = clamp((g.curve || 0) * 6, -7, 7);
   const full = fuego >= 1;
-  if (g.len < 22) {
+  const nearNet = Math.abs(ci.ball[2]) < 5, noBounce = ci.bounces === 0;
+  const cls = swipeClass(g);
+  if (cls === 'tap') {
     if (ci.overhead) return { kind: 'bandeja', aim: autoAim(t), power: 0.5 };
-    if (ci.bounces === 0 && Math.abs(ci.ball[2]) < 5) return { kind: 'volley', aim: autoAim(t), power: 0.5 };
+    if (noBounce && nearNet) return { kind: 'volley', aim: autoAim(t), power: 0.5 };
     return { kind: 'drive', aim: autoAim(t), power: 0.45 };
   }
-  if (g.dy > 0 && g.dy > Math.abs(g.dx) * 0.5) return { kind: 'lob', aim: g.aim, power: g.power };
   if (ci.overhead) {
-    if (full) return { kind: 'por3', aim: g.aim, power: 1, fx: 'por3' };
-    if (g.power < 0.3) return { kind: 'bandeja', aim: g.aim, power: g.power };
-    if (Math.abs(spin) > 2.5) return { kind: 'vibora', aim: g.aim, power: g.power };
-    return { kind: 'smash', aim: g.aim, power: g.power };
+    if (full && cls !== 'down') return { kind: 'por3', aim: cls === 'side' ? sideAim(g) : tiltAim(g), power: 1, fx: 'por3' };
+    if (cls === 'up') return { kind: 'smash', aim: tiltAim(g), power: g.power };
+    if (cls === 'side') return { kind: 'vibora', aim: sideAim(g), power: g.power };
+    return { kind: 'bandeja', aim: tiltAim(g), power: cls === 'short' ? Math.min(0.4, g.power) : g.power };
   }
-  if (isSliceSwipe(g)) return { kind: 'slice', aim: sliceAim(g), power: g.power };
-  if (g.len < 85 && g.speed < 950) return { kind: 'drop', aim: g.aim, power: g.power };
-  const kind = ci.bounces === 0 && Math.abs(ci.ball[2]) < 5 ? 'volley' : 'drive';
-  if (full && g.power > 0.35) return { kind, aim: g.aim, power: g.power, fx: 'fire', spin };
-  return { kind, aim: g.aim, power: g.power, spin };
+  const kind = shotKindFor(cls, false, nearNet, noBounce);
+  if (kind === 'lob' || kind === 'slice' || kind === 'drop') return { kind, aim: tiltAim(g), power: g.power };
+  if (full && g.power > 0.35) return { kind, aim: sideAim(g), power: g.power, fx: 'fire', spin };
+  return { kind, aim: sideAim(g), power: g.power, spin };
 }
 
 // Timing ring: when does the ball pass closest to my sweet spot?
@@ -698,7 +744,7 @@ function updatePlayers(dt, now) {
   for (let i = 0; i < players.length; i++) {
     if (i === mySlot) continue;
     const p = players[i], s = G.slots[i];
-    if (isHost && s.k === 'bot') { botThink(i, dt, now); p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, slotTeam(i)); }
+    if (isHost && s.k === 'bot') { botThink(i, dt, now); const ox = p.x, oz = p.z; p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, slotTeam(i), ox, oz); }
     else {
       const ox = p.x, oz = p.z;
       if (online && sampleRemote(p, now - Net.delay, _rs)) { p.x = _rs[0]; p.z = _rs[1]; }
@@ -834,10 +880,11 @@ function renderBall(now) {
   if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
     const over = ti && ti.by > 1.75;
-    const kind = g.len < 22 ? 'auto' : g.dy > 0 && g.dy > Math.abs(g.dx) * 0.5 ? 'lob' : over ? 'smash' : isSliceSwipe(g) ? 'slice' : g.len < 85 && g.speed < 950 ? 'drop' : 'drive';
+    const cls = swipeClass(g);
+    const kind = cls === 'tap' ? 'auto' : shotKindFor(cls, over, false, false);
     const pw = kind === 'auto' ? 0.45 : g.power;
-    const depth = { auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, drop: 1.9, drive: 6.6 + pw * 2.8, slice: 6.4 + pw * 2.4 }[kind];
-    const ax = kind === 'auto' ? autoAim(t) : kind === 'slice' ? sliceAim(g) : g.aim;
+    const depth = { auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, bandeja: 7.6 + pw * 1.4, vibora: 7 + pw * 1.5, drop: 1.9, drive: 6.6 + pw * 2.8, volley: 5 + pw * 3, slice: 6.4 + pw * 2.4 }[kind];
+    const ax = kind === 'auto' ? autoAim(t) : cls === 'side' ? sideAim(g) : tiltAim(g);
     const low = ti && ti.by < 0.5 && !over;
     let spread = (0.22 + 0.95 * pw * pw) * (low ? 1.3 : 1) * ({ smash: 1.25, lob: 0.72, drop: 0.75 }[kind] || 1) * 0.85;
     const x = clamp(rs * ax * 4.45, -4.8, 4.8);
@@ -1256,7 +1303,8 @@ function hud(now) {
     $('sv' + t).classList.toggle('on', slotTeam(G.srv) === t);
   }
   $('oro').classList.toggle('hidden', !(sc.p[0] === 3 && sc.p[1] === 3));
-  const arc = $('meterArc'); arc.setAttribute('stroke-dashoffset', String(270 * (1 - fuego)));
+  const arc = $('meterArc'); arc.setAttribute('stroke-dashoffset', String(276.5 * (1 - fuego)));
+  $('meter').style.setProperty('--fz', fuego.toFixed(2));
   $('meter').classList.toggle('full', fuego >= 1);
   setText('meterLb', fuego >= 1 ? 'FUEGO ГОТОВ' : 'FUEGO');
   setText('netstat', online ? Net.code + (Net.room && Net.room.rtt && Net.room.rtt() ? ' · ' + Math.round(Net.room.rtt()) + 'мс' : '') : '');
@@ -1385,13 +1433,13 @@ function coachHide() { $('coach').classList.add('hidden'); }
 function coachStart() { if (S.tut || mySlot < 0) return; coach = { step: 'move', t: localNow() }; coachShow((S.lefty ? 'Правая' : 'Левая') + ' половина экрана — бег. Проведи пальцем в нужную сторону'); }
 function coachEvent(e) {
   if (!coach) return;
-  if (e === 'hit' && (coach.step === 'swipe' || coach.step === 'move')) { coach.step = 'kinds'; coach.t = localNow(); coachShow('Отлично! Свайп вниз — свеча, короткий — укороченный, тап — авто'); }
+  if (e === 'hit' && (coach.step === 'swipe' || coach.step === 'move')) { coach.step = 'kinds'; coach.t = localNow(); coachShow('Отлично! Вверх — свеча, вниз — резаный, короткий — укороченный. Над головой: вверх — смэш, вниз — бандеха'); }
 }
 function coachTick(now) {
   if (!coach) return;
   const t = localNow() - coach.t;
   if (coach.step === 'move' && (joy.active || t > 5)) { coach.step = 'wait'; coach.t = localNow(); coachHide(); }
-  else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп вверх справа — удар. Попади, когда кольцо у ног станет золотым'); }
+  else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп вбок справа — драйв. Попади, когда кольцо у ног станет золотым'); }
   else if (coach.step === 'swipe' && t > 7) coachHide();
   else if (coach.step === 'kinds' && t > 4.5) { coachHide(); coach = null; S.tut = true; store.set('tut1', true); }
 }
@@ -1694,7 +1742,12 @@ function boot() {
 
   $('playBots').addEventListener('click', () => { sound.unlock(); startOffline(); });
   $('playOnline').addEventListener('click', () => { sound.unlock(); show('online'); });
-  $('howBtn').addEventListener('click', () => show('howto'));
+  let howFrom = 'menu';
+  const openGuide = () => { howFrom = inGame ? 'pause' : !$('settings').classList.contains('hidden') ? 'settings' : 'menu'; show('howto'); $('howto').scrollTop = 0; };
+  $('howBtn').addEventListener('click', openGuide);
+  $('guideBtn').addEventListener('click', openGuide);
+  $('howBack').addEventListener('click', () => show(howFrom));
+  $('howOk').addEventListener('click', () => show(howFrom));
   $('playPractice').addEventListener('click', () => { sound.unlock(); startPractice(); });
   seg('leftySeg', S.lefty ? 1 : 0, (v) => { S.lefty = v === '1'; store.set('lefty', S.lefty); });
   seg('sensSeg', S.sens, (v) => { S.sens = +v; store.set('sens', +v); });

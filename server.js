@@ -18,6 +18,7 @@ const TYPES = {
 
 // ---- release manifest: content hash of every public file; the version is a hash of all of them ----
 const crypto = require('crypto');
+const MTIME = new Map();   // file → mtime at startup: a file edited later (local dev) falls back to a size/mtime ETag
 function buildManifest() {
   const files = {};
   const walk = (dir) => {
@@ -28,6 +29,7 @@ function buildManifest() {
       if (rel === '/sw.js') continue;                       // the worker updates through the browser's own channel
       const buf = fs.readFileSync(full);
       files[rel] = { h: crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16), s: buf.length };
+      MTIME.set(rel, fs.statSync(full).mtimeMs);
     }
   };
   walk(ROOT);
@@ -61,7 +63,8 @@ const server = http.createServer((req, res) => {
     headers['Cache-Control'] = ext === '.html' || ext === '.js' || ext === '.json' ? 'no-cache' : 'public, max-age=604800';
     if (rel === '/sw.js') headers['Service-Worker-Allowed'] = '/';
     const known = MANIFEST.files[rel];
-    const etag = '"' + (known ? known.h : st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36)) + '"';
+    const fresh = known && MTIME.get(rel) === st.mtimeMs;
+    const etag = '"' + (fresh ? known.h : st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36)) + '"';
     headers.ETag = etag;
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
     // text assets (scripts, animation & model JSON) go out gzipped; cached in memory per file version

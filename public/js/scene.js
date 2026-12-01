@@ -981,7 +981,16 @@ export function createScene(canvas, opts = {}) {
     const label = labelSprite(name, TEAM_CSS[team]); label.position.y = 2.15; g.add(label);
     scene.add(g);
     let finger = null; if (bones.RightHand) finger = bones.RightHand.children.find((c) => c.isBone) || null;
-    return { real: true, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
+    let headUp = null;
+    if (bones.Head) {
+      model.traverse((o) => {
+        if (headUp || !o.isSkinnedMesh) return;
+        const i = o.skeleton.bones.indexOf(bones.Head); if (i < 0) return;
+        const q = new THREE.Quaternion(); o.skeleton.boneInverses[i].clone().invert().decompose(new THREE.Vector3(), q, new THREE.Vector3());
+        headUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q.invert()).normalize();   // world-up at bind, in head space
+      });
+    }
+    return { real: true, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
   }
 
   function strokeClipName(kind, side, over) {
@@ -1015,6 +1024,7 @@ export function createScene(canvas, opts = {}) {
     return null;
   }
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
+  const _upW = new THREE.Vector3(0, 1, 0);
   const _leanAx = new THREE.Vector3(), _leanQ = new THREE.Quaternion(), _yawQ = new THREE.Quaternion(), _upAx = new THREE.Vector3(0, 1, 0);
   const _cx = new THREE.Vector3(), _cy = new THREE.Vector3(), _cz = new THREE.Vector3(), _pq = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
   function poseRealPlayer(pm, st, dt) {
@@ -1170,6 +1180,18 @@ export function createScene(canvas, opts = {}) {
       _v1.set(st.ball[0] - st.x, 0, st.ball[2] - st.z);
       if (_v1.lengthSq() > 0.04) { _v1.normalize(); const ang = Math.atan2(_fwd.x * _v1.z - _fwd.z * _v1.x, _fwd.dot(_v1)); twistBone(b.Neck || b.Head, -Math.max(-1.1, Math.min(1.1, ang)) * (st.mood < 0 ? 0 : 0.7)); }
     }
+    // keep the head level: mocap clips and the body lean tip it; a player holds the head upright and turns it
+    if (b.Head && pm.headUp) {
+      const w = (st.mood > 0.05 ? 0.35 : 0.85) * (1 - (pm.celeW || 0) * 0.6);
+      b.Head.getWorldQuaternion(_q2);
+      _v3.copy(pm.headUp).applyQuaternion(_q2);                 // the head's own "up" in world space
+      _q1.setFromUnitVectors(_v3, _upW);
+      _qi.identity().slerp(_q1, w);
+      _q1.copy(_qi).multiply(_q2);
+      b.Head.parent.getWorldQuaternion(_q3).invert();
+      b.Head.quaternion.copy(_q3.multiply(_q1));
+      b.Head.updateMatrixWorld(true);
+    }
     // racket lives in the fist; on procedural strokes the wrist turns it along the stroke's racket line
     pm.body.getWorldQuaternion(_bodyQ);
     if (wArm > 0.01 && pm.paddle.parent === b.RightHand) {
@@ -1244,6 +1266,64 @@ export function createScene(canvas, opts = {}) {
     sp.visible = false; scene.add(sp); trail.push(sp);
   }
   const cFire1 = new THREE.Color(0xffd23f), cFire2 = new THREE.Color(0xff2d8a), cTmp = new THREE.Color();
+  // FUEGO flame: two camera-facing tapered ribbons following the ball (a wide flame and a hot core), colour-graded
+  // white-hot → amber → ember red → gone, gently flickering. Restrained intensity: only the core touches the bloom.
+  const FR = 26;
+  function makeRibbon(n) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 2 * 4), 4));
+    const idx = []; for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false, fog: false }));
+    m.frustumCulled = false; m.visible = false; scene.add(m);
+    return m;
+  }
+  const flameOuter = makeRibbon(FR), flameCore = makeRibbon(FR), streakRib = makeRibbon(FR);
+  streakRib.material.blending = THREE.NormalBlending;
+  flameOuter.material.blending = THREE.NormalBlending;   // keeps its colour on the bright turf; only the core glows
+  const fireHist = [];   // recent ball positions with timestamps, for a length-limited flame
+  const _fa = new THREE.Vector3(), _fb = new THREE.Vector3(), _fs = new THREE.Vector3(), _fc = new THREE.Vector3();
+  // colour ramp along the flame (u: 0 at the ball → 1 at the tail): [r,g,b,alpha]
+  const rampOuter = [[1.0, 0.8, 0.38, 0.88], [1.0, 0.46, 0.08, 0.72], [0.86, 0.3, 0.05, 0.34], [0.5, 0.16, 0.03, 0.0]];
+  const rampCore = [[1.6, 1.45, 1.15, 0.9], [1.3, 0.85, 0.35, 0.55], [0.9, 0.35, 0.1, 0.0], [0.9, 0.35, 0.1, 0.0]];
+  const rampStreak = [[0.95, 1.0, 0.8, 0.32], [0.9, 0.95, 0.8, 0.16], [0.9, 0.95, 0.85, 0.05], [0.9, 0.95, 0.85, 0.0]];
+  function ramp(R, u, out) {
+    const f = Math.min(0.999, Math.max(0, u)) * (R.length - 1), i = Math.floor(f), k = f - i;
+    for (let c = 0; c < 4; c++) out[c] = R[i][c] + (R[i + 1][c] - R[i][c]) * k;
+    return out;
+  }
+  const _rc = [0, 0, 0, 0];
+  function updateFlame(p, on, t, streak = 0) {
+    if (!on && streak <= 0.02) { flameOuter.visible = flameCore.visible = streakRib.visible = false; fireHist.length = 0; return; }
+    fireHist.unshift([p[0], p[1], p[2], t]);
+    while (fireHist.length > 4 && t - fireHist[fireHist.length - 1][3] > 0.32) fireHist.pop();   // ~0.3 s of flight (≥ 4 points even at low fps)
+    if (fireHist.length < 3) { flameOuter.visible = flameCore.visible = streakRib.visible = false; return; }
+    flameOuter.visible = flameCore.visible = on; streakRib.visible = !on;
+    camera.getWorldPosition(_fc);
+    const pts = fireHist, n = pts.length;
+    const layers = on ? [[flameOuter, 0.17, rampOuter, 1], [flameCore, 0.06, rampCore, 0.5]] : [[streakRib, 0.028 * Math.min(1, streak + 0.3), rampStreak, 0.45]];
+    for (const [mesh, W, R, len] of layers) {
+      const pos = mesh.geometry.attributes.position.array, col = mesh.geometry.attributes.color.array;
+      for (let i = 0; i < FR; i++) {
+        const u = i / (FR - 1);
+        // sample the history at fraction u of its length (by index), clamped to the core's shorter length
+        const f = Math.min(n - 1, u * len * (n - 1)), j = Math.floor(f), k = f - j, a = pts[j], b = pts[Math.min(n - 1, j + 1)];
+        _fa.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+        const jj = Math.min(n - 1, j + 1), jp = Math.max(0, j - 1);
+        _fb.set(pts[jp][0] - pts[jj][0], pts[jp][1] - pts[jj][1], pts[jp][2] - pts[jj][2]);
+        if (_fb.lengthSq() < 1e-8) _fb.set(0, 0, 1);
+        _fs.copy(_fc).sub(_fa).cross(_fb).normalize();
+        const flick = 1 + Math.sin(t * 31 + i * 1.7) * 0.07 + Math.sin(t * 17 + i * 0.9) * 0.05;
+        const w = W * Math.pow(1 - u, 0.9) * (0.55 + 0.45 * Math.min(1, u * 6)) * flick;   // narrow at the ball, fullest just behind it, tapering out
+        pos[i * 6] = _fa.x + _fs.x * w; pos[i * 6 + 1] = _fa.y + _fs.y * w; pos[i * 6 + 2] = _fa.z + _fs.z * w;
+        pos[i * 6 + 3] = _fa.x - _fs.x * w; pos[i * 6 + 4] = _fa.y - _fs.y * w; pos[i * 6 + 5] = _fa.z - _fs.z * w;
+        ramp(R, u, _rc);
+        for (const o of [0, 4]) { col[i * 8 + o] = _rc[0]; col[i * 8 + o + 1] = _rc[1]; col[i * 8 + o + 2] = _rc[2]; col[i * 8 + o + 3] = _rc[3]; }
+      }
+      mesh.geometry.attributes.position.needsUpdate = true; mesh.geometry.attributes.color.needsUpdate = true;
+    }
+  }
   let lastBz = 0, lastBx = 0, lastBy = 0, lastBT = 0, ballSpeed = 0;
   const _spinAx = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _vel = new THREE.Vector3();
   function setBall(p, visible, mode, spin) {
@@ -1254,7 +1334,7 @@ export function createScene(canvas, opts = {}) {
     if (dist < 2) ballSpeed += (dist / dt - ballSpeed) * 0.5;
     lastBz = p[2]; lastBx = p[0]; lastBy = p[1]; lastBT = now;
     ball.visible = true; ballShadow.visible = visible;
-    if (!visible) { trailPos.length = 0; trail.forEach((s) => (s.visible = false)); ballG.visible = false; return; }
+    if (!visible) { trailPos.length = 0; trail.forEach((s) => (s.visible = false)); ballG.visible = false; updateFlame(p, false, now); return; }
     ballG.visible = true;
     ballG.position.set(p[0], p[1], p[2]);
     // squash on impact, stretch along the flight when it's fast
@@ -1282,19 +1362,11 @@ export function createScene(canvas, opts = {}) {
     const sc = 0.4 + hgt * 0.2; ballShadow.scale.set(sc, sc, 1);
     ballShadow.material.opacity = Math.max(0.12, 0.65 - hgt * 0.14);
     trailPos.unshift([p[0], p[1], p[2]]); if (trailPos.length > TRAIL) trailPos.length = TRAIL;
-    const fire = mode === 'fire' || mode === 'por3';
-    const streak = fire ? 1 : Math.min(1, Math.max(0, (ballSpeed - 16) / 14));
-    for (let i = 0; i < TRAIL; i++) {
-      const sp = trail[i], q = trailPos[i];
-      if (!q || i === 0 || streak <= 0 || (!fire && i > 8)) { sp.visible = false; continue; }
-      const k = 1 - i / (fire ? TRAIL : 9);
-      sp.visible = true; sp.position.set(q[0], q[1], q[2]);
-      const size = fire ? 0.55 * (0.35 + k * 0.75) : BALL_R * 2.2 * (0.5 + k * 0.5);
-      sp.scale.set(size, size, 1);
-      if (fire) { cTmp.copy(cFire1).lerp(cFire2, 1 - k).multiplyScalar(2.5); sp.material.blending = THREE.AdditiveBlending; }
-      else { cTmp.set(0xe8f2a0); sp.material.blending = THREE.NormalBlending; }
-      sp.material.color.copy(cTmp); sp.material.opacity = (fire ? 0.9 : 0.22 * streak) * k * k;
-    }
+    const fireOn = mode === 'fire' || mode === 'por3';
+    const streak = Math.min(1, Math.max(0, (ballSpeed - 16) / 14));
+    updateFlame(p, fireOn, now, streak);
+    ball.material.emissive.setRGB(fireOn ? 0.35 : 0, fireOn ? 0.12 : 0, 0);
+    trail.forEach((sp) => (sp.visible = false));
   }
 
   // ---------- Racket swoosh: the swept area between throat and tip during a stroke ----------

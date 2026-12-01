@@ -100,6 +100,10 @@ export function computeTraj(shot) {
   const team = shot.team, recv = 1 - team;
   let crossed = sideOf(z) === recv;
   let bounces = 0, floorCount = 0, exited = false, outcome = null;
+  // play outside the court: a ball that bounced on the receivers' side and left through a door or over a side
+  // fence stays live until it touches the ground outside; a shot struck from outside has no walls until it's in
+  let exitReason = null;
+  let wasIn = Math.abs(x) <= C.W + 0.05 && Math.abs(z) <= C.L + 0.05;
 
   const setOutcome = (i, winner, reason) => {
     if (outcome) return;
@@ -179,6 +183,7 @@ export function computeTraj(shot) {
       } else impact(st, 0, 1, 0, e, mu);
       if (Math.abs(st.vy) < 0.7) st.vy = 0;
       if (!exited) events.push({ t: i * DT, type: 'floor', p: [nx, ny, nz], speed: imp });
+      else if (!outcome && exitReason) { events.push({ t: i * DT, type: 'floor', p: [nx, ny, nz], speed: imp }); setOutcome(i, team, exitReason); }
       if (!outcome && !exited) {
         const s = sideOf(nz);
         if (!crossed) setOutcome(i, recv, 'net');
@@ -198,8 +203,9 @@ export function computeTraj(shot) {
       ny = C.R;
     }
 
-    // Walls
-    if (!exited) {
+    // Walls (only once the ball is inside the enclosure: a return from outside flies over the fence / through the door)
+    if (!wasIn && Math.abs(nx) < C.W - 0.1 && Math.abs(nz) < C.L) wasIn = true;
+    if (!exited && wasIn) {
       const az = Math.abs(nz), ax = Math.abs(nx);
       // back wall: glass to 3 m, mesh to 4 m
       if (az > C.L - C.R && ax <= C.W && Math.sign(nz) * st.vz > 0 && ny <= C.BACK_TOP) {
@@ -228,7 +234,11 @@ export function computeTraj(shot) {
         exited = true;
         const door = Math.abs(nx) > C.W && inDoor(Math.abs(nz), ny);
         events.push({ t: i * DT, type: 'exit', p: [nx, ny, nz] });
-        if (!outcome) setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? (door ? 'puerta' : Math.abs(nz) > C.L ? 'por4' : 'por3') : 'fuera');
+        if (!outcome) {
+          const backOut = Math.abs(nz) > C.L;
+          if (bounces >= 1 && !backOut && sideOf(nz) === recv) exitReason = door ? 'puerta' : 'por3';   // still playable outside
+          else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? (door ? 'puerta' : backOut ? 'por4' : 'por3') : 'fuera');
+        }
       }
     }
 
@@ -273,15 +283,17 @@ export function hittableIdx(traj, i, team) {
 function fly(p, v, top, side) {
   const w = launchSpin(v, top, side);
   const st = { vx: v[0], vy: v[1], vz: v[2], wx: w[0], wy: w[1], wz: w[2] };
-  let x = p[0], y = p[1], z = p[2], t = 0, netY = null;
+  let x = p[0], y = p[1], z = p[2], t = 0, netY = null, fenceY = null, fenceZ = 0;
+  const startOut = Math.abs(p[0]) > C.W;
   for (let k = 0; k < 1500; k++) {
     aero(st, C.DT);
+    if (startOut && fenceY === null && Math.abs(x + st.vx * C.DT) <= C.W) { fenceY = y; fenceZ = z; }
     const nz = z + st.vz * C.DT;
     if ((z > 0) !== (nz > 0) && netY === null) netY = y - (netH(x) - C.NET_H);   // clearance relative to the local net height
     x += st.vx * C.DT; y += st.vy * C.DT; z = nz; t += C.DT;
     if (y <= C.R && st.vy < 0) break;
   }
-  return { x, z, t, netY };
+  return { x, z, t, netY, fenceY, fenceZ };
 }
 
 // Aim a shot at (tx, tz) with flight time ≈ T, honouring drag, the full Magnus force and net clearance.
@@ -295,6 +307,11 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
     const r = fly(p, v, top, sp);
     if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) {
       v[1] += 0.2 + (C.NET_H + minClear - r.netY) * 1.4; vyMin = v[1]; continue;
+    }
+    if (r.fenceY !== null) {
+      const az = Math.abs(r.fenceZ), top = sideWall(az)[1] + 0.25;
+      const throughDoor = az > COURT.doorZ[0] + 0.12 && az < COURT.doorZ[1] - 0.12 && r.fenceY < COURT.doorH - 0.15;
+      if (!throughDoor && r.fenceY < top) { v[1] += 0.3 + (top - r.fenceY) * 1.2; vyMin = v[1]; continue; }
     }
     const ex = tx - r.x, ez = tz - r.z;
     const dT = T - r.t;
@@ -429,11 +446,15 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     if (!hittableIdx(traj, i, team)) { if (best && !traj.LIVE[i]) break; continue; }
     const bx = traj.P[i * 3], by = traj.P[i * 3 + 1], bz = traj.P[i * 3 + 2];
     const b = traj.B[i];
-    const sx = clamp(bx - rs * 0.45, -4.7, 4.7);
-    const sz = ts * clamp(ts * (bz + ts * 0.35), 0.5, 9.75);
+    const out = Math.abs(bx) > C.W - 0.1;
+    const sx = clamp(bx - rs * 0.45, out ? -7 : -4.7, out ? 7 : 4.7);
+    const sz = ts * clamp(ts * (bz + ts * 0.35), 0.5, out ? 11.5 : 9.75);
     const t = traj.t0 + i * C.DT;
     const avail = t - now - reaction;
-    const dist = Math.hypot(sx - from[0], sz - from[1]);
+    // inside ↔ outside only through the door on that side of your half
+    const fromIn = Math.abs(from[0]) < C.W + 0.05, toIn = Math.abs(sx) < C.W + 0.05;
+    let dist = Math.hypot(sx - from[0], sz - from[1]);
+    if (fromIn !== toIn) { const dx = Math.sign(toIn ? from[0] : sx) * C.W, dz = ts * 2.4; dist = Math.hypot(dx - from[0], dz - from[1]) + Math.hypot(sx - dx, sz - dz); }
     if (dist / speed > avail + 0.05) continue;
     let score;
     if (by > 1.85) score = 0.75 - Math.abs(by - 2.3) * 0.5;            // overhead
