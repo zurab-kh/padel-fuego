@@ -610,7 +610,9 @@ function updateMe(dt, now) {
           fireShot(sh, now); swipe = null; lastD = 1e9;
         } else lastD = ci.d;
       } else if (age > (ballComing(t, now) ? 1.25 : 0.5)) {
-        p.swing = { t: now, kind: 'drive', side: 1 }; swipe = null; lastD = 1e9;
+        // a swipe that found no ball: swing at the air only for a genuine miss (the ball passed within reach)
+        if (traj && cmin.s === traj.shot.s && cmin.d < 1.5 && now - cmin.t < 0.5) p.swing = { t: now, kind: 'drive', side: players[mySlot].lastSide || 1 };
+        swipe = null; lastD = 1e9;
       }
     } else if (age > 0.5) swipe = null;
   }
@@ -755,7 +757,7 @@ function updatePlayers(dt, now) {
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
     let mood = 0;
-    if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil) mood = (t === moodTeam ? 1 : -0.8) * clamp((moodUntil - now) / 0.4, 0, 1);
+    if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil && t === moodTeam) mood = 0.8 * clamp((moodUntil - now) / 0.4, 0, 1);
     const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
     p.lastSt = st;
     scene.posePlayer(p.mesh, st, dt);
@@ -1076,7 +1078,8 @@ function pushSample(p, t, x, z) {
   const b = p.nb || (p.nb = []);
   if (b.length && t <= b[b.length - 1].t) return;
   const nowS = performance.now() / 1000;
-  if (p.lastArr) { const ia = nowS - p.lastArr; Net.jit = Net.jit * 0.92 + Math.min(0.3, Math.abs(ia - 0.05)) * 0.08; }
+  const pn = performance.now(), stalled = pn - (window.__pfLastFrame || pn) > (window.__pfHitchMs || 90) || pn - (window.__pfStallAt || -1e9) < 250;
+  if (p.lastArr && !stalled) { const ia = nowS - p.lastArr; Net.jit = Net.jit * 0.92 + Math.min(0.12, Math.abs(ia - 0.05)) * 0.08; }
   p.lastArr = nowS;
   b.push({ t, x, z }); if (b.length > 40) b.shift();
 }
@@ -1261,7 +1264,7 @@ function onMsg(m) {
   if (m.w >= 0 && stats && G.shot && G.shot.by === mySlot) { if (m.w === myTeam()) stats.winners++; else stats.errors++; }
   if (m.w >= 0) {
     if (m.w === myTeam()) buzz([20, 40, 20]);
-    moodTeam = m.w; moodUntil = hostNow() + 1.5;
+    moodTeam = m.w; moodUntil = hostNow() + 1.2;
     if (stats) { if (mine) stats.won++; }
     if (mine) fuego = Math.min(1, fuego + 0.12);
     const style = mySlot < 0 ? (m.w === 0 ? 'fuego' : 'cyan') : mine ? 'fuego' : 'cyan';
@@ -1674,12 +1677,25 @@ function togglePause() {
 }
 
 // ---------------------------------------------------------------- loop
-let lastT = performance.now(), lastSimT = performance.now();
+let lastT = performance.now(), lastSimT = performance.now(), frameEma = 16.7;
+const gapRing = new Array(31).fill(16.7), gapSorted = new Array(31).fill(16.7); let gapI = 0;
 function frame() {
   requestAnimationFrame(frame);
-  const t = performance.now(), dt = Math.min(0.05, (t - lastT) / 1000);
-  // a hitch (tab switch, a slow frame) must not let the match run on unseen: offline, game time waits for us
-  if (!online && inGame && t - lastT > 200) pauseAccum += (t - lastT - 33) / 1000;
+  const t = performance.now(), dt = Math.min(0.05, (t - lastT) / 1000), gap = t - lastT;
+  // A hitch: the phone briefly took the CPU/GPU away (a notification banner, a call, the control centre, a tab
+  // switch). The network code is told, so it does not mistake our own stall for a bad connection.
+  // "Hitch" is relative to this device's normal frame time, so a slow phone is never mistaken for a stalled one.
+  // (the median of the last 31 frames: a lone spike does not move it, a steadily slow device does)
+  gapRing[gapI++ % gapRing.length] = Math.min(gap, 1000);
+  const frameMs = gapSorted.length ? gapSorted.splice(0, gapSorted.length, ...gapRing).sort((x, y) => x - y)[15] : 16.7;
+  frameEma = frameMs;
+  const hitchMs = Math.max(80, frameMs * 2.5);
+  window.__pfHitchMs = hitchMs;
+  const hitch = gap > hitchMs;
+  if (hitch) window.__pfStallAt = t;
+  window.__pfLastFrame = t;
+  // Offline, game time simply waits for us: the rally resumes exactly where it was, no jump of the ball.
+  if (!online && inGame && hitch) { pauseAccum += (gap - frameEma) / 1000; lastSimT = t - frameEma; }
   lastT = t;
   if (online && isHost && G && G.phase === 'lobby') { processLobbyHost(); }
   if (online && !isHost && G && G.phase === 'lobby') sendClient(false);

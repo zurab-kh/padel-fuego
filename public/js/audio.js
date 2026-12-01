@@ -12,6 +12,11 @@ export class Sound {
     this.master = this.ctx.createGain();
     this.master.gain.value = this.enabled ? 1 : 0;
     this.master.connect(this.ctx.destination);
+    // a notification sound or a call interrupts Web Audio on phones: pick it back up as soon as we are allowed to
+    const wake = () => { if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed' && !document.hidden) this.ctx.resume().catch(() => {}); };
+    this.ctx.onstatechange = () => setTimeout(wake, 300);
+    document.addEventListener('visibilitychange', wake);
+    addEventListener('focus', wake);
     const names = ['hit', 'smash', 'glass', 'bounce', 'cheer', 'crowd', 'music', 'mesh', 'post'];
     names.forEach(async (n) => {
       try {

@@ -6,15 +6,18 @@ export function createRoomClient(url) {
   const clk = { off: 0, rtt: 0, min: 0, ok: false, samples: [], timer: 0, jit: 0 };
   function syncTick() { raw({ t: 'time', c: performance.timeOrigin + performance.now() }); }
   function onTime(m) {
-    const now = performance.timeOrigin + performance.now(), rtt = now - m.c;
+    const pn = performance.now(), now = performance.timeOrigin + pn, rtt = now - m.c;
     if (!(rtt >= 0 && rtt < 5000)) return;
+    // our own device stalled during this round trip (notification, app switch): the delay was local, not the network
+    const lf = window.__pfLastFrame, st = window.__pfStallAt;
+    if ((lf && pn - lf > (window.__pfHitchMs || 90)) || (st && performance.timeOrigin + st >= m.c - 20)) return;
     clk.samples.push({ rtt, off: m.s + rtt / 2 - now });
     if (clk.samples.length > 16) clk.samples.shift();
     const best = clk.samples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
     // move toward the best estimate smoothly so game time never jumps
     clk.off = clk.ok ? clk.off + (best.off - clk.off) * 0.35 : best.off; clk.ok = true;
     clk.rtt = clk.rtt ? clk.rtt * 0.7 + rtt * 0.3 : rtt;
-    clk.jit = clk.jit * 0.8 + Math.abs(rtt - best.rtt) * 0.2;
+    clk.jit = clk.jit * 0.8 + Math.min(80, Math.abs(rtt - best.rtt)) * 0.2;
     clk.min = best.rtt;
   }
   function startSync() {

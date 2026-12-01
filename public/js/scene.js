@@ -1033,10 +1033,16 @@ export function createScene(canvas, opts = {}) {
     // movement-relative facing: run where you go, backpedal when retreating, square up to hit
     let target = st.yaw || 0, back = false;
     const LC = assets.loco, hasLoco = !!(LC.shufR && LC.shufL && LC.back);
-    const turnRun = sp > 4.8; // a real sprint: turn and run; otherwise stay square to the net
-    if (sp > 1.1 && st.mvx !== undefined && (!hasLoco || turnRun)) {
-      const a = Math.atan2(st.mvx, st.mvz); // relative to facing-the-net, + = player's left in model space
-      if (Math.abs(a) > 1.9) { back = true; target = a - Math.sign(a) * Math.PI; target = Math.max(-0.6, Math.min(0.6, target)); }
+    // Retreating (a lob over the head): a few backpedal steps facing the net, but at real running speed the
+    // player turns and runs to the glass like a real one, instead of moonwalking backwards at sprint pace.
+    const a = st.mvx !== undefined && sp > 0.3 ? Math.atan2(st.mvx, st.mvz) : 0; // 0 = toward the net, ±π = away
+    const goingBack = sp > 0.3 && Math.abs(a) > 1.9;
+    if (!goingBack || sp < 2.3) pm.turnBack = false;
+    else if (sp > 3.0 && !pm.turnBack) { pm.turnBack = true; pm.turnSign = Math.sign(a) || 1; }
+    const turnRun = sp > 4.8 || !!pm.turnBack; // turn and run; otherwise stay square to the net
+    if (pm.turnBack) target = pm.turnSign * Math.min(Math.PI - 0.12, Math.abs(a));
+    else if (sp > 1.1 && st.mvx !== undefined && (!hasLoco || turnRun)) {
+      if (goingBack) { back = true; target = a - Math.sign(a) * Math.PI; target = Math.max(-0.6, Math.min(0.6, target)); }
       else target = Math.max(-1.5, Math.min(1.5, a));
     }
     const prep = st.prep;
@@ -1070,12 +1076,12 @@ export function createScene(canvas, opts = {}) {
     {
       const sp2 = Math.hypot(pm.pvx || 0, pm.pvz || 0);
       // tilt vector (world xz): toward the acceleration, plus a little into the direction of a fast run
-      let lx = (pm.ax || 0) * 0.012 + (sp2 > 0.5 ? (pm.pvx / sp2) * Math.min(0.06, sp2 * 0.012) : 0);
-      let lz = (pm.az || 0) * 0.012 + (sp2 > 0.5 ? (pm.pvz / sp2) * Math.min(0.06, sp2 * 0.012) : 0);
-      const lm = Math.hypot(lx, lz), cap = 0.2 * (1 - (pm.strokeW || 0) * 0.7) * (1 - (pm.celeW || 0));
+      let lx = (pm.ax || 0) * 0.006 + (sp2 > 0.5 ? (pm.pvx / sp2) * Math.min(0.05, sp2 * 0.01) : 0);
+      let lz = (pm.az || 0) * 0.006 + (sp2 > 0.5 ? (pm.pvz / sp2) * Math.min(0.05, sp2 * 0.01) : 0);
+      const lm = Math.hypot(lx, lz), cap = 0.11 * (1 - (pm.strokeW || 0) * 0.7) * (1 - (pm.celeW || 0));
       if (lm > cap) { lx *= cap / lm; lz *= cap / lm; }
-      pm.lx = (pm.lx || 0) + (lx - (pm.lx || 0)) * Math.min(1, dt * 8);
-      pm.lz = (pm.lz || 0) + (lz - (pm.lz || 0)) * Math.min(1, dt * 8);
+      pm.lx = (pm.lx || 0) + (lx - (pm.lx || 0)) * Math.min(1, dt * 5);
+      pm.lz = (pm.lz || 0) + (lz - (pm.lz || 0)) * Math.min(1, dt * 5);
       const ang = Math.hypot(pm.lx, pm.lz);
       _leanAx.set(pm.lz, 0, -pm.lx); if (ang > 1e-4) _leanAx.normalize(); else _leanAx.set(1, 0, 0);
       _leanQ.setFromAxisAngle(_leanAx, ang);
@@ -1128,7 +1134,7 @@ export function createScene(canvas, opts = {}) {
       if (!a && pm.lw[k] < 0.001) continue;
       if (!a) { a = pm.lacts[k] = pm.mixer.clipAction(LC[k].clip); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * LC[k].clip.duration; }
       const sp0 = LC[k].speed || 0;
-      a.timeScale = (LC[k].reverse ? -1 : 1) * (k === 'ready' ? 1 : Math.max(0.6, Math.min(3.2, sp / Math.max(0.4, sp0))));
+      a.timeScale = (LC[k].reverse ? -1 : 1) * (k === 'ready' ? 0.75 : Math.max(0.6, Math.min(k === 'back' ? 1.9 : 3.2, sp / Math.max(0.4, sp0))));
       a.setEffectiveWeight(pm.lw[k] * keepW);
       mocapLocoW += pm.lw[k];
     }
@@ -1149,7 +1155,7 @@ export function createScene(canvas, opts = {}) {
     // smash hop
     let hopT = 0;
     if (sw && sw.p < 1 && sw.over) hopT = Math.sin(Math.min(1, sw.p * 1.25) * Math.PI) * 0.28 * (1 - pm.strokeW);
-    if (st.split > 0 && st.split < 1) hopT += Math.sin(st.split * Math.PI) * 0.11;
+    if (st.split > 0 && st.split < 1) hopT += Math.sin(st.split * Math.PI) * 0.05;
     if (st.mood > 0 && !assets.cele) hopT += Math.abs(Math.sin(performance.now() / 160)) * 0.12 * st.mood;
     pm.body.position.y = hopT;
     // step into the ball: ramp toward the real contact point on the take-back, ease back after the hit
@@ -1540,8 +1546,13 @@ export function createScene(canvas, opts = {}) {
   function zoomPunch(a) { punch = Math.max(punch, a); }
   function setQuality(q) { quality = q; applyQuality(); }
 
+  let ftEma = 1 / 60;
   function adaptResolution(dt) {
     if (dt <= 0) return;
+    // a lone long frame (notification banner, GC, app switch) says nothing about our own load: skip it, so the
+    // picture does not get blurrier after every interruption and the buffers are not rebuilt (itself a hitch)
+    if (dt > 0.034 && dt > ftEma * 2.2) return;
+    ftEma += (dt - ftEma) * 0.05;
     fpsEma += (1 / Math.max(dt, 1e-3) - fpsEma) * 0.05;
     fpsT += dt;
     if (fpsT < 2.5) return;
