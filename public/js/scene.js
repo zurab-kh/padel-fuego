@@ -740,7 +740,7 @@ export function createScene(canvas, opts = {}) {
     // underhand serve: take-back beside the right hip (never across the back), contact in front at hip height,
     // short follow-through forward to chest height
     sv: [
-      { hand: V(0.52, -0.16, 0.74), rd: V(0.4, -0.4, -0.82), lhand: V(0.02, 0.42, 1.0), pole: V(0.7, -0.2, -0.7), tw: 0.22 },
+      { hand: V(0.52, -0.16, 0.74), rd: V(0.25, -0.85, -0.45), lhand: V(0.02, 0.42, 1.0), pole: V(0.7, -0.2, -0.7), tw: 0.22 },
       { hand: V(0.3, 0.3, 0.78), rd: V(0.3, 0.85, -0.2), lhand: V(-0.3, 0.1, 1.0), pole: V(0.4, -0.3, -0.8), tw: 0 },
       { hand: V(0.14, 0.52, 1.18), rd: V(0.1, 0.55, 0.83), lhand: V(-0.3, 0.15, 1.0), pole: V(0.5, -0.4, -0.75), tw: -0.22 },
     ],
@@ -907,9 +907,10 @@ export function createScene(canvas, opts = {}) {
     const nrmTo = new THREE.Matrix3(), nrmBack = new THREE.Matrix3();
     for (const r of recs) {
       const g = r.m.geometry, pos = g.attributes.position, nor = g.attributes.normal;
-      if (r.u <= k0 || r.w < wMin - 0.012 || r.w > wMax + 0.012) continue;
-      // fade out at the edges of the finger band (the web to the thumb, the outside of the little finger)
-      const edge = Math.min(1, Math.max(0, (wMax + 0.012 - r.w) / 0.012), Math.max(0, (r.w - (wMin - 0.012)) / 0.012));
+      if (r.u <= k0 || r.w < wMin - 0.03 || r.w > wMax + 0.012) continue;
+      // fade out only toward the web of the thumb; the outside of the little finger curls with it whole (a faded
+      // edge there stayed straight and stuck out of the fist like a thin spike)
+      const edge = Math.min(1, Math.max(0, (wMax + 0.012 - r.w) / 0.012));
       const s0 = r.u - k0, d = r.v - vm;
       const th = Math.min(s0 / R, FIST.maxCurl);
       const rr = Math.max(0.004, R - d);
@@ -1230,6 +1231,18 @@ export function createScene(canvas, opts = {}) {
     pm.body.getWorldQuaternion(_bodyQ);
     if (wArm > 0.01 && pm.paddle.parent === b.RightHand) {
       _y.set(-K.rd.x, K.rd.z, K.rd.y).normalize().applyQuaternion(_bodyQ);          // desired handle → head
+      // A hand holds the handle across the palm: the racket can't just continue the forearm (that is a wrist bent
+      // back 90°+) nor point back along it. Keep the racket line within a natural cone around "across the arm".
+      if (b.RightForeArm) {
+        b.RightHand.getWorldPosition(_v1); b.RightForeArm.getWorldPosition(_v2); _v2.subVectors(_v1, _v2).normalize();
+        const fd = _y.dot(_v2), lim = Math.max(-0.35, Math.min(0.42, fd));
+        if (lim !== fd) {
+          _v1.copy(_y).addScaledVector(_v2, -fd);
+          if (_v1.lengthSq() < 1e-6) _v1.set(0, 0, 1).applyQuaternion(_bodyQ).addScaledVector(_v2, -_v2.z);
+          _v1.normalize();
+          _y.copy(_v1).multiplyScalar(Math.sqrt(1 - lim * lim)).addScaledVector(_v2, lim).normalize();
+        }
+      }
       _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
       _z.copy(_fwd).addScaledVector(_y, -_fwd.dot(_y));
       if (_z.lengthSq() < 1e-4) _z.set(0, 1, 0).addScaledVector(_y, -_y.y);
