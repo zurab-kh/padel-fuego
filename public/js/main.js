@@ -1092,7 +1092,8 @@ function toast(big, small, style, isPop) {
     if (style === 'cyan') s.style.color = 'var(--cyan)';
     t.appendChild(document.createElement('br')); t.appendChild(s);
   }
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.textContent = ''; }, 1500);
+  t.classList.remove('out');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.classList.add('out'); toastTimer = setTimeout(() => { t.textContent = ''; t.classList.remove('out'); }, 200); }, 1400);
 }
 let fbTimer = 0;
 function feedback(text, kind) {
