@@ -8,6 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { C, COURT, teamSign } from './physics.js';
 
 export const TEAM_COL = [0xff7a1a, 0x22d3ff];
@@ -92,17 +93,20 @@ export function createScene(canvas, opts = {}) {
   const steel = new THREE.MeshStandardMaterial({ color: 0x1c2236, roughness: 0.5, metalness: 0.7 });
   const beamMat = new THREE.MeshBasicMaterial({ color: 0x9fc6ff, transparent: true, opacity: 0.022, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide, fog: false });
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 4, 4), toneMapped: false });
+  const arenaG = new THREE.Group(); scene.add(arenaG);
   for (const zs of [-1, 1]) {
-    const truss = new THREE.Mesh(new THREE.BoxGeometry(22, 0.35, 0.35), steel); truss.position.set(0, 13, zs * 7); scene.add(truss);
+    const truss = new THREE.Mesh(new THREE.BoxGeometry(22, 0.35, 0.35), steel); truss.position.set(0, 13, zs * 7); arenaG.add(truss);
     for (const x of [-7.5, -2.5, 2.5, 7.5]) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.7), lampMat); lamp.position.set(x, 12.75, zs * 7); scene.add(lamp);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.7), lampMat); lamp.position.set(x, 12.75, zs * 7); arenaG.add(lamp);
       const cone = new THREE.Mesh(new THREE.ConeGeometry(2.6, 12.5, 24, 1, true), beamMat);
       cone.position.set(x * 0.6, 6.5, zs * 5.5); cone.lookAt(x * 0.5, 30, zs * 7.5); cone.rotateX(Math.PI / 2);
-      scene.add(cone);
+      arenaG.add(cone);
       const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xdfeaff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       f.position.set(x, 12.6, zs * 7); f.scale.set(3.2, 3.2, 1); scene.add(f);
     }
   }
+
+  mergeStatic(arenaG);
 
   // ---------- Court ----------
   const court = new THREE.Group(); scene.add(court);
@@ -168,6 +172,7 @@ export function createScene(canvas, opts = {}) {
     const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
+  const wireMat = new THREE.MeshStandardMaterial({ map: wireTex, transparent: true, alphaTest: 0.02, roughness: 0.45, metalness: 0.75, color: 0x9aa6bd, side: THREE.DoubleSide, depthWrite: false });
   const fencePanels = [];
   // a panel is described in wall coordinates: along u (metres), up y; placed on a wall plane
   function place(obj, wall, u, y) {
@@ -190,11 +195,12 @@ export function createScene(canvas, opts = {}) {
   function meshPanel2(wall, u0, u1, y0, y1, parent) {
     const w = u1 - u0, h = y1 - y0, uc = (u0 + u1) / 2;
     const g = new THREE.Group();
-    const wt = wireTex.clone(); wt.needsUpdate = true; wt.repeat.set(w / 0.1, h / 0.1);
-    const wires = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: wt, transparent: true, alphaTest: 0.02, roughness: 0.45, metalness: 0.75, color: 0x9aa6bd, side: THREE.DoubleSide, depthWrite: false }));
+    const pg = new THREE.PlaneGeometry(w, h), uv = pg.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 0.1, uv.getY(i) * h / 0.1);   // one 10 cm cell per texture repeat
+    const wires = new THREE.Mesh(pg, wireMat);
     wires.position.y = h / 2; wires.renderOrder = 1; g.add(wires);
-    for (const yy of [0.02, h - 0.02]) { const r = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, 0.04), steelF); r.position.y = yy; g.add(r); }
-    const holder = new THREE.Group(); holder.add(g); g.position.y = 0;
+    const holder = new THREE.Group(); holder.add(g); g.position.y = 0; g.userData.dynamic = true;
+    for (const yy of [0.02, h - 0.02]) { const r = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, 0.04), steelF); r.position.y = yy; holder.add(r); }
     parent.add(place(holder, wall, uc, y0));
     fencePanels.push({ g, wall, u0, u1, y0, y1, amp: 0, t: 0 });
   }
@@ -303,21 +309,60 @@ export function createScene(canvas, opts = {}) {
   const linePos = new Float32Array(segCount * 6);
   const lineGeo = new THREE.BufferGeometry(); lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
   const netLines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: 0x1a1f2e, transparent: true, opacity: 0.95 }));
-  netLines.frustumCulled = false; court.add(netLines);
+  netLines.frustumCulled = false; netLines.userData.dynamic = true; court.add(netLines);
   // fine-mesh fill (gives the net body at distance), deformed with the same field
   const fillGeo = new THREE.PlaneGeometry(netW, netH - 0.03, NX - 1, NY - 1);
   const fillTex = canvasTex(32, 32, (g, w, h) => { g.fillStyle = 'rgb(40,40,40)'; g.fillRect(0, 0, w, h); g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(0, 0, w, h); }, { repeat: true });
   fillTex.colorSpace = THREE.NoColorSpace; fillTex.repeat.set(netW / 0.045, netH / 0.045);
   const netFill = new THREE.Mesh(fillGeo, new THREE.MeshStandardMaterial({ color: 0x10131d, alphaMap: fillTex, transparent: true, opacity: 0.85, roughness: 0.9, side: THREE.DoubleSide, depthWrite: false }));
-  netFill.frustumCulled = false; court.add(netFill);
+  netFill.frustumCulled = false; netFill.userData.dynamic = true; court.add(netFill);
   const tape = new THREE.Mesh(new THREE.BoxGeometry(10.1, 0.06, 0.025), new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.5 }));
-  tape.position.set(0, C.NET_H - 0.02, 0); tape.castShadow = true; court.add(tape);
+  tape.position.set(0, C.NET_H - 0.02, 0); tape.castShadow = true; tape.userData.dynamic = true; court.add(tape);
   const cord = new THREE.Mesh(new THREE.BoxGeometry(10, 0.012, 0.012), new THREE.MeshStandardMaterial({ color: 0x222633 }));
   cord.position.set(0, 0.03, 0); court.add(cord);
   for (const xs of [1, -1]) {
     const p = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 1.0, 14), frameMat); p.position.set(xs * 5.06, 0.5, 0); p.castShadow = true; court.add(p);
     const cap = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), frameMat); cap.position.set(xs * 5.06, 1.0, 0); court.add(cap);
   }
+  // ---- draw-call diet: bake the static court hardware into one mesh per material ----
+  function mergeStatic(root) {
+    root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), M = new THREE.Matrix4();
+    const buckets = new Map();
+    const walk = (o) => {
+      if (o.userData.dynamic) return;
+      for (const c of o.children) walk(c);
+      if (o !== root && o.isMesh && !o.isSkinnedMesh && !Array.isArray(o.material)) {
+        const key = o.material.uuid + '|' + o.castShadow + '|' + o.receiveShadow + '|' + o.renderOrder;
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(o);
+      }
+    };
+    walk(root);
+    let removed = 0;
+    for (const list of buckets.values()) {
+      if (list.length < 2) continue;
+      const geos = list.map((m) => {
+        let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+        g.morphAttributes = {};
+        return g.applyMatrix4(M.multiplyMatrices(inv, m.matrixWorld));
+      });
+      const merged = mergeGeometries(geos, false);
+      if (!merged) continue;
+      const a = list[0], mm = new THREE.Mesh(merged, a.material);
+      mm.castShadow = a.castShadow; mm.receiveShadow = a.receiveShadow; mm.renderOrder = a.renderOrder;
+      root.add(mm);
+      for (const m of list) { m.parent.remove(m); removed++; }
+    }
+    return removed;
+  }
+  ends[1].userData.dynamic = ends[-1].userData.dynamic = true;   // toggled per view: merged on their own
+  mergeStatic(court);
+  ends[1].userData.dynamic = ends[-1].userData.dynamic = false;
+  mergeStatic(ends[1]); mergeStatic(ends[-1]);
+
   let tapeWob = 0, tapeVel = 0;
   function netUpdate(dt) {
     const steps = Math.min(6, Math.ceil(dt / 0.006));
