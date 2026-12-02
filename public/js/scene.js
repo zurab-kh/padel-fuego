@@ -10,6 +10,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { C, COURT, teamSign } from './physics.js';
+import { paintFace, FACE } from './rackets.js';
 
 export const TEAM_COL = [0xff7a1a, 0x22d3ff];
 const TEAM_CSS = ['#FF7A1A', '#22D3FF'];
@@ -1841,7 +1842,32 @@ export function createScene(canvas, opts = {}) {
     out[0] = _lh.x; out[1] = _lh.y - 0.035; out[2] = _lh.z;
     return out;
   }
-  return { leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  // ---------- Racket designs: the art is painted on both faces as a pair of thin decals ----------
+  const rkTex = new Map();
+  function racketTexture(r) {
+    if (rkTex.has(r.id)) return rkTex.get(r.id);
+    const w = 256, h = Math.round(w * (FACE.y1 - FACE.y0) / (FACE.x1 - FACE.x0));
+    const t = canvasTex(w, h, (g) => paintFace(g, w, h, r));
+    t.anisotropy = 4;
+    rkTex.set(r.id, t);
+    return t;
+  }
+  const rkGeo = new THREE.PlaneGeometry(FACE.x1 - FACE.x0, FACE.y1 - FACE.y0).translate((FACE.x0 + FACE.x1) / 2, (FACE.y0 + FACE.y1) / 2, 0);
+  function setRacket(pm, r) {
+    if (!pm || !pm.paddle || !r) return;
+    pm.rkId = r.id;
+    if (!pm.real) return;
+    if (!pm.rkDecals) {
+      // a touch of self-light from the art itself: the face reads in any light, like gloss paint under floodlights
+      const mat = new THREE.MeshStandardMaterial({ transparent: true, alphaTest: 0.35, roughness: 0.38, metalness: 0.1, emissive: 0xffffff, emissiveIntensity: 0.42, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      const front = new THREE.Mesh(rkGeo, mat); front.position.z = -0.0716; front.rotation.y = Math.PI;
+      const back = new THREE.Mesh(rkGeo, mat); back.position.z = -0.0184;
+      pm.paddle.add(front, back);
+      pm.rkDecals = { mat, front, back };
+    }
+    pm.rkDecals.mat.map = pm.rkDecals.mat.emissiveMap = racketTexture(r); pm.rkDecals.mat.needsUpdate = true;
+  }
+  return { setRacket, leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

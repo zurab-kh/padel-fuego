@@ -3,6 +3,7 @@ import { C, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept,
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
 import { createUpdater } from './update.js';
+import { RACKETS, racketById, levelOf, xpForLevel, matchXP, STAT_NAMES, paintRacketCard } from './rackets.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -76,6 +77,25 @@ let isHost = true, online = false, inGame = false, paused = false;
 let mySlot = 0;
 let pauseAccum = 0, pauseStart = 0;
 let players = [];          // per slot runtime
+// ---- rackets & progression (saved on this device) ----
+const prog = { xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), practiceXp: 0 };
+const myLevel = () => levelOf(prog.xp).level;
+if (racketById(prog.racket).lvl > myLevel()) prog.racket = 'start';
+const myRacket = () => racketById(prog.racket);
+const myRk = () => myRacket().st;
+function addXP(n) {
+  const before = myLevel();
+  prog.xp += Math.max(0, Math.round(n)); store.set('xp', prog.xp);
+  const after = myLevel();
+  return { before, after, unlocked: RACKETS.filter((r) => r.lvl > before && r.lvl <= after) };
+}
+// which racket each player carries: mine, a remote player's own (online), a bot's cosmetic one
+function racketOfSlot(i) {
+  if (i === mySlot) return myRacket();
+  const s = G && G.slots[i];
+  if (s && s.k === 'human' && s.r) return racketById(s.r);
+  return RACKETS[(i * 3 + 1) % RACKETS.length];
+}
 let pendingLocal = null;   // client-predicted shot awaiting host
 let pendingServe = null;   // my serve: swipe taken, racket winding up (drop, bounce, strike)
 const SERVE_WINDUP = 0.6, BOT_SERVE_AT = 1.15;
@@ -112,7 +132,7 @@ function newMatchState(mode, len, diff) {
 }
 
 function startMatch() {
-  G.score = { p: [0, 0], g: [0, 0] }; G.faults = 0; G.tsi = [0, 0]; G.winner = -1; G.rally = 0;
+  G.score = { p: [0, 0], g: [0, 0] }; G.faults = 0; G.tsi = [0, 0]; G.winner = -1; G.rally = 0; xpDoneFor = null;
   G.srv = teamSlots(0)[0];
   // de-duplicate bot names
   const used = new Set(G.slots.filter((s) => s.k !== 'bot').map((s) => s.n));
@@ -639,7 +659,7 @@ function updateMe(dt, now) {
   if (pendingServe && (!serving || pendingServe.rid !== G.rid)) pendingServe = null;
   if (pendingServe && now >= pendingServe.at) {
     const g = pendingServe.g; pendingServe = null;
-    const sh = makeShot({ kind: 'serve', p: serveHandPos(mySlot), team: t, aim: g.aim, power: g.power, q: 'good', serverX: p.x, stype: serveType(swipeClass(g)) });
+    const sh = makeShot({ kind: 'serve', p: serveHandPos(mySlot), team: t, aim: g.aim, power: g.power, q: 'good', serverX: p.x, stype: serveType(swipeClass(g)), rk: myRk() });
     fireShot(sh, now);
   }
   // closest pass of the incoming ball (for early / late timing)
@@ -658,7 +678,8 @@ function updateMe(dt, now) {
       const ci = contactInfo(mySlot, now);
       if (ci && ci.d < 1.25) {
         if (ci.d < 0.33 || ci.d > lastD + 0.004) {
-          const q = ci.d < 0.42 && age < 0.38 ? 'perfect' : ci.d < 0.85 ? 'good' : 'stretch';
+          const swt = myRk().swt || 0;   // racket sweet spot widens the PERFECT and good windows
+          const q = ci.d < 0.42 + 0.035 * swt && age < 0.38 ? 'perfect' : ci.d < 0.85 + 0.04 * swt ? 'good' : 'stretch';
           const g = gesture(swipe);
           const sel = selectShot(g, ci);
           // timing bends the ball: early contact pulls it cross-court, late pushes it down the line
@@ -671,16 +692,17 @@ function updateMe(dt, now) {
           }
           const lowBall = !ci.overhead && ci.ball[1] < 0.5, attackBall = !ci.overhead && ci.ball[1] > 1.1;
           players[mySlot].lastSide = ci.side;
-          const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd });
+          const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd, rk: myRk() });
           if (sel.fx) fuego = 0;
           if (q === 'perfect') {
             // a run of PERFECT hits heats up: each one in a row fills FUEGO a quarter more (up to ×2)
             perfStreak++; stats.bestStreak = Math.max(stats.bestStreak || 0, perfStreak);
-            fuego = Math.min(1, fuego + 0.24 * (1 + 0.25 * Math.min(4, perfStreak - 1)));
+            fuego = Math.min(1, fuego + 0.24 * (1 + 0.25 * Math.min(4, perfStreak - 1)) * (1 + 0.12 * (myRk().fue || 0)));
+            if (G.practice && prog.practiceXp < 120) { prog.practiceXp += 2; addXP(2); }   // practice pays a little XP per PERFECT
             stats.perfect++; feedback(perfStreak >= 2 ? 'PERFECT ×' + perfStreak : 'PERFECT', 'gold'); flash(); hitStop(0.12, 0.3); buzz(perfStreak >= 3 ? [20, 30, 20] : 25);
           } else {
             perfStreak = 0;
-            if (q === 'good') fuego = Math.min(1, fuego + 0.07);
+            if (q === 'good') fuego = Math.min(1, fuego + 0.07 * (1 + 0.12 * (myRk().fue || 0)));
             feedback(early ? 'РАНО · В КРОСС' : late ? 'ПОЗДНО · ПО ЛИНИИ' : q === 'stretch' ? 'ДАЛЕКО' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall ? 'ok' : 'bad');
           }
           if (sel.fx === 'por3') stats.por3try++;
@@ -835,6 +857,7 @@ function updatePlayers(dt, now) {
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
     let mood = 0;
     if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil && t === moodTeam) mood = 0.8 * clamp((moodUntil - now) / 0.4, 0, 1);
+    const rk = racketOfSlot(i); if (p.mesh && p.mesh.rkId !== rk.id) scene.setRacket(p.mesh, rk);
     const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
     p.lastSt = st;
     scene.posePlayer(p.mesh, st, dt);
@@ -985,7 +1008,7 @@ function renderBall(now) {
   if (ti && mySlot >= 0) {
     const p = players[mySlot];
     const r = 0.5 + 2.4 * clamp(ti.dt / 0.9, 0, 1);
-    swipeNow = ti.dt < 0.32 && ti.d < 0.45;
+    swipeNow = ti.dt < 0.32 && ti.d < 0.45 + 0.035 * (myRk().swt || 0);
     scene.setTiming([p.x, p.z], r, swipeNow);
   } else { scene.setTiming(null); swipeNow = false; }
 }
@@ -996,7 +1019,7 @@ function servePreview(g) {
   const key = [Math.round(g.aim * 20), Math.round(g.power * 20), stype, G.rid].join();
   if (svPrev && svPrev.key === key) return svPrev.v;
   const p = players[mySlot];
-  const sh = makeShot({ kind: 'serve', p: serveHandPos(mySlot), team: myTeam(), aim: g.aim, power: g.power, q: 'good', serverX: p.x, stype, rnd: () => 0.5 });
+  const sh = makeShot({ kind: 'serve', p: serveHandPos(mySlot), team: myTeam(), aim: g.aim, power: g.power, q: 'good', serverX: p.x, stype, rnd: () => 0.5, rk: myRk() });
   sh.t0 = 0;
   const tr = computeTraj(sh), f = tr.events.find((e) => e.type === 'floor');
   const pw = g.power, spread = Math.max(0.25, (0.22 + 0.95 * pw * pw) * 0.45 * (stype === 'kick' ? 0.75 : 1));
@@ -1147,7 +1170,7 @@ function hostSeats() {
   // apply seat wishes & names
   for (const [peer, c] of Object.entries(Net.peerC)) {
     const cur = G.slots.findIndex((s) => s.peer === peer);
-    if (cur >= 0) G.slots[cur].n = cleanName(c.n);
+    if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; }
     if (G.phase !== 'lobby') continue;
     const w = c.w;
     if (Number.isInteger(w) && w >= 0 && w < nSlots() && w !== cur && G.slots[w].k === 'bot') {
@@ -1236,7 +1259,7 @@ function packHost(now) {
   const sh = G.shot;
   return {
     v: 1, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff,
-    sl: G.slots.map((s) => [s.k === 'human' ? 1 : 0, s.peer, s.n]),
+    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '']),
     ph: G.phase, sc: [G.score.p[0], G.score.p[1], G.score.g[0], G.score.g[1], G.score.tb ? 1 : 0], srv: G.srv, f: G.faults, seq: G.seq, rid: G.rid, pa: r3(G.phaseAt),
     shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, sd: sh.sd, by: sh.by, kind: sh.kind, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
     m: G.msg, w: G.winner, b,
@@ -1253,7 +1276,7 @@ function applyHost(h) {
   const mode = h.mode === '2v2' ? '2v2' : '1v1';
   if (!G || G.mode !== mode) G = newMatchState(mode, 4, 1);
   G.len = clamp(h.len | 0, 1, 9); G.diff = clamp(h.diff | 0, 0, 2);
-  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот') }));
+  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '' }));
   const prevPhase = G.phase;
   G.phase = ['lobby', 'serve', 'rally', 'point', 'over'].includes(h.ph) ? h.ph : 'lobby';
   if (Array.isArray(h.sc)) G.score = { p: [h.sc[0] | 0, h.sc[1] | 0], g: [h.sc[2] | 0, h.sc[3] | 0], tb: !!h.sc[4] };
@@ -1303,7 +1326,7 @@ function sendClient(force) {
   if (!force && t - Net.lastSend < 0.05) return;
   Net.lastSend = t;
   const p = mySlot >= 0 && players[mySlot];
-  const c = { n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()) };
+  const c = { n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()), r: prog.racket };
   if (p) { c.x = r2(p.x); c.z = r2(p.z); }
   if (Net.myHit && G && Net.myHit.s > G.seq - 1) {
     const h = Net.myHit;
@@ -1321,7 +1344,7 @@ function sendHost(now, force) {
 }
 
 // ---------------------------------------------------------------- UI
-const screens = ['menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news'];
+const screens = ['locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news'];
 let settingsFrom = 'menu';
 function show(id) {
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
@@ -1330,6 +1353,7 @@ function show(id) {
   $('touch').classList.toggle('hidden', !inGame || id !== null);
   sound.setMode(inGame && (id === null || id === 'pause' || id === 'settings') ? 'game' : 'menu');
   if (id === 'online') renderRoomList();
+  if (id === 'menu') renderRkChip();
   return game;
 }
 function myName() { return cleanName(S.name || $('nameIn').value, 'Игрок'); }
@@ -1383,7 +1407,7 @@ function onMsg(m) {
     if (m.w === myTeam()) buzz([20, 40, 20]);
     moodTeam = m.w; moodUntil = hostNow() + 1.2;
     if (stats) { if (mine) stats.won++; }
-    if (mine) fuego = Math.min(1, fuego + 0.12);
+    if (mine) fuego = Math.min(1, fuego + 0.12 * (1 + 0.12 * (myRk().fue || 0)));
     const style = mySlot < 0 ? (m.w === 0 ? 'fuego' : 'cyan') : mine ? 'fuego' : 'cyan';
     let big = m.a;
     if (m.k === 'point' && mySlot >= 0) big = mine ? 'ОЧКО!' : 'МИНУС';
@@ -1637,8 +1661,84 @@ const updater = createUpdater({
   onDeferred: () => toast('', 'Новая версия установится после матча', 'cyan'),
 });
 
+// ---- rackets UI ----
+let xpDoneFor = null;
+function paintInto(cv, r, locked) { const k = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height; cv.width = Math.round(w * k); cv.height = Math.round(h * k); paintRacketCard(cv.getContext('2d'), cv.width, cv.height, r, locked); }
+function renderRkChip() {
+  const L = levelOf(prog.xp);
+  $('rkName').textContent = 'Ракетка ' + myRacket().name;
+  $('rkLvl').textContent = 'Уровень ' + L.level + ' · ' + L.into + ' / ' + L.need + ' XP';
+  $('rkFill').style.width = (100 * L.into / L.need).toFixed(1) + '%';
+  paintInto($('rkMini'), myRacket(), false);
+}
+function pips(v) {
+  const wrap = document.createElement('span'); wrap.className = 'pips';
+  for (let k = 1; k <= 5; k++) { const i = document.createElement('i'); if (k <= 3 + v) i.className = v > 0 && k > 3 ? 'up' : 'f'; else if (v < 0 && k <= 3) i.className = 'dn'; wrap.appendChild(i); }
+  return wrap;
+}
+function renderLocker() {
+  const L = levelOf(prog.xp);
+  $('lkLvl').textContent = 'Уровень ' + L.level;
+  $('lkXp').textContent = L.into + ' / ' + L.need + ' XP';
+  $('lkFill').style.width = (100 * L.into / L.need).toFixed(1) + '%';
+  const grid = $('rkGrid'); grid.textContent = '';
+  for (const r of RACKETS) {
+    const locked = r.lvl > L.level, on = r.id === prog.racket;
+    const card = document.createElement('div'); card.className = 'rk-card glass' + (on ? ' on' : '') + (locked ? ' lock' : '');
+    const cv = document.createElement('canvas'); card.appendChild(cv);
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = r.name; card.appendChild(nm);
+    if (locked) { const lt = document.createElement('div'); lt.className = 'lockt'; lt.textContent = 'Откроется на ур. ' + r.lvl; card.appendChild(lt); }
+    const st = document.createElement('div'); st.className = 'stats';
+    for (const k of ['pow', 'ctl', 'spn', 'swt', 'fue']) { const row = document.createElement('div'); row.className = 'stat2'; const lb = document.createElement('span'); lb.textContent = STAT_NAMES[k]; row.append(lb, pips(r.st[k] || 0)); st.appendChild(row); }
+    card.appendChild(st);
+    const p = document.createElement('p'); p.textContent = r.desc; card.appendChild(p);
+    const b = document.createElement('button'); b.className = 'btn ' + (on ? 'btn-secondary' : locked ? 'btn-secondary btn-quiet' : 'btn-primary');
+    const sp = document.createElement('span'); sp.textContent = on ? 'Выбрана' : locked ? 'Закрыта' : 'Выбрать'; b.appendChild(sp);
+    b.disabled = on || locked;
+    b.addEventListener('click', () => { prog.racket = r.id; store.set('racket', r.id); buzz(12); renderLocker(); renderRkChip(); });
+    card.appendChild(b);
+    grid.appendChild(card);
+    requestAnimationFrame(() => paintInto(cv, r, locked));
+  }
+}
+function openLocker() { show('locker'); renderLocker(); }
+function awardMatchXP() {
+  const box = $('xpBox');
+  if (mySlot < 0 || !stats || G.practice) { box.classList.add('hidden'); return; }
+  if (xpDoneFor === G) return;   // once per match
+  xpDoneFor = G;
+  const won = G.winner === myTeam();
+  const x = matchXP(stats, { won, diff: G.diff, online });
+  const startL = levelOf(prog.xp);
+  const res = addXP(x.total);
+  const L = levelOf(prog.xp);
+  box.classList.remove('hidden');
+  $('xpGain').textContent = '+' + x.total + ' XP';
+  $('xpLvl').textContent = res.after > res.before ? 'Новый уровень ' + L.level + '!' : 'Уровень ' + L.level + ' · ' + L.into + ' / ' + L.need;
+  const parts = $('xpParts'); parts.textContent = '';
+  for (const [label, v] of x.parts) { const sp = document.createElement('span'); sp.append(label + ' '); const b = document.createElement('b'); b.textContent = '+' + v; sp.appendChild(b); parts.appendChild(sp); }
+  if (x.mult !== 1) { const sp = document.createElement('span'); sp.textContent = '× ' + x.mult.toFixed(1).replace('.', ',') + (online ? ' онлайн' : G.diff === 2 ? ' за «Про»' : ' за «Лёгкий»'); parts.appendChild(sp); }
+  // the bar fills from where it was (a level-up fills to the end first)
+  const fill = $('xpFill');
+  fill.style.transition = 'none'; fill.style.width = (100 * startL.into / startL.need).toFixed(1) + '%'; void fill.offsetWidth; fill.style.transition = '';
+  requestAnimationFrame(() => { fill.style.width = (res.after > res.before ? 100 : 100 * L.into / L.need).toFixed(1) + '%'; });
+  const un = $('xpUnlock'); un.textContent = '';
+  if (res.unlocked.length) {
+    const r = res.unlocked[res.unlocked.length - 1];
+    const cv = document.createElement('canvas'); const p = document.createElement('p');
+    const b = document.createElement('b'); b.textContent = 'Новая ракетка: ' + r.name + '!';
+    p.append(b, document.createElement('br'), (res.unlocked.length > 1 ? 'И ещё ' + (res.unlocked.length - 1) + '. ' : '') + 'Нажми, чтобы выбрать.');
+    un.append(cv, p); un.classList.remove('hidden');
+    un.onclick = openLocker;
+    requestAnimationFrame(() => paintInto(cv, r, false));
+    buzz([20, 40, 20]);
+  } else un.classList.add('hidden');
+  renderRkChip();
+}
+
 function showResults() {
   const w = G.winner, mine = mySlot >= 0 && w === myTeam();
+  awardMatchXP();
   $('resTitle').textContent = mySlot < 0 ? 'ПОБЕДА: ' + TEAM_NAMES[w] : mine ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ';
   $('resTitle').classList.toggle('fuego-text', mySlot < 0 || mine);
   $('resTitle').style.color = mine || mySlot < 0 ? '' : 'var(--cyan)';
@@ -1899,6 +1999,9 @@ function boot() {
   let howFrom = 'menu';
   const openGuide = () => { howFrom = inGame ? 'pause' : !$('settings').classList.contains('hidden') ? 'settings' : 'menu'; show('howto'); $('howto').scrollTop = 0; };
   $('howBtn').addEventListener('click', openGuide);
+  $('rkBtn').addEventListener('click', openLocker);
+  $('lockerBack').addEventListener('click', () => { show('menu'); renderRkChip(); });
+  renderRkChip();
   $('guideBtn').addEventListener('click', openGuide);
   $('howBack').addEventListener('click', () => show(howFrom));
   $('howOk').addEventListener('click', () => show(howFrom));

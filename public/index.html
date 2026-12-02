@@ -260,6 +260,43 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #hud .glass{background:rgba(11,17,40,.8)}
 #toast .small.glass{background:rgba(11,17,40,.82)}
 #hud{contain:layout style}
+/* Rackets & progression */
+.rk-chip{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 12px 6px 8px;border-radius:12px;background:rgba(14,21,48,.85);box-shadow:inset 0 0 0 1px rgba(140,155,196,.3);text-align:left}
+.rk-chip canvas{width:30px;height:44px;flex:none}
+.rk-chip .rk-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.rk-chip b{font-size:15px;line-height:1.1}
+.rk-chip small{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.rk-chip svg.i{color:var(--muted);width:18px;height:18px}
+.rk-bar,.xp-bar{position:relative;height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.rk-bar i,.xp-bar i{position:absolute;inset:0 auto 0 0;width:0;border-radius:99px;background:var(--fuego);transition:width .9s cubic-bezier(.2,.8,.2,1)}
+.lvlbox,.xpbox{border-radius:20px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.xp-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-variant-numeric:tabular-nums}
+.xp-head b{font-size:18px}
+.xp-head span{font-size:13px;color:var(--muted)}
+.xp-parts{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted)}
+.xp-parts span b{color:var(--text);font-weight:700}
+.xp-unlock{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px;background:rgba(255,122,26,.12);box-shadow:inset 0 0 0 1px rgba(255,122,26,.45)}
+.xp-unlock canvas{width:36px;height:52px;flex:none}
+.xp-unlock p{margin:0;font-size:14px;line-height:1.35}
+.rk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.rk-card{border-radius:18px;padding:12px 10px 10px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;position:relative}
+.rk-card canvas{width:96px;height:140px}
+.rk-card .nm{font-family:'Bebas Neue',Impact,sans-serif;font-size:24px;line-height:1;letter-spacing:.02em}
+.rk-card.on{box-shadow:inset 0 0 0 2px var(--cyan),0 8px 24px rgba(34,211,255,.18)}
+.rk-card.lock .nm,.rk-card.lock .stats{opacity:.55}
+.rk-card .lockt{position:absolute;top:60px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:700;padding:5px 10px;border-radius:99px;background:rgba(6,10,24,.85);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2);white-space:nowrap}
+.stats{width:100%;display:flex;flex-direction:column;gap:5px}
+.stat2{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px;font-size:11px;color:var(--muted);text-align:left}
+.pips{display:flex;gap:3px}
+.pips i{flex:1;height:5px;border-radius:2px;background:rgba(255,255,255,.1)}
+.pips i.f{background:var(--cyan)}
+.pips i.up{background:var(--good)}
+.pips i.dn{background:var(--bad)}
+.rk-card p{margin:0;font-size:12px;line-height:1.35;color:#cfd8f3;text-wrap:pretty}
+.rk-card .btn{height:40px;font-size:13px}
+[data-lay=land] .rk-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+[data-lay=land] #menu .rk-chip{min-height:46px}
+[data-lay=port][data-form=tablet] .rk-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 /* Release update overlay */
 #upd{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(120% 80% at 50% 0%,rgba(255,45,138,.16),transparent 60%),rgba(4,6,15,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:opacity .25s ease-out}
 #upd.hidden{display:none}
@@ -353,6 +390,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
     <div class="controls">
       <div class="card glass">
       <label class="name-field"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><input class="name-input" id="nameIn" maxlength="14" placeholder="Твоё имя" autocomplete="off" aria-label="Имя игрока" enterkeyhint="done"></label>
+        <button class="rk-chip" id="rkBtn"><canvas id="rkMini" width="44" height="64" aria-hidden="true"></canvas><span class="rk-txt"><b id="rkName">Старт</b><small id="rkLvl">Уровень 1</small><span class="rk-bar" aria-hidden="true"><i id="rkFill"></i></span></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
       <div class="seg" id="modeSeg"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
       <div class="seg small warm" id="diffSeg"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Норм</button><button data-v="2">Про</button></div>
       <div class="seg small" id="lenSeg"><span class="seg-lbl">Сет до</span><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
@@ -364,6 +402,16 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 </section>
 
 <!-- HOW TO -->
+<!-- RACKETS -->
+<section class="screen hidden" id="locker" style="background:radial-gradient(120% 60% at 50% 0%,#1b1440,var(--bg) 70%)">
+  <div class="screen-inner locker">
+    <div class="head"><button class="iconbtn glass" id="lockerBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">РАКЕТКИ</div></div>
+    <div class="lvlbox glass"><div class="xp-head"><b id="lkLvl">Уровень 1</b><span id="lkXp">0 / 100 XP</span></div><div class="xp-bar"><i id="lkFill"></i></div>
+      <p class="note">Опыт дают матчи: очки, виннеры, PERFECT, эйсы, бахады и победы; на «Про» и онлайн — больше. Новые ракетки открываются с уровнем.</p></div>
+    <div class="rk-grid" id="rkGrid"></div>
+  </div>
+</section>
+
 <section class="screen hidden" id="howto" style="background:var(--bg)">
   <div class="screen-inner guide">
     <div class="head"><button class="iconbtn glass" id="howBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">КАК ИГРАТЬ</div></div>
@@ -413,6 +461,12 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
       <p><b>Риск.</b> Сильный удар к линии может уйти в аут или в сетку, PERFECT всегда точен. Мяч у самых ног сильно не ударишь, мяч на уровне груди — атакуй.</p>
       <p><b>Скорость соперника.</b> Быстрый мяч отдаёт скорость ракетке: на сильный удар соперника даже короткий свайп у сетки вернёт мяч быстро.</p></div>
 
+    <h2>Ракетки и уровень</h2>
+    <div class="glass card tip"><p>За каждый матч начисляется <b>опыт (XP)</b>: за сыгранный матч и победу, выигранные очки, виннеры, PERFECT-удары, эйсы, бахады и длинные розыгрыши. На «Про» опыта в 1,4 раза больше, онлайн — в 1,2, на «Лёгком» — 0,8. В тренировке PERFECT-удары тоже дают немного опыта.</p>
+      <p>С уровнем открываются <b>новые ракетки</b> — выбрать их можно, нажав на ракетку в меню. У каждой свой дизайн и характер:</p>
+      <ul><li><b>Сила</b> — скорость ударов, подач и смэшей</li><li><b>Контроль</b> — точность неидеальных ударов, меньше аутов и мячей в сетку</li><li><b>Вращение</b> — сильнее топспин и злее подрезка</li><li><b>Сладкая зона</b> — шире окно PERFECT</li><li><b>FUEGO</b> — шкала огня наполняется быстрее</li></ul>
+      <p>Ракетки — не «просто лучше»: у быстрой меньше контроля, у точной меньше силы. Выбирай под свой стиль. Соперники онлайн видят твою ракетку.</p></div>
+
     <h2>Счёт</h2>
     <div class="glass card tip"><p>15 — 30 — 40 — гейм. При 40:40 — <b>punto de oro</b>, решающее очко. Сет — до выбранного числа геймов, но выиграть его нужно с разницей в два гейма: при 4:3 игра продолжается. При равенстве (например, 4:4) играется <b>тай-брейк</b>: очки считаются 1, 2, 3…, побеждает тот, кто первым наберёт 7 с разницей в два очка. В тай-брейке первое очко подаёт одна сторона, дальше подача переходит каждые два очка.</p></div>
 
@@ -453,6 +507,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
   <div class="screen-inner">
     <div class="res-title disp skew fuego-text" id="resTitle">ПОБЕДА!</div>
     <div class="res-score disp skew" id="resScore">4<span class="dash">–</span>2</div>
+    <div class="xpbox glass hidden" id="xpBox"><div class="xp-head"><b id="xpGain">+0 XP</b><span id="xpLvl">Уровень 1</span></div><div class="xp-bar"><i id="xpFill"></i></div><div class="xp-parts" id="xpParts"></div><div class="xp-unlock hidden" id="xpUnlock"></div></div>
     <div class="card glass" id="resStats"></div>
     <div class="spacer"></div>
     <div class="status" id="resStatus"></div>

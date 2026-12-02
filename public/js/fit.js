@@ -47,9 +47,11 @@ function classify() {
 // children's boxes (in screen pixels, zoom included), minus any entrance-animation offset still in flight.
 function contentBox(inner, z) {
   let t = Infinity, b = -Infinity, l = Infinity, r = -Infinity;
-  for (const c of inner.children) {
+  const kids = [];
+  const collect = (el) => { for (const c of el.children) { const d = getComputedStyle(c).display; if (d === 'contents') collect(c); else if (d !== 'none') kids.push(c); } };
+  collect(inner);   // wrappers with display:contents have no box of their own: measure what is inside them
+  for (const c of kids) {
     const cs = getComputedStyle(c);
-    if (cs.display === 'none') continue;
     const q = c.getBoundingClientRect();
     if (!q.width && !q.height) continue;
     const ty = (parseFloat((cs.translate || '').split(' ')[1]) || 0) * z;
@@ -67,7 +69,8 @@ function fitScreen(el) {
   let kf = 1;
   for (let i = 0; i < 4; i++) {
     const box = contentBox(inner, fit.k * kf);
-    const over = Math.max(box.h / avail, box.w / availW);
+    // (margins sit outside the boxes: the screen's own scroll height catches what the box union misses)
+    const over = Math.max(box.h / avail, box.w / availW, el.scrollHeight / Math.max(1, el.clientHeight));
     if (over <= 1.004) break;
     kf = Math.max(0.6 / fit.k, (kf / over) * 0.99);
     inner.style.setProperty('--k', (fit.k * kf).toFixed(3));

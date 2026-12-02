@@ -345,7 +345,8 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
  * kind: serve | drive | volley | lob | drop | smash | bandeja | vibora | por3
  * aim: -1..1 (player's right is +), power 0..1, q: 'perfect'|'good'|'stretch'
  */
-export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', inSpd = 0 }) {
+export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', inSpd = 0, rk = null }) {
+  const rp = rk ? rk.pow || 0 : 0, rc = rk ? rk.ctl || 0 : 0, rsn = rk ? rk.spn || 0 : 0;   // racket: power, control, spin (-2..2)
   const ts = teamSign(team), rs = rightSign(team);
   const opp = -ts; // opponent z sign
   const by = p[1];
@@ -361,6 +362,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   if (low && q !== 'perfect') err *= 1.3;
   if (kind === 'drop' || kind === 'bandeja') err *= 0.75;
   if (kind === 'lob') err *= 0.72;
+  err *= Math.max(0.5, 1 - 0.09 * rc);   // racket control
   if (kind === 'volley' && q !== 'perfect') err *= 1 + Math.max(0, inSpd - 18) * 0.045;   // a hard ball on the volley is harder to control
   if (kind === 'bajada') err *= 0.85;   // off the glass the ball sits up: a clean, readable contact
   if (kind === 'chiquita') err *= 0.8;
@@ -375,6 +377,8 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   let tp = (TOP[kind] ?? 0) + (fx === 'fire' ? 0.8 : 0);
   if (kind === 'drive') tp += pw * 0.6;   // a full swing brushes up: more pace, more dip
   if (low) tp += 0.5;
+  // racket spin: topspin shots brush up more, cut shots bite more
+  if (rsn) tp += (kind === 'drive' || kind === 'lob' || kind === 'bajada' || kind === 'chiquita' || kind === 'smash' ? 0.18 : kind === 'slice' || kind === 'drop' || kind === 'bandeja' || kind === 'vibora' || kind === 'volley' ? -0.18 : 0) * rsn;
 
   switch (kind) {
     case 'serve': {
@@ -438,6 +442,8 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     case 'por3':
       tx = (aim >= 0 ? rs : -rs) * 1.9; depth = 5.4; T = 0.4; clear = 0.25; sp = 0; break;
   }
+  // racket power: pace on hit shots (placed touch shots keep their timing)
+  if (rp && kind !== 'lob' && kind !== 'drop' && kind !== 'chiquita' && kind !== 'por3') T /= 1 + 0.035 * rp;
   const exact = q === 'perfect' || kind === 'por3';
   if (kind !== 'serve' && kind !== 'por3') tx += jx;
   let tz = kind === 'serve' ? opp * depth : opp * clamp(depth + (kind === 'por3' ? 0 : jz), 0.7, exact ? 9.6 : 10.8);
@@ -446,7 +452,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   // stretched shots can fly long; low, hurried or flat-out swings can find the net
   if (q === 'stretch' && kind !== 'serve' && rnd() < 0.22) tz = opp * (depth + 1.4 + rnd() * 1.5);
   if (!exact && kind !== 'lob' && kind !== 'serve') {
-    const netRisk = (q === 'stretch' ? 0.55 : 0.32) * (low ? 1.2 : 1) * (0.3 + pw);
+    const netRisk = (q === 'stretch' ? 0.55 : 0.32) * (low ? 1.2 : 1) * (0.3 + pw) * Math.max(0.5, 1 - 0.09 * rc);
     clear -= rnd() * netRisk;
   }
   const v = solve(p, tx, tz, T, sp, clear, tp);
@@ -454,7 +460,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   if (!exact && (ground || kind === 'smash')) {
     // launch-angle error (radians): racket face closed by a few degrees on a rushed or flat-out swing
     const k = rnd();
-    const dAng = k * k * k * (q === 'stretch' ? 0.15 : 0.075) * (0.3 + pw) * (low ? 1.7 : 1);
+    const dAng = k * k * k * (q === 'stretch' ? 0.15 : 0.075) * (0.3 + pw) * (low ? 1.7 : 1) * Math.max(0.5, 1 - 0.09 * rc);
     v[1] -= Math.hypot(v[0], v[2]) * dAng;
   }
   return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(Math.random() * 99998) };
