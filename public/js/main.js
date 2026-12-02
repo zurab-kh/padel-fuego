@@ -1,5 +1,6 @@
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign } from './physics.js';
+import { C, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import { chooseShot } from './tactics.js';
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
 import { updater } from './update.js';
@@ -30,6 +31,8 @@ const DIFF = [
   { speed: 4.6, react: 0.18, err: 0.45, perfect: 0.35, smash: 0.55, power: 0.8 },
   { speed: 5.5, react: 0.09, err: 0.25, perfect: 0.6, smash: 0.75, power: 1 },
 ];
+// bots' consistency by level (scales their launch errors; a human player is 1)
+const BOT_SKILL = [1.9, 1.75, 1.45];
 const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'Инес', 'Рауль', 'Пепа'];
 const TEAM_NAMES = ['КОМАНДА 1', 'КОМАНДА 2'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO', bajada: 'BAJADA', chiquita: 'CHIQUITA' };
@@ -497,12 +500,12 @@ function routeTo(p, tx, tz) {
   return Math.abs(p.x) > FENCE_OUT + 0.15 && !atDoorZ ? [sx * (FENCE_OUT + 0.25), dz] : [sx * (FENCE_IN - 0.3), dz];
 }
 
-function moveToward(p, tx, tz, speed, dt) {
+function moveToward(p, tx, tz, speed, dt, accel = 12) {
   [tx, tz] = routeTo(p, tx, tz);
   const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
   let wx = 0, wz = 0;
   if (d > 0.05) { const sp = Math.min(speed, d * 6); wx = (dx / d) * sp; wz = (dz / d) * sp; }
-  const k = Math.min(1, 12 * dt);
+  const k = Math.min(1, accel * dt);
   p.vx += (wx - p.vx) * k; p.vz += (wz - p.vz) * k;
 }
 
@@ -542,7 +545,7 @@ function contactInfo(s, now) {
     const d = Math.hypot(b[0] - (p.x + rs * 0.2), (b[1] - iy) * 0.5, b[2] - (p.z + fwd * 0.2));
     if (d < best) { best = d; side = 1; }
   }
-  return { d: best, side, ball: [b[0], b[1], b[2]], overhead, bounces: traj.B[i], glass: offGlass(t, now), inSpd: ballSpeedAt(now) };
+  return { d: best, side, ball: [b[0], b[1], b[2]], overhead, bounces: traj.B[i], glass: offGlass(t, now), inSpd: ballSpeedAt(now), inTop: incomingTop(traj, now), run: Math.hypot(p.vx || 0, p.vz || 0) };
 }
 // has the ball come off this team's back glass (after its bounce) before time t?
 function offGlass(team, t) {
@@ -597,53 +600,38 @@ function botThink(s, dt, now) {
   }
   if (G.phase === 'point' && now - G.phaseAt > 0.9) { const sp = servePositions()[s]; target = sp; }
   if (G.phase === 'point' && now - G.phaseAt <= 0.9) target = [p.x, p.z];
-  if (G.phase !== 'serve') moveToward(p, target[0], target[1], G.phase === 'point' ? 2.3 : d.speed, dt);
+  // a real first step: a bot needs a moment to get up to speed (a sprint takes ~0.3–0.5 s), so pace and angles beat it
+  if (G.phase !== 'serve') moveToward(p, target[0], target[1], G.phase === 'point' ? 2.3 : d.speed, dt, [3.2, 4.2, 5.5][G.diff]);
   else { p.vx *= 0.8; p.vz *= 0.8; }
   // hit
   if (G.phase === 'rally') {
     const ci = contactInfo(s, now);
-    if (ci && ci.d < 1.15) {
+    if (ci && ci.d < 1.15 && mem.whiff !== traj.shot.s) {
       const fire = ci.d < 0.3 || (ci.d > mem.prevD + 0.003 && ci.d < 1.0);
-      if (fire) { botHit(s, ci, now); mem.prevD = 1e9; return; }
+      if (fire) {
+        // reflexes: a fast ball that reaches them in under ~0.35 s and not right at the body sometimes just goes by
+        const tAvail = now - traj.t0;
+        if (!ci.overhead && tAvail < 0.38 && ci.d > 0.55 && ci.inSpd > 17 && Math.random() < (0.38 - tAvail) / 0.2 * [0.7, 0.5, 0.3][G.diff]) { mem.whiff = traj.shot.s; players[s].swing = { t: now, kind: 'volley', side: ci.side }; return; }
+        botHit(s, ci, now); mem.prevD = 1e9; return;
+      }
       mem.prevD = ci.d;
     } else mem.prevD = 1e9;
   }
 }
 
 function botHit(s, ci, now) {
-  const t = slotTeam(s), d = DIFF[G.diff], rs = rightSign(t);
-  const opp = teamSlots(1 - t).map((o) => players[o]);
-  const oppLocal = opp.map((o) => o.x * rs);
-  const avg = oppLocal.reduce((a, b) => a + b, 0) / oppLocal.length;
-  const oppAtNet = opp.some((o) => Math.abs(o.z) < 5.2);
-  const nearNet = Math.abs(ci.ball[2]) < 4.6;
-  let kind = 'drive', fx = '';
-  const r = Math.random();
-  if (ci.overhead) {
-    if (G.diff === 2 && r < 0.12) { kind = 'por3'; fx = 'por3'; }
-    else kind = r < d.smash ? 'smash' : r < d.smash + 0.2 ? 'vibora' : 'bandeja';
-  } else if (ci.glass && ci.ball[1] > 0.85 && r < 0.45 + G.diff * 0.2) kind = 'bajada';   // off the back glass: attack it
-  else if (nearNet && ci.bounces === 0 && oppAtNet) kind = r < 0.2 ? 'lob' : r < 0.34 ? 'drop' : 'volley';   // net duel: break it with a lob over them or a dropped volley
-  else if (nearNet && ci.bounces === 0) kind = r < 0.16 ? 'drop' : 'volley';
-  else if (oppAtNet && r < 0.32) kind = 'lob';
-  else if (oppAtNet && Math.abs(ci.ball[2]) > 6.2 && r < 0.32 + 0.1 * G.diff) kind = 'chiquita';   // dip it at their feet
-  else if (ci.ball[1] < 1.05 && Math.random() < 0.26 + G.diff * 0.04) kind = 'slice';   // low ball from the back: cut it
-  else if (r < 0.07 + G.diff * 0.04) kind = 'drop';
-  // aim: away from a lone opponent; in 2v2 between the pair or at the feet of the net player
-  let aim = clamp(-Math.sign(avg || (Math.random() - 0.5)) * (0.35 + Math.random() * 0.55) + (Math.random() - 0.5) * d.err, -1, 1);
-  if (G.mode === '2v2') {
-    const gap = oppLocal.length === 2 ? (oppLocal[0] + oppLocal[1]) / 2 : 0;
-    const r2 = Math.random();
-    if (r2 < 0.4) aim = clamp(gap / 4.1 + (Math.random() - 0.5) * 0.25, -1, 1);
-    else if (r2 < 0.6 && oppAtNet) { const netP = opp.reduce((a, o) => (Math.abs(o.z) < Math.abs(a.z) ? o : a)); aim = clamp((netP.x * rs) / 4.1, -1, 1); }
-  }
-  if (kind === 'drive' && !oppAtNet && Math.random() < 0.18 + G.diff * 0.06) kind = 'drop';
-  if (kind === 'lob') aim *= 0.6;
-  const q = ci.d < 0.5 && Math.random() < d.perfect ? 'perfect' : ci.d < 0.9 ? 'good' : 'stretch';
-  const power = clamp(0.3 + Math.random() * 0.7 * d.power, 0, 1);
+  const t = slotTeam(s), d = DIFF[G.diff];
+  const opps = teamSlots(1 - t).map((o) => ({ x: players[o].x, z: players[o].z }));
+  // the shot is chosen by reading the court (tactics.js); a pro sometimes goes for the por 3 on a high ball
+  const c = chooseShot({ ball: ci.ball, team: t, bounces: ci.bounces, overhead: ci.overhead, glass: ci.glass, opps, skill: G.diff, fuego: G.diff === 2 && ci.overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+  const aim = clamp(c.aim + (Math.random() - 0.5) * d.err * 0.6, -1, 1);
+  // a quick ball leaves no time to set up: the shorter the time since the opponent's hit, the likelier a stretch
+  const tAvail = now - traj.t0;
+  const rushed = !ci.overhead && Math.random() < clamp((0.6 - tAvail) / 0.35, 0, 1) * [0.8, 0.6, 0.4][G.diff];
+  const q = rushed ? 'stretch' : ci.d < 0.5 && Math.random() < d.perfect ? 'perfect' : ci.d < 0.9 ? 'good' : 'stretch';
+  const power = clamp(c.power * (0.85 + Math.random() * 0.25), 0, 1);
   players[s].lastSide = ci.side;
-  kind = refineKind(kind, ci.ball[2], false, ci.ball[1]);
-  const sh = makeShot({ kind, p: ci.ball, team: t, aim, power, q, fx, spin: kind === 'vibora' ? 0 : (Math.random() - 0.5) * 3, inSpd: ci.inSpd });
+  const sh = makeShot({ kind: c.kind, p: ci.ball, team: t, aim, power, q, fx: c.fx || '', spin: c.kind === 'vibora' ? 0 : (Math.random() - 0.5) * 3, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, skill: BOT_SKILL[G.diff], feet: c.feet || 0 });
   sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = s;
   acceptHit(sh);
 }
@@ -714,7 +702,7 @@ function updateMe(dt, now) {
           }
           const lowBall = !ci.overhead && ci.ball[1] < 0.5, attackBall = !ci.overhead && ci.ball[1] > 1.1;
           players[mySlot].lastSide = ci.side;
-          const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd, rk: myRk() });
+          const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, feet: sel.feet || 0, rk: myRk() });
           if (sel.fx) fuego = 0;
           if (q === 'perfect') {
             // a run of PERFECT hits heats up: each one in a row fills FUEGO a quarter more (up to ×2)
@@ -725,7 +713,8 @@ function updateMe(dt, now) {
           } else {
             perfStreak = 0;
             if (q === 'good') fuego = Math.min(1, fuego + 0.07 * (1 + 0.12 * (myRk().fue || 0)));
-            feedback(early ? 'РАНО · В КРОСС' : late ? 'ПОЗДНО · ПО ЛИНИИ' : q === 'stretch' ? 'ДАЛЕКО' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall ? 'ok' : 'bad');
+            const onRun = ci.run > 3;
+            feedback(early ? 'РАНО · В КРОСС' : late ? 'ПОЗДНО · ПО ЛИНИИ' : q === 'stretch' ? 'ДАЛЕКО' : onRun ? 'НА БЕГУ' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : ci.run < 0.6 ? 'В СТОЙКЕ' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall && !onRun ? 'ok' : 'bad');
           }
           if (sel.fx === 'por3') stats.por3try++;
           fireShot(sh, now); swipe = null; lastD = 1e9;
@@ -782,9 +771,10 @@ function selectShot(g, ci) {
   const nearNet = Math.abs(ci.ball[2]) < 5, noBounce = ci.bounces === 0;
   const cls = swipeClass(g);
   if (cls === 'tap') {
-    if (ci.overhead) return { kind: 'bandeja', aim: autoAim(t), power: 0.5 };
-    if (noBounce && nearNet) return { kind: 'volley', aim: autoAim(t), power: 0.5 };
-    return { kind: 'drive', aim: autoAim(t), power: 0.45 };
+    // automatic: the safest smart shot for this ball and these opponents (no flat-out power)
+    const opps = teamSlots(1 - t).map((o) => ({ x: players[o].x, z: players[o].z }));
+    const c = chooseShot({ ball: ci.ball, team: t, bounces: ci.bounces, overhead: ci.overhead, glass: ci.glass, opps, skill: 2, fuego: false, maxPower: 0.6 });
+    return { kind: c.kind, aim: c.aim, power: c.power, feet: c.feet || 0 };
   }
   if (ci.overhead) {
     if (full && cls !== 'down' && cls !== 'short') return { kind: 'por3', aim: cls === 'side' ? sideAim(g) : tiltAim(g), power: 1, fx: 'por3' };

@@ -1,0 +1,83 @@
+// Shot choice for the bots and for the automatic (tap) shot: every sensible option for this contact is planned
+// (where it would land, how long it flies) and scored against where the opponents actually stand —
+// how far they must run, whether a net player can cut it off, whether it pulls them out of position — minus the
+// risk of the stroke. Better players pick the best option almost always; weaker ones choose more loosely.
+import { makeShot, C, teamSign } from './physics.js';
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// how often each stroke goes wrong at a given pace (rough, from the shot audit); scaled by the risk appetite
+const RISK = { drive: [0.02, 0.1], volley: [0.03, 0.12], slice: [0.02, 0.08], bajada: [0.02, 0.1], lob: [0.03, 0.12], drop: [0.06, 0.12], chiquita: [0.04, 0.08], bandeja: [0.02, 0.08], vibora: [0.04, 0.1], smash: [0.04, 0.1], por3: [0.03, 0] };
+
+// ctx: { ball:[x,y,z], team, bounces, overhead, glass, opps:[{x,z}], skill (0 easy … 2 pro), fuego, maxPower, rnd }
+export function chooseShot(ctx) {
+  const { ball, team, opps, skill = 1, rnd = Math.random } = ctx;
+  const ts = teamSign(team), bz = Math.abs(ball[2]), by = ball[1];
+  const oppAtNet = opps.filter((o) => Math.abs(o.z) < 5.2), oppDeep = opps.filter((o) => Math.abs(o.z) > 7.2);
+  const nearNet = bz < 4.8, volleyBall = ctx.bounces === 0 && nearNet;
+  const cand = [];
+  const add = (kind, aims, powers, extra = {}) => { for (const a of aims) for (const p of powers) cand.push({ kind, aim: a, power: p, ...extra }); };
+  const maxP = ctx.maxPower ?? 1;
+  if (ctx.overhead) {
+    add('smash', [-0.75, 0, 0.75], [0.7, 0.95]);
+    add('bandeja', [-0.7, 0, 0.7], [0.5]);
+    add('vibora', [-0.8, 0.8], [0.75]);
+    if (ctx.fuego) add('por3', [-1, 1], [1], { fx: 'por3' });
+  } else if (volleyBall) {
+    add('volley', [-0.85, -0.35, 0.35, 0.85], [0.5, 0.85]);
+    // at the feet of each net player
+    for (const o of oppAtNet) cand.push({ kind: 'volley', aim: clamp((o.x * (team === 0 ? 1 : -1)) / 4.45, -1, 1), power: 0.6, feet: Math.abs(o.z) + 0.5 });
+    add('drop', [-0.6, 0.6], [0.4]);
+    if (oppAtNet.length) add('lob', [-0.3, 0.3], [0.6]);
+  } else {
+    if (ctx.glass && by > 0.8) add('bajada', [-0.8, 0, 0.8], [0.6, 0.9]);
+    add('drive', [-0.85, -0.35, 0.35, 0.85], [0.55, 0.9]);
+    add('lob', [-0.4, 0.4], [0.6]);
+    if (by < 1.0) add('slice', [-0.6, 0.6], [0.6]);
+    if (oppAtNet.length && bz > 6) add('chiquita', [-0.5, 0, 0.5], [0.5]);
+    if (bz < 7.5) add('drop', [-0.6, 0.6], [0.4]);
+  }
+  const appetite = [1.4, 1.0, 0.75][skill] ?? 1;
+  let best = null;
+  const scored = [];
+  for (const c of cand) {
+    const power = Math.min(c.power, maxP);
+    const plan = makeShot({ kind: c.kind, p: ball, team, aim: c.aim, power, q: 'good', fx: c.fx || '', feet: c.feet || 0, dry: true });
+    const lx = plan.tx, lz = plan.tz, T = plan.T;
+    let score = 0;
+    // reach: the speed an opponent needs to get to the ball (bounce + a step past it) in time
+    let need = Infinity;
+    const after = c.kind === 'lob' ? 0.9 : c.kind === 'drop' || c.kind === 'chiquita' ? 0.35 : 0.55;
+    for (const o of opps) need = Math.min(need, Math.max(0, Math.hypot(lx - o.x, lz - o.z) - 0.9) / (T + after));
+    if (!opps.length) need = 0;
+    score += clamp(need / 5.5, 0, 1.3);
+    // a net player cuts off anything at a reachable height down their side; at their feet it is hard to volley
+    for (const o of oppAtNet) {
+      const lateral = Math.abs(lx - o.x);
+      if (['drive', 'volley', 'slice', 'bajada', 'bandeja'].includes(c.kind) && !c.feet && lateral < 1.4) score -= 0.35;
+      if (c.kind === 'chiquita' && lateral < 1.6) score += 0.25;
+      if (c.feet && lateral < 1.0) score += 0.55 + (by > 1.0 ? 0.25 : 0);   // down at their feet: they must lift it
+    }
+    // the lob: only worth it over players at the net, and only deep
+    if (c.kind === 'lob') score += (oppAtNet.length ? (Math.abs(lz) > 7.8 ? 0.35 : 0) : -0.5) - (volleyBall ? 0.35 : 0);
+    // the drop: against players stuck at the back
+    if (c.kind === 'drop') score += oppDeep.length === opps.length ? 0.2 : oppAtNet.length ? -0.6 : 0;
+    if (c.kind === 'bajada') score += 0.35;
+    // overheads: from close to the net put it away; from deep a bandeja keeps the net
+    if (c.kind === 'smash') score += bz < 6 ? 0.3 : -0.35;
+    if (c.kind === 'bandeja') score += bz > 6 ? 0.25 : 0;
+    if (c.kind === 'por3') score += 0.6;
+    // depth: a ball deep in the court keeps the opponents back
+    if (c.kind === 'drive' || c.kind === 'slice' || c.kind === 'volley') score += clamp((Math.abs(lz) - 6) / 3, 0, 0.3);
+    const r = RISK[c.kind] || [0.03, 0.1];
+    score -= (r[0] + r[1] * power * power) * 3 * appetite;
+    scored.push({ c: { ...c, power }, score });
+    if (!best || score > best.score) best = { c: { ...c, power }, score };
+  }
+  // pick: the best for a pro, a looser choice for weaker players
+  const temp = [0.25, 0.14, 0.08][skill] ?? 0.14;
+  let sum = 0;
+  for (const s of scored) { s.w = Math.exp((s.score - best.score) / temp); sum += s.w; }
+  let x = rnd() * sum;
+  for (const s of scored) { x -= s.w; if (x <= 0) return s.c; }
+  return best.c;
+}
