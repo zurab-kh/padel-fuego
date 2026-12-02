@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
+const { Store } = require('./lib/store');
+const { createApi } = require('./lib/api');
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(__dirname, 'public');
@@ -43,9 +45,17 @@ console.log('release', MANIFEST.version, Object.keys(MANIFEST.files).length, 'fi
 const GZIP = new Set(['.html', '.js', '.json', '.css', '.svg', '.webmanifest']);
 const gzCache = new Map();
 
+const store = new Store();
+let api = null;
 const server = http.createServer((req, res) => {
-  let url = decodeURIComponent((req.url || '/').split('?')[0]);
+  let url;
+  try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); return res.end(); }
   if (url === '/healthz') { res.writeHead(200); return res.end('ok'); }
+  if (url.startsWith('/api/')) {
+    if (!api) { res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2' }); return res.end('{"err":"starting"}'); }
+    api.handle(req, res, url, new URLSearchParams((req.url || '').split('?')[1] || ''));
+    return;
+  }
   if (url === '/asset-manifest.json') {
     const body = zlib.gzipSync(MANIFEST_JSON);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Encoding': 'gzip', 'Content-Length': body.length });
@@ -155,3 +165,5 @@ setInterval(() => {
 }, 20000);
 
 server.listen(PORT, () => console.log('Padel Fuego on :' + PORT));
+store.init().then(() => { api = createApi(store); }, (e) => { console.error('store init failed', e); api = createApi(store); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { store.close().finally(() => process.exit(0)); setTimeout(() => process.exit(0), 4000).unref(); });

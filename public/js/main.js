@@ -4,13 +4,17 @@ import { createScene } from './scene.js';
 import { Sound } from './audio.js';
 import { updater } from './update.js';
 import { RACKETS, racketById, levelOf, xpForLevel, matchXP, STAT_NAMES, paintRacketCard } from './rackets.js';
+import { account } from './account.js';
+import { initTours, openTour } from './tours.js';
+import { initFullscreen, wantFullscreen, requestFullscreen, exitFullscreen, fullscreenState, showFullscreenHelp } from './fullscreen.js';
+const PFNames = account.N;
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const cleanName = (s, d = 'Игрок') => (String(s || '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '').trim().slice(0, 14) || d);
+const cleanName = (s, d = 'Игрок') => (String(s || '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '').trim().slice(0, 16) || d);
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem('pf_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -209,6 +213,8 @@ function hostUpdate(now) {
   } else if (G.phase === 'serve') {
     const srv = G.slots[G.srv];
     if (srv.k === 'bot' && now - G.phaseAt > BOT_SERVE_AT) botServe(G.srv, now);
+    // a tournament match never waits forever for a player who is away from the phone: the serve goes by itself
+    else if (G.tour && srv.k === 'human' && now - G.phaseAt > 12) botServe(G.srv, now);
   } else if (G.phase === 'rally' && traj && traj.outcome) {
     const end = traj.t0 + traj.outcome.t;
     if (now > end + (online ? 0.35 : 0.12)) resolvePoint(traj.outcome, now);
@@ -241,6 +247,22 @@ function resolvePoint(o, now) {
   const p = G.score.p, g = G.score.g;
   const passServe = () => { const cur = slotTeam(G.srv); G.tsi[cur] = (G.tsi[cur] + 1) % teamSlots(cur).length; const nt = 1 - cur; G.srv = teamSlots(nt)[G.tsi[nt]]; };
   let gameWon = false;
+  if (G.pts) {
+    // tournament format: a fixed number of points; the serve passes every 4 points (A, B, A's partner, B's partner)
+    p[winner]++;
+    const played = p[0] + p[1];
+    let kind = o.reason === 'por3' ? 'por3' : 'point', sub = reason;
+    if (played >= G.pts) {
+      G.winner = p[0] > p[1] ? 0 : p[1] > p[0] ? 1 : 2; kind = 'match';
+      sub = p[0] === p[1] ? 'ничья ' + p[0] + ':' + p[1] : '';
+    } else {
+      if (played % 4 === 0) passServe();
+      if (G.pts - played <= 3) sub = (sub ? sub + ' · ' : '') + 'осталось ' + (G.pts - played);
+    }
+    postMsg(kind === 'match' ? 'МАТЧ!' : o.reason === 'por3' ? 'POR 3!' : 'ОЧКО', sub, kind === 'match' && G.winner === 2 ? -1 : winner, kind);
+    G.phase = 'point'; G.nextAt = now + (kind === 'match' ? 2.6 : 1.7);
+    return;
+  }
   if (G.score.tb) {
     // tie-break: points 1, 2, 3…; first to 7 with a two-point lead. The first point is served by one side, then
     // the serve changes every two points.
@@ -1046,15 +1068,101 @@ function initRoom() {
   }).catch(() => setOnlineAvail(false));
 }
 
-// ?room=CODE in the link: open the online screen and join straight away
-let autoJoined = false;
+// ---------------------------------------------------------------- invite links
+// ?room=CODE (a match) or ?t=ID (a tournament). In the installed game (or on a computer) the invite is opened at
+// once. In a phone's browser tab it is handed to the installed game: the server keeps it for 5 minutes and the game,
+// opened from the home screen, offers to join. (iOS never opens a home-screen web app from a link; Android opens it
+// straight from messengers when the game is installed, and the manifest asks for links to focus the open game.)
+function inviteOf(url) {
+  try {
+    const q = new URL(url, location.href).searchParams;
+    const room = (q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const t = (q.get('t') || '').toLowerCase().replace(/[^a-f0-9]/g, '').slice(0, 12);
+    if (room.length === 4) return { room };
+    if (t) return { t };
+  } catch (e) { /* ignore */ }
+  return null;
+}
+let urlInvite = inviteOf(location.href);
+if (urlInvite) try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* ignore */ }
+let pendingJoin = '', lastInviteKey = '', lastInviteAt = 0;
+const inviteKey = (inv) => (inv.room ? 'r' + inv.room : 't' + inv.t);
+function acceptInvite(inv) {
+  const k = inviteKey(inv), now = Date.now();
+  if (k === lastInviteKey && now - lastInviteAt < 8000) return;   // the same launch delivered twice
+  lastInviteKey = k; lastInviteAt = now;
+  if (inv.t) { const go = () => { if ($('loading') || nameGate.required || inGame) return setTimeout(go, 400); openTour(inv.t); }; go(); return; }
+  pendingJoin = inv.room; autoJoin();
+}
 function autoJoin() {
-  if (autoJoined) return;
-  const code = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (code.length !== 4) return;
-  autoJoined = true;
-  const go = () => { if ($('loading')) return setTimeout(go, 300); show('online'); $('codeIn').value = code; joinRoom(code); };
-  go();
+  if (!pendingJoin) return;
+  if ($('loading') || nameGate.required || inGame || !Net.room || !Net.available || (Net.room.connected && !Net.room.connected())) { setTimeout(autoJoin, 400); return; }
+  const code = pendingJoin; pendingJoin = '';
+  if (online) leaveOnline();
+  show('online'); $('codeIn').value = code; joinRoom(code);
+}
+// a small dialog over everything; resolves with the id of the button pressed
+function sheet({ title, big, text, buttons }) {
+  return new Promise((res) => {
+    const wrap = document.createElement('div'); wrap.className = 'pf-sheet'; wrap.setAttribute('role', 'dialog');
+    const card = document.createElement('div'); card.className = 'pf-card';
+    const h = document.createElement('div'); h.className = 'pf-kick'; h.textContent = title;
+    card.append(h);
+    if (big) { const b = document.createElement('div'); b.className = 'pf-big disp'; b.textContent = big; card.append(b); }
+    const p = document.createElement('p'); p.textContent = text; card.append(p);
+    for (const bt of buttons) {
+      const b = document.createElement('button'); b.className = 'btn ' + (bt.primary ? 'btn-primary' : 'btn-secondary btn-quiet');
+      const sp = document.createElement('span'); sp.textContent = bt.label; b.append(sp);
+      b.addEventListener('click', async () => {
+        if (bt.keep) { const t = await bt.keep(); if (t) sp.textContent = t; return; }
+        wrap.remove(); res(bt.id);
+      });
+      card.append(b);
+    }
+    wrap.append(card); document.body.append(wrap);
+  });
+}
+const isIOSDevice = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+async function handoffInvite(inv) {
+  account.leaveInvite(inv);
+  const what = inv.room ? 'в комнату ' + inv.room : 'в турнир';
+  const choice = await sheet({
+    title: 'Тебя зовут играть', big: inv.room || 'ТУРНИР',
+    text: (isIOSDevice ? 'Игра установлена на экран «Домой»? Открой её оттуда — она сама предложит войти ' : 'Игра установлена на телефон? Открой её с главного экрана — она сама предложит войти ') + what + ' (5 минут).',
+    buttons: [{ id: 'here', label: 'Играть в браузере', primary: true }, ...(inv.room ? [{ id: 'copy', label: 'Скопировать код', keep: async () => { try { await navigator.clipboard.writeText(inv.room); return 'Код скопирован'; } catch (e) { return 'Код: ' + inv.room; } } }] : [])],
+  });
+  if (choice === 'here') acceptInvite(inv);
+}
+let relayAt = 0;
+async function checkRelayInvite() {
+  if (!fullscreenState().standalone || Date.now() - relayAt < 3000) return;
+  relayAt = Date.now();
+  const r = await account.takeInvite();
+  if (!r || (!r.room && !r.t)) return;
+  const inv = r.room ? { room: r.room } : { t: r.t };
+  const go = await sheet({ title: 'Тебя пригласили', big: inv.room || 'ТУРНИР', text: inv.room ? 'Войти в комнату ' + inv.room + '?' : 'Открыть турнир, в который тебя позвали?', buttons: [{ id: 'go', label: inv.room ? 'Войти' : 'Открыть', primary: true }, { id: 'no', label: 'Не сейчас' }] });
+  if (go === 'go') { if (inGame && online) leaveOnline(); if (inGame) exitToMenu(); acceptInvite(inv); }
+}
+function setupInvites() {
+  // an invite in this page's own address
+  if (urlInvite) {
+    const inv = urlInvite; urlInvite = null;
+    if (!fullscreenState().standalone && matchMedia('(pointer: coarse)').matches && account.hasServer) handoffInvite(inv);
+    else acceptInvite(inv);
+  }
+  // the installed game: a link opened while it is running (Android: launch_handler focus-existing)
+  if ('launchQueue' in window && window.launchQueue && launchQueue.setConsumer) {
+    launchQueue.setConsumer((p) => {
+      const inv = p && p.targetURL && inviteOf(p.targetURL);
+      if (!inv) return;
+      if (inGame) sheet({ title: 'Новое приглашение', big: inv.room || 'ТУРНИР', text: 'Выйти из текущего матча и перейти?', buttons: [{ id: 'go', label: 'Перейти', primary: true }, { id: 'no', label: 'Остаться' }] })
+        .then((c) => { if (c === 'go') { if (online) leaveOnline(); exitToMenu(); acceptInvite(inv); } });
+      else acceptInvite(inv);
+    });
+  }
+  // the installed game opened from the home screen after a link was tapped in the browser
+  checkRelayInvite();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkRelayInvite(); });
 }
 function inviteLink() { return location.origin + location.pathname + '?room=' + Net.code; }
 
@@ -1104,17 +1212,88 @@ async function joinRoom(code) {
   Net.joinTimer = setTimeout(() => { if (!Net.hostPeer) { leaveOnline(); show('online'); setStatus('online', 'Комната ' + code + ' не найдена', true); } }, 7000);
 }
 
+// ---------------------------------------------------------------- tournament matches
+// A tournament match is an online room named after the match. Whoever enters an empty room hosts it; the others
+// join as clients. Every seat belongs to one tournament player, and a player who is not there is played by a bot
+// under their name. When the match ends, the players' devices write the score to the tournament.
+async function playTourMatch(t, r, mi) {
+  if (!Net.room || !Net.available) { alertLike('Нет связи с сервером'); return; }
+  const M = t.R[r] && t.R[r].m[mi]; if (!M) return;
+  const ps = [...M.a, ...M.b].map((i) => t.players[i]);
+  const code = 'T-' + t.id + '-' + (r + 1) + '-' + (mi + 1);
+  Net.tour = { id: t.id, r, m: mi, pts: t.pts, name: t.name, ids: ps.map((p) => p.id), names: ps.map((p) => p.n), bots: ps.map((p) => !!(p.bot || p.guest)) };
+  G = null; mySlot = -1; lastLobbyRender = '';
+  show('lobby');
+  $('lobbyCode').textContent = 'ТУРНИР'; $('lobbySub').textContent = t.name; $('teams').textContent = '';
+  $('startBtn').classList.add('hidden'); $('shareBtn').classList.add('hidden'); $('lobbyLen').classList.add('hidden');
+  setStatus('lobby', 'Подключаюсь к матчу…');
+  let gr;
+  try { gr = await Net.room.join('pf-' + code.toLowerCase()); } catch (e) { Net.tour = null; openTour(t.id); alertLike('Не удалось подключиться к матчу'); return; }
+  Net.game = gr; Net.code = code; online = true; Net.peerC = {}; Net.seenHit = {}; Net.myHit = null; Net.wantSeat = -1; Net.autoAt = 0;
+  clock.samples = []; fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
+  if (!gr.peers().some((p) => !p.isMe)) becomeTourHost();
+  else {
+    isHost = false; Net.hostPeer = null;
+    Net.unsub = gr.onPeers(onGamePeers, () => leaveTour('Связь с матчем потеряна'));
+    clearTimeout(Net.joinTimer); Net.joinTimer = setTimeout(tourElect, 2500);
+    setStatus('lobby', 'Жду хоста матча…');
+  }
+}
+function becomeTourHost() {
+  const T = Net.tour; if (!T || !Net.game) return;
+  if (Net.unsub) { try { Net.unsub(); } catch (e) { /* ignore */ } Net.unsub = null; }
+  isHost = true; Net.hostPeer = null; Net.autoAt = 0;
+  G = newMatchState('2v2', S.len, S.diff);
+  G.pts = T.pts; G.tour = T;
+  G.slots = T.ids.map((id, i) => ({ k: 'bot', peer: '', n: cleanName(T.names[i], 'Бот'), tu: id }));
+  mySlot = account.user ? T.ids.indexOf(account.user.id) : -1;
+  if (mySlot >= 0) G.slots[mySlot] = { k: 'human', peer: Net.myPeer || 'host', n: myName(), tu: T.ids[mySlot] };
+  Net.unsub = Net.game.onPeers(onGamePeers, () => leaveTour('Связь с матчем потеряна'));
+  lastLobbyRender = ''; renderLobby();
+}
+// nobody hosts (the host left before the start, or two players arrived together): the lowest peer id takes over
+function tourElect() {
+  if (!Net.tour || isHost || Net.hostPeer || !Net.game) return;
+  const ids = Net.game.peers().map((p) => p.peer).filter(Boolean).sort();
+  if (ids[0] && ids[0] === Net.myPeer) becomeTourHost();
+  else Net.joinTimer = setTimeout(tourElect, 2000);
+}
+function tourSeatFor(tu) { return G && G.tour && tu ? G.tour.ids.indexOf(tu) : -1; }
+function tourBot(i) { return { k: 'bot', peer: '', n: cleanName(G.tour.names[i], 'Бот'), tu: G.tour.ids[i] }; }
+function leaveTour(msg) {
+  const id = Net.tour && Net.tour.id;
+  leaveOnline();
+  exitToMenu();
+  if (id) openTour(id);
+  if (msg) alertLike(msg);
+}
+let reportedFor = null;
+async function reportTourResult() {
+  const T = G && G.tour;
+  if (!T || reportedFor === G || G.winner < 0) return;
+  reportedFor = G;
+  const a = G.score.p[0], b = G.score.p[1];
+  if (a + b !== T.pts || !account.user || !T.ids.includes(account.user.id)) return;
+  for (let k = 0; k < 4; k++) {
+    const r = await account.tourAct(T.id, 'result', { r: T.r, m: T.m, a, b });
+    if (!r.err || r.err === 'done') return;
+    if (r.err !== 'offline') { setStatus('res', 'Результат не записан: ' + r.err, true); return; }
+    await new Promise((res) => setTimeout(res, 2500 * (k + 1)));
+  }
+  setStatus('res', 'Нет связи — результат не записан. Организатор может ввести счёт вручную.', true);
+}
+
 function leaveOnline(msg) {
   clearTimeout(Net.joinTimer);
   if (Net.unsub) { try { Net.unsub(); } catch (e) { /* ignore */ } Net.unsub = null; }
   if (Net.game) { Net.game.leave().catch(() => {}); Net.game = null; }
   if (Net.room && isHost) Net.room.presence({ lobby: null }).catch(() => {});
-  online = false; isHost = true; Net.hostPeer = null; Net.lastLobbyKey = '';
+  online = false; isHost = true; Net.hostPeer = null; Net.lastLobbyKey = ''; Net.tour = null;
   if (msg) { exitToMenu(); toastMenu(msg); }
 }
 
 function hostLobbyPresence(force) {
-  if (!Net.room || !isHost || !online) return;
+  if (!Net.room || !isHost || !online || (G && G.tour)) return;
   const humans = G.slots.filter((s) => s.k === 'human').length;
   const lobby = { c: Net.code, m: G.mode, n: myName(), k: humans, x: nSlots(), o: G.phase === 'lobby' && humans < nSlots() };
   const key = JSON.stringify(lobby);
@@ -1136,7 +1315,7 @@ function onGamePeers(ch) {
       delete Net.peerC[p.peer];
       const i = G.slots.findIndex((s) => s.peer === p.peer);
       if (i >= 0) {
-        G.slots[i] = { k: 'bot', peer: '', n: BOT_NAMES[(i * 2 + 3) % 8] };
+        G.slots[i] = G.tour ? tourBot(i) : { k: 'bot', peer: '', n: BOT_NAMES[(i * 2 + 3) % 8] };
         if (G.phase !== 'lobby') toast('', cleanName(p.presence && p.presence.c && p.presence.c.n) + ' вышел — его заменил бот', 'muted');
       }
     }
@@ -1147,6 +1326,8 @@ function onGamePeers(ch) {
       if (!Net.hostPeer) { Net.hostPeer = hp.peer; clearTimeout(Net.joinTimer); }
       if (hp.presence !== Net.lastHostPres) { Net.lastHostPres = hp.presence; applyHost(hp.presence.h); }
     } else if (Net.hostPeer && ch.left.some((p) => p.peer === Net.hostPeer)) {
+      if (Net.tour && (!G || G.phase === 'lobby')) { Net.hostPeer = null; clearTimeout(Net.joinTimer); Net.joinTimer = setTimeout(tourElect, 600); return; }
+      if (Net.tour) { leaveTour(G && G.phase === 'over' ? '' : 'Хост вышел — зайди в матч ещё раз'); return; }
       leaveOnline('Хост вышел из комнаты');
       return;
     }
@@ -1168,6 +1349,16 @@ function onGamePeers(ch) {
 function hostSeats() {
   if (!G) return;
   // apply seat wishes & names
+  if (G.tour) {
+    // tournament: each player has a fixed seat; arriving (even mid-match) takes it over from the bot
+    for (const [peer, c] of Object.entries(Net.peerC)) {
+      const k = tourSeatFor(c.tu), cur = G.slots.findIndex((s) => s.peer === peer);
+      if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; continue; }
+      if (k >= 0 && G.slots[k].k === 'bot') { G.slots[k] = { k: 'human', peer, n: cleanName(c.n), tu: G.tour.ids[k], r: typeof c.r === 'string' ? racketById(c.r).id : '' }; if (G.phase !== 'lobby') toast('', cleanName(c.n) + ' в игре', 'muted'); }
+    }
+    if (G.phase === 'lobby') renderLobby();
+    return;
+  }
   for (const [peer, c] of Object.entries(Net.peerC)) {
     const cur = G.slots.findIndex((s) => s.peer === peer);
     if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; }
@@ -1258,8 +1449,8 @@ function packHost(now) {
   const b = players.map((p, i) => (G.slots[i].k === 'human' && G.slots[i].peer !== Net.myPeer ? 0 : [r2(p.x), r2(p.z)]));
   const sh = G.shot;
   return {
-    v: 1, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff,
-    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '']),
+    v: 1, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff, pts: G.pts || 0, tr: G.tour ? [G.tour.id, G.tour.r, G.tour.m] : 0,
+    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '', s.tu || '']),
     ph: G.phase, sc: [G.score.p[0], G.score.p[1], G.score.g[0], G.score.g[1], G.score.tb ? 1 : 0], srv: G.srv, f: G.faults, seq: G.seq, rid: G.rid, pa: r3(G.phaseAt),
     shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, sd: sh.sd, by: sh.by, kind: sh.kind, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
     m: G.msg, w: G.winner, b,
@@ -1275,8 +1466,9 @@ function applyHost(h) {
   }
   const mode = h.mode === '2v2' ? '2v2' : '1v1';
   if (!G || G.mode !== mode) G = newMatchState(mode, 4, 1);
-  G.len = clamp(h.len | 0, 1, 9); G.diff = clamp(h.diff | 0, 0, 2);
-  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '' }));
+  G.len = clamp(h.len | 0, 1, 9); G.diff = clamp(h.diff | 0, 0, 2); G.pts = clamp(h.pts | 0, 0, 64);
+  if (Array.isArray(h.tr) && Net.tour && h.tr[0] === Net.tour.id) G.tour = Net.tour;
+  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '', tu: typeof s[4] === 'string' ? s[4] : '' }));
   const prevPhase = G.phase;
   G.phase = ['lobby', 'serve', 'rally', 'point', 'over'].includes(h.ph) ? h.ph : 'lobby';
   if (Array.isArray(h.sc)) G.score = { p: [h.sc[0] | 0, h.sc[1] | 0], g: [h.sc[2] | 0, h.sc[3] | 0], tb: !!h.sc[4] };
@@ -1327,6 +1519,7 @@ function sendClient(force) {
   Net.lastSend = t;
   const p = mySlot >= 0 && players[mySlot];
   const c = { n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()), r: prog.racket };
+  if (account.user) c.tu = account.user.id;
   if (p) { c.x = r2(p.x); c.z = r2(p.z); }
   if (Net.myHit && G && Net.myHit.s > G.seq - 1) {
     const h = Net.myHit;
@@ -1344,19 +1537,20 @@ function sendHost(now, force) {
 }
 
 // ---------------------------------------------------------------- UI
-const screens = ['locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news'];
+const screens = ['locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news', 'nameGate', 'tours', 'tcreate', 'tour'];
 let settingsFrom = 'menu';
 function show(id) {
+  if (id === 'menu' && nameGate.required) { openNameGate(true); return false; }   // a name comes before anything else
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   const game = id === null || id === 'pause' || (id === 'settings' && inGame);
   $('hud').classList.toggle('hidden', !inGame);
   $('touch').classList.toggle('hidden', !inGame || id !== null);
   sound.setMode(inGame && (id === null || id === 'pause' || id === 'settings') ? 'game' : 'menu');
   if (id === 'online') renderRoomList();
-  if (id === 'menu') renderRkChip();
+  if (id === 'menu') { renderRkChip(); renderNameChip(); }
   return game;
 }
-function myName() { return cleanName(S.name || $('nameIn').value, 'Игрок'); }
+function myName() { return cleanName(account.name || S.name, 'Игрок'); }
 function setStatus(where, text, err) { const el = $(where === 'online' ? 'onlineStatus' : where === 'lobby' ? 'lobbyStatus' : 'resStatus'); el.textContent = text; el.classList.toggle('err', !!err); }
 function toastMenu(msg) { show('menu'); setTimeout(() => alertLike(msg), 30); }
 function alertLike(msg) { const t = $('toast'); t.textContent = ''; const el = document.createElement('div'); el.className = 'glass'; el.style.cssText = 'display:inline-block;padding:10px 16px;border-radius:14px;font-weight:700;pointer-events:none;position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:50'; el.textContent = msg; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -1429,11 +1623,11 @@ function hud(now) {
   } else for (const t of [0, 1]) {
     const names = teamSlots(t).map((s) => G.slots[s].n).join(' / ');
     setText('tn' + t, names || TEAM_NAMES[t]);
-    setText('g' + t, sc.g[t]);
-    setText('p' + t, sc.tb ? sc.p[t] : PTS[sc.p[t]] || '0');
+    setText('g' + t, G.pts ? '' : sc.g[t]);
+    setText('p' + t, G.pts || sc.tb ? sc.p[t] : PTS[sc.p[t]] || '0');
     $('sv' + t).classList.toggle('on', slotTeam(G.srv) === t);
   }
-  const badge = sc.tb ? 'ТАЙ-БРЕЙК' : sc.p[0] === 3 && sc.p[1] === 3 ? 'PUNTO DE ORO' : '';
+  const badge = G.pts ? (G.practice ? '' : 'ДО ' + G.pts + ' · ОСТАЛОСЬ ' + Math.max(0, G.pts - sc.p[0] - sc.p[1])) : sc.tb ? 'ТАЙ-БРЕЙК' : sc.p[0] === 3 && sc.p[1] === 3 ? 'PUNTO DE ORO' : '';
   if (badge) setText('oro', badge);
   $('oro').classList.toggle('hidden', !badge);
   const arc = $('meterArc'); arc.setAttribute('stroke-dashoffset', String(276.5 * (1 - fuego)));
@@ -1452,10 +1646,11 @@ function hud(now) {
 let lastLobbyRender = '';
 function renderLobby() {
   if (!G) return;
-  const key = JSON.stringify([G.slots, mySlot, isHost, G.len, Net.code, G.mode]);
+  const key = JSON.stringify([G.slots, mySlot, isHost, G.len, Net.code, G.mode, !!G.tour]);
   if (key === lastLobbyRender) return;
   lastLobbyRender = key;
-  $('lobbyCode').textContent = Net.code || '----';
+  const T = G.tour;
+  $('lobbyCode').textContent = T ? 'ТУРНИР' : Net.code || '----';
   const teams = $('teams'); teams.textContent = '';
   for (const t of [0, 1]) {
     const col = document.createElement('div'); col.className = 'team-col';
@@ -1472,15 +1667,29 @@ function renderLobby() {
         if (s === mySlot) { const c = document.createElement('span'); c.className = 'chip me'; c.textContent = 'ТЫ'; card.appendChild(c); }
         else { const c = document.createElement('span'); c.className = 'chip'; c.textContent = slot.peer === (isHost ? Net.myPeer : Net.hostPeer) ? 'ХОСТ' : 'ИГРОК'; card.appendChild(c); }
       } else {
-        const c = document.createElement('span'); c.className = 'chip'; c.textContent = 'БОТ'; card.appendChild(c);
-        const b = document.createElement('button'); b.className = 'sit'; b.textContent = 'Сесть';
-        b.addEventListener('click', () => sitAt(s)); card.appendChild(b);
+        if (T) {
+          const n = document.createElement('div'); n.className = 'nm'; n.textContent = slot.n;
+          const c = document.createElement('span'); c.className = 'chip'; c.textContent = T.bots[s] ? 'БОТ' : 'ЖДЁМ · ИНАЧЕ БОТ';
+          card.append(n, c);
+        } else {
+          const c = document.createElement('span'); c.className = 'chip'; c.textContent = 'БОТ'; card.appendChild(c);
+          const b = document.createElement('button'); b.className = 'sit'; b.textContent = 'Сесть';
+          b.addEventListener('click', () => sitAt(s)); card.appendChild(b);
+        }
       }
       col.appendChild(card);
     }
     teams.appendChild(col);
   }
   const humans = G.slots.filter((s) => s.k === 'human').length;
+  if (T) {
+    const waiting = T.bots.filter((b, i) => !b && G.slots[i].k !== 'human').length;
+    $('lobbySub').textContent = T.name + ' · раунд ' + (T.r + 1) + ' · до ' + T.pts + ' очков';
+    $('startBtn').classList.toggle('hidden', !isHost);
+    $('shareBtn').classList.add('hidden'); $('lobbyLen').classList.add('hidden');
+    setStatus('lobby', waiting ? (isHost ? 'Ждём игроков: ' + waiting + '. Можно начать сразу — за них сыграют боты' : 'Ждём игроков: ' + waiting) : 'Все на месте — начинаем!');
+    return;
+  }
   $('lobbySub').textContent = isHost ? `Позови друзей — пусть введут код · ${humans}/${nSlots()} · ${G.mode === '2v2' ? '2 на 2' : '1 на 1'}` : 'Ждём, пока хост начнёт матч';
   $('startBtn').classList.toggle('hidden', !isHost);
   $('shareBtn').classList.toggle('hidden', !Net.code);
@@ -1524,7 +1733,7 @@ function matchIntro() {
   scene.intro(2.6); introUntil = localNow() + 2.6;
   if (isHost && G) G.phaseAt = hostNow() + 1.6;
   const names = [0, 1].map((t) => teamSlots(t).map((s) => G.slots[s].n).join(' / '));
-  if (!G.practice) toast(names[0] + '  —  ' + names[1], 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
+  if (!G.practice) toast(names[0] + '  —  ' + names[1], G.pts ? (G.tour ? 'турнир · ' : '') + 'до ' + G.pts + ' очков · подача каждые 4 очка' : 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
   else toast('ТРЕНИРОВКА', 'пушка подаёт — отбивай', 'cyan');
 }
 
@@ -1605,6 +1814,146 @@ function exitToMenu() {
   scene.setBall([0, 0, 0], false); scene.setLanding(null); scene.setTiming(null);
   show('menu');
   updater.resume();
+}
+
+// ---------------------------------------------------------------- player name
+// The first time (or when the server says the old name is taken) the player picks a unique name. Typing is checked
+// live: shape and profanity on the device, availability on the server. The owner's name asks for the owner key.
+const nameGate = { required: false, seq: 0, timer: 0, lastErr: '', ok: false, from: 'menu' };
+function renderNameChip() {
+  const n = account.name;
+  $('nameLbl').textContent = n || 'Выбери имя';
+  $('nameSub').textContent = account.owner ? 'Владелец игры' : account.state === 'ok' ? 'Твоё имя в игре · сменить' : account.state === 'offline' ? 'Нет связи с сервером' : 'Нажми, чтобы выбрать';
+  $('nameBtn').classList.toggle('owner', account.owner);
+}
+function openNameGate(required) {
+  nameGate.required = !!required;
+  nameGate.from = $('menu').classList.contains('hidden') ? 'settings' : 'menu';
+  $('ngBack').classList.toggle('hidden', nameGate.required);
+  $('ngTitle').textContent = account.name && !nameGate.required ? 'СМЕНИТЬ ИМЯ' : 'КАК ТЕБЯ ЗОВУТ?';
+  $('ngNote').textContent = nameGate.required && account.name
+    ? 'Имя «' + account.name + '» уже занято другим игроком или не подходит. Выбери другое — оно будет только твоим.'
+    : 'Это имя увидят соперники онлайн и в турнирах. Оно только твоё: второго игрока с таким именем не будет.';
+  const keep = account.name && (!PFNames.check(account.name) || PFNames.key(account.name) === PFNames.ownerKey);
+  $('ngIn').value = nameGate.required && !keep ? '' : account.name || '';
+  $('ngKey').value = '';
+  $('ngOwner').classList.add('hidden');
+  $('ngSkip').classList.add('hidden');
+  show('nameGate');
+  ngValidate();
+  tgStop(); tgRender();
+  setTimeout(() => { try { $('ngIn').focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 350);
+}
+function ngState(text, cls) { const e = $('ngState'); e.textContent = text; e.className = 'ng-state' + (cls ? ' ' + cls : ''); }
+function ngValidate() {
+  const v = $('ngIn').value, seq = ++nameGate.seq;
+  clearTimeout(nameGate.timer);
+  nameGate.ok = false; $('ngOk').disabled = true;
+  const clean = PFNames.clean(v);
+  if (!clean) { ngState(''); $('ngOwner').classList.add('hidden'); return; }
+  if (account.name && PFNames.key(clean) === PFNames.key(account.name) && account.state === 'ok') { ngState('Это твоё текущее имя', 'ok'); nameGate.ok = true; $('ngOk').disabled = false; return; }
+  const local = PFNames.check(clean);
+  const ownerName = PFNames.key(clean) === PFNames.ownerKey;
+  $('ngOwner').classList.toggle('hidden', !ownerName);
+  if (local && !(local === 'reserved' && ownerName)) { ngState(account.msg(local), 'err'); return; }
+  if (ownerName) { ngState('Имя владельца — нужен ключ', ''); nameGate.ok = true; $('ngOk').disabled = false; return; }
+  ngState('Проверяю…');
+  nameGate.timer = setTimeout(async () => {
+    const err = await account.check(clean);
+    if (seq !== nameGate.seq) return;
+    if (!err) { ngState('Свободно ✓', 'ok'); nameGate.ok = true; $('ngOk').disabled = false; }
+    else if (err === 'offline') { ngState('Нет связи с сервером — проверю при сохранении', ''); nameGate.ok = true; $('ngOk').disabled = false; }
+    else ngState(account.msg(err), 'err');
+  }, 280);
+}
+async function ngSubmit() {
+  if (!nameGate.ok) return;
+  const name = PFNames.clean($('ngIn').value), okey = PFNames.key(name) === PFNames.ownerKey ? $('ngKey').value.trim() : '';
+  if (account.name && PFNames.key(name) === PFNames.key(account.name) && account.state === 'ok' && !okey) { ngDone(); return; }
+  $('ngOk').disabled = true; ngState('Сохраняю…');
+  const err = await account.claim(name, okey);
+  $('ngOk').disabled = false;
+  if (!err) { S.name = account.name; ngDone(); return; }
+  ngState(account.msg(err), 'err');
+  if (err === 'owner') { $('ngOwner').classList.remove('hidden'); $('ngKey').focus(); }
+  if (err === 'offline' && nameGate.required) $('ngSkip').classList.remove('hidden');
+}
+function ngDone() {
+  const was = nameGate.required;
+  nameGate.required = false;
+  renderNameChip();
+  show(was ? 'menu' : nameGate.from);
+  if (was) alertLike('Привет, ' + account.name + '!');
+}
+// ---- Telegram: link this account, or sign in on a new device, with a one-time code confirmed in the bot ----
+const tgUI = { info: null, flow: null, timer: 0 };
+function tgStop() { clearTimeout(tgUI.timer); tgUI.flow = null; $('tgCode').classList.add('hidden'); }
+async function tgRender() {
+  if (!tgUI.info) tgUI.info = await account.tgInfo();
+  const box = $('tgBox');
+  if (!tgUI.info || !tgUI.info.enabled) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const u = account.user, linked = u && u.tg;
+  const btn = $('tgAct');
+  btn.classList.toggle('warn', !!linked);
+  if (!u || account.state !== 'ok') {
+    $('tgTitle').textContent = 'Уже играл?'; $('tgSub').textContent = 'Войди через Telegram — вернём твоё имя'; btn.textContent = 'Войти';
+  } else if (linked) {
+    $('tgTitle').textContent = 'Telegram: ' + u.tg; $('tgSub').textContent = 'Вход с любого телефона через бота'; btn.textContent = 'Отвязать';
+  } else {
+    $('tgTitle').textContent = 'Привяжи Telegram'; $('tgSub').textContent = 'Чтобы войти в свой аккаунт с другого телефона'; btn.textContent = 'Привязать';
+  }
+}
+async function tgAction() {
+  if (tgUI.flow) { tgStop(); tgRender(); return; }
+  const u = account.user;
+  if (u && account.state === 'ok' && u.tg) {
+    if (!confirm('Отвязать Telegram от «' + u.name + '»?')) return;
+    const r = await account.tgUnlink(); if (r.user) account.apply({ user: r.user }); tgRender(); return;
+  }
+  const login = !(u && account.state === 'ok');
+  const r = login ? await account.tgLogin() : await account.tgLink();
+  if (!r.code) { ngState(account.msg(r.err || 'offline'), 'err'); return; }
+  tgUI.flow = { code: r.code, key: r.key, login, until: Date.now() + (r.ttl || 600) * 1000 };
+  $('tgOpen').href = r.url || 'https://t.me/' + r.bot;
+  const how = $('tgHow'); how.textContent = '';
+  const b1 = document.createElement('b'); b1.textContent = '@' + r.bot;
+  const b2 = document.createElement('b'); b2.className = 'tg-num'; b2.textContent = r.code;
+  how.append('Нажми «Старт» в боте ', b1, '. Или отправь ему код ', b2, ' — он действует 10 минут.');
+  $('tgCode').classList.remove('hidden');
+  $('tgAct').textContent = 'Отмена';
+  $('tgSub').textContent = login ? 'Ждём подтверждения в Telegram…' : 'Ждём, когда ты нажмёшь «Старт» в боте…';
+  const poll = async () => {
+    const f = tgUI.flow; if (!f) return;
+    if (Date.now() > f.until || $('nameGate').classList.contains('hidden')) { tgStop(); tgRender(); return; }
+    const p = await account.tgPoll(f.code, f.key);
+    if (tgUI.flow !== f) return;
+    if (p.status === 'ok' && p.user) { tgStop(); account.apply(p); S.name = account.name; ngDone(); alertLike('Вход через Telegram: ' + account.name); return; }
+    if (p.status === 'linked') { tgStop(); await account.refresh(); tgRender(); ngState('Telegram привязан ✓', 'ok'); return; }
+    if (p.status === 'none') { tgStop(); tgRender(); ngState(f.login ? 'К этому Telegram не привязан аккаунт. Выбери имя, а потом привяжи Telegram' : 'Не получилось — попробуй ещё раз', 'err'); return; }
+    if (p.status === 'taken') { tgStop(); tgRender(); ngState('Этот Telegram уже привязан к другому игроку', 'err'); return; }
+    if (p.status === 'expired') { tgStop(); tgRender(); ngState('Код устарел — получи новый', 'err'); return; }
+    tgUI.timer = setTimeout(poll, 2000);
+  };
+  tgUI.timer = setTimeout(poll, 2500);
+}
+function setupNameGate() {
+  $('nameBtn').addEventListener('click', () => openNameGate(false));
+  $('ngIn').addEventListener('input', ngValidate);
+  $('ngIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') ngSubmit(); });
+  $('ngKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') ngSubmit(); });
+  $('ngOk').addEventListener('click', ngSubmit);
+  $('tgAct').addEventListener('click', tgAction);
+  $('ngBack').addEventListener('click', () => show(nameGate.from));
+  $('ngSkip').addEventListener('click', () => { nameGate.required = false; if (!account.name) S.name = 'Игрок'; show('menu'); });
+  account.onChange(renderNameChip);
+  renderNameChip();
+}
+// Sign in once the game is on screen; ask for a name when there is none (or the old one is taken)
+async function startAccount() {
+  const st = await account.init();
+  S.name = account.name || S.name;
+  if (st === 'need') { if (inGame) nameGate.required = true; else openNameGate(true); }
 }
 
 // ---------------------------------------------------------------- release updates & what's new
@@ -1721,12 +2070,13 @@ function awardMatchXP() {
 }
 
 function showResults() {
-  const w = G.winner, mine = mySlot >= 0 && w === myTeam();
+  const w = G.winner, mine = mySlot >= 0 && w === myTeam(), draw = w === 2;
   awardMatchXP();
-  $('resTitle').textContent = mySlot < 0 ? 'ПОБЕДА: ' + TEAM_NAMES[w] : mine ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ';
-  $('resTitle').classList.toggle('fuego-text', mySlot < 0 || mine);
-  $('resTitle').style.color = mine || mySlot < 0 ? '' : 'var(--cyan)';
-  const a = G.score.g[myTeam()], b = G.score.g[1 - myTeam()];
+  $('resTitle').textContent = draw ? 'НИЧЬЯ' : mySlot < 0 ? 'ПОБЕДА: ' + TEAM_NAMES[w] : mine ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ';
+  $('resTitle').classList.toggle('fuego-text', !draw && (mySlot < 0 || mine));
+  $('resTitle').style.color = draw ? 'var(--gold)' : mine || mySlot < 0 ? '' : 'var(--cyan)';
+  const sv = G.pts ? G.score.p : G.score.g;
+  const a = sv[myTeam()], b = sv[1 - myTeam()];
   const sc = $('resScore'); sc.textContent = '';
   const dash = document.createElement('span'); dash.className = 'dash'; dash.textContent = '–';
   sc.append(String(a), dash, String(b));
@@ -1737,8 +2087,10 @@ function showResults() {
     ['Самый быстрый удар', (st0.maxKmh || 0) + ' км/ч'], ['Самая быстрая подача', (st0.serveKmh || 0) + ' км/ч'], ['Эйсы', st0.aces || 0],
     ['Лучший розыгрыш', st0.maxRally + ' ударов'], ['Бахады', st0.bajadas || 0], ['Серия PERFECT', st0.bestStreak || 0], ['Любимый удар', fav ? SHOT_RU[fav[0]] || fav[0] : '—'], ['Por 3', st0.por3]];
   for (const [k, v] of rows) { const r = document.createElement('div'); r.className = 'stat'; const s1 = document.createElement('span'); s1.textContent = k; const s2 = document.createElement('span'); s2.textContent = v; r.append(s1, s2); st.appendChild(r); }
-  $('rematchBtn').classList.toggle('hidden', online && !isHost);
-  setStatus('res', online && !isHost ? 'Реванш запускает хост' : '');
+  $('rematchBtn').classList.toggle('hidden', (online && !isHost) || !!G.tour);
+  $('toTourBtn').classList.toggle('hidden', !G.tour);
+  setStatus('res', G.tour ? (mySlot >= 0 ? '+' + a + ' ' + (a % 10 === 1 && a % 100 !== 11 ? 'очко' : a % 10 >= 2 && a % 10 <= 4 && (a % 100 < 12 || a % 100 > 14) ? 'очка' : 'очков') + ' в таблицу турнира' : 'Результат записан в турнир') : online && !isHost ? 'Реванш запускает хост' : '');
+  if (G.tour) reportTourResult();
   show('results');
 }
 
@@ -1953,6 +2305,12 @@ function frame() {
 function processLobbyHost() {
   const t = localNow();
   if (t - (Net.lastLobbyTick || 0) > 0.1) { Net.lastLobbyTick = t; hostSeats(); sendHost(hostNow(), true); }
+  if (G && G.tour && G.phase === 'lobby') {
+    const all = G.tour.bots.every((b, i) => b || G.slots[i].k === 'human');
+    if (!all) Net.autoAt = 0;
+    else if (!Net.autoAt) Net.autoAt = t + 2.5;
+    else if (t > Net.autoAt) { Net.autoAt = 0; hostStart(); }
+  }
 }
 
 // ---------------------------------------------------------------- boot
@@ -1960,8 +2318,8 @@ function boot() {
   try { scene = createScene($('c'), { quality: S.gfx }); } catch (e) {
     $('loading').textContent = 'WebGL недоступен на этом устройстве.'; return;
   }
-  $('nameIn').value = S.name;
-  $('nameIn').addEventListener('input', () => { S.name = $('nameIn').value; store.set('name', S.name); });
+  setupNameGate();
+  initTours({ show, play: playTourMatch, alert: alertLike });
   seg('modeSeg', S.mode, (v) => { S.mode = v; store.set('mode', v); const om = $('onlineMode'); if (om) om.textContent = v === '2v2' ? '2 на 2' : '1 на 1'; });
   if ($('onlineMode')) $('onlineMode').textContent = S.mode === '2v2' ? '2 на 2' : '1 на 1';
   seg('diffSeg', S.diff, (v) => { S.diff = +v; store.set('diff', +v); });
@@ -2000,16 +2358,23 @@ function boot() {
   $('setBack').addEventListener('click', closeSettings);
   $('setDone').addEventListener('click', closeSettings);
   $('tutReset').addEventListener('click', () => { S.tut = false; store.set('tut1', false); $('tutReset').textContent = 'Обучение покажем в следующем матче'; });
-  const fsLbl = () => { const b = $('fsBtn'); if (b) b.querySelector('span').textContent = document.fullscreenElement ? 'Выйти из полноэкранного' : 'Во весь экран'; };
-  if (!document.documentElement.requestFullscreen) $('fsBtn').classList.add('hidden');
+  // full screen in a browser tab: the API where there is one, instructions on iPhone; nothing to do when installed
+  initFullscreen();
+  const fsLbl = () => {
+    const st = fullscreenState();
+    $('fsBtn').classList.toggle('hidden', st.standalone || (!st.api && !st.ios));
+    $('fsBtn').querySelector('span').textContent = st.on ? 'Выйти из полноэкранного' : st.api ? 'Во весь экран' : 'Как играть во весь экран';
+  };
+  fsLbl();
   $('fsBtn').addEventListener('click', async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });   // the screen may rotate freely
-    } catch (e) { /* ignore */ }
-    fsLbl();
+    const st = fullscreenState();
+    if (st.on) await exitFullscreen(); else if (st.api) await requestFullscreen(); else showFullscreenHelp();
+    setTimeout(fsLbl, 300);
   });
   document.addEventListener('fullscreenchange', fsLbl);
+  document.addEventListener('webkitfullscreenchange', fsLbl);
+  // a match starts with a tap: on phones and tablets that tap also takes the whole screen
+  document.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('#playBots,#playPractice,#startBtn,#createRoom,#joinBtn,#rematchBtn,.tplay')) wantFullscreen(); }, { capture: true });
   document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => show('menu')));
   $('createRoom').addEventListener('click', createRoom);
   $('joinBtn').addEventListener('click', () => joinRoom($('codeIn').value));
@@ -2021,11 +2386,12 @@ function boot() {
       await navigator.clipboard.writeText(url); setStatus('lobby', 'Ссылка скопирована: ' + url);
     } catch (e) { setStatus('lobby', url); }
   });
-  $('lobbyBack').addEventListener('click', () => { leaveOnline(); G = null; show('online'); });
+  $('lobbyBack').addEventListener('click', () => { if (Net.tour) { leaveTour(); return; } leaveOnline(); G = null; show('online'); });
   $('startBtn').addEventListener('click', () => { if (G) G.len = S.len; hostStart(); });
   $('pauseBtn').addEventListener('click', togglePause);
   $('resumeBtn').addEventListener('click', togglePause);
-  $('quitBtn').addEventListener('click', () => { const wasOnline = online; if (online) leaveOnline(); exitToMenu(); if (wasOnline) show('online'); });
+  $('quitBtn').addEventListener('click', () => { if (Net.tour) { leaveTour(); return; } const wasOnline = online; if (online) leaveOnline(); exitToMenu(); if (wasOnline) show('online'); });
+  $('toTourBtn').addEventListener('click', () => leaveTour());
   $('rematchBtn').addEventListener('click', () => {
     if (online && isHost) { hostStart(); }
     else if (!online) startOffline();
@@ -2041,8 +2407,9 @@ function boot() {
   $('setVer').textContent = updater.version ? 'Версия ' + updater.version : '';
   if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');
-  const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); updater.ready(); };
+  const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); updater.ready(); startAccount(); };
   const warm = () => { if (lt) lt.textContent = 'Готовлю корт…'; return new Promise((res) => requestAnimationFrame(() => { try { scene.prewarm(); } catch (e) { console.warn('prewarm', e); } res(); })); };
+  setupInvites();
   // an update that is about to replace this page must not start loading the old game's models
   updater.early();   // normally already running from the page's first script; a no-op then
   Promise.race([updater.gate, new Promise((r) => setTimeout(r, 20000))]).then(loadGame);

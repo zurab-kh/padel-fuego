@@ -27,7 +27,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
     const p = url.pathname;
-    if (p === '/asset-manifest.json' || p === '/sw.js' || p === '/healthz' || p.startsWith('/ws')) return;
+    if (p === '/asset-manifest.json' || p === '/sw.js' || p === '/healthz' || p.startsWith('/ws') || p.startsWith('/api/')) return;
     if (url.searchParams.has('pfu')) return;   // the updater downloading a new release: always the network, never the installed copy
     e.respondWith((async () => {
       const v = await readCurrent();

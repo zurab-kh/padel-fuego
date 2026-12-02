@@ -225,10 +225,11 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 [data-lay=land] #menu .tag{text-align:left;margin:0 0 0 4px;font-size:12.5px}
 [data-lay=land] #menu .links{order:0;justify-content:flex-start;flex-wrap:nowrap;gap:12px;margin:6px 0 0}
 [data-lay=land] #menu .card{padding:10px;gap:8px}
-[data-lay=land] #menu .name-input{padding:9px 14px 9px 40px}
 [data-lay=land] #menu .card .seg button{min-height:40px;padding:6px 4px}
 [data-lay=land] #menu #playBots{height:52px}
 [data-lay=land] #menu .row.two .btn{height:46px;font-size:15px}
+[data-lay=land] #menu .row.three .btn{height:46px;font-size:13px}
+[data-lay=land] #menu .name-chip{min-height:44px;padding:4px 12px}
 [data-lay=land] #pause .screen-inner{max-width:640px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-content:center}
 [data-lay=land] #pause .screen-inner>.h1,[data-lay=land] #pause #pauseNote{grid-column:1 / -1;text-align:center}
 [data-lay=land] #pause .h1{font-size:44px!important}
@@ -259,6 +260,118 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #hud .glass{background:rgba(11,17,40,.8)}
 #toast .small.glass{background:rgba(11,17,40,.82)}
 #hud{contain:layout style}
+/* Browser full screen: iPhone Safari collapses its bars when the page scrolls, so in landscape the page may scroll
+   (everything on screen is position:fixed and does not move); a hint asks for the swipe */
+html.ios-scroll,html.ios-scroll body{overflow-y:auto;height:auto;touch-action:pan-y}
+html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120px)}
+.screen{overscroll-behavior:contain}
+#fsHint{position:fixed;inset:0;z-index:95;display:none;align-items:center;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.78);touch-action:pan-y}
+#fsHint.on{display:flex}
+#fsHint .fs-card{max-width:420px;border-radius:24px;padding:18px 20px;background:rgba(18,28,60,.92);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+#fsHint b{font-family:'Bebas Neue',Impact,sans-serif;font-size:34px;letter-spacing:.02em;line-height:1}
+#fsHint p{margin:0;font-size:14px;line-height:1.45;color:#d3dcf5;text-wrap:pretty}
+#fsHint .fs-tip{font-size:12.5px;color:var(--muted)}
+#fsHint .fs-tip span{color:var(--text);font-weight:700;white-space:nowrap}
+#fsHint .fs-hand{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(34,211,255,.14);color:var(--cyan);animation:fsUp 1.3s cubic-bezier(.3,.7,.2,1) infinite}
+#fsHint .fs-hand svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#fsHint .fs-skip{margin-top:4px;min-height:44px;padding:8px 18px;border-radius:12px;font-weight:700;font-size:14px;color:var(--muted);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+@keyframes fsUp{0%{transform:translateY(16px);opacity:0}30%{opacity:1}100%{transform:translateY(-16px);opacity:0}}
+@media (prefers-reduced-motion: reduce){#fsHint .fs-hand{animation:none}}
+/* Names & tournaments */
+.pf-sheet{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.8);animation:blockIn .25s both}
+.pf-card{width:min(100%,380px);border-radius:24px;padding:20px;background:rgba(18,28,60,.95);border:1px solid var(--line);display:flex;flex-direction:column;gap:12px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.pf-kick{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--orange)}
+.pf-big{font-size:64px;line-height:.9;letter-spacing:.08em;background:var(--fuego);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.pf-card p{margin:0 0 4px;font-size:14px;line-height:1.5;color:#d3dcf5;text-wrap:pretty}
+.pf-card .btn{height:50px;font-size:16px}
+.tg-box{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:16px;background:rgba(42,171,238,.08);box-shadow:inset 0 0 0 1px rgba(42,171,238,.32)}
+.tg-row{display:flex;align-items:center;gap:12px}
+.tg-ic{width:38px;height:38px;border-radius:50%;background:#2AABEE;display:flex;align-items:center;justify-content:center;flex:none}
+.tg-ic svg{width:22px;height:22px;fill:#fff}
+.tg-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.tg-txt b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tg-txt small{font-size:12.5px;color:var(--muted);line-height:1.35}
+.tg-code{display:flex;flex-direction:column;gap:8px}
+.tg-code .btn{height:48px;font-size:15px;text-decoration:none;color:#7fd3ff;box-shadow:inset 0 0 0 1px rgba(42,171,238,.6)}
+.tg-num{font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:.12em;color:var(--text)}
+.name-chip{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:6px 14px 6px 12px;border-radius:12px;background:rgba(14,21,48,.85);box-shadow:inset 0 0 0 1px rgba(140,155,196,.3);text-align:left}
+.name-chip>svg.i{width:20px;height:20px;color:var(--muted);flex:none}
+.name-chip .nc-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.name-chip b{font-size:16px;line-height:1.15;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.name-chip small{font-size:12px;color:var(--muted)}
+.name-chip.owner small{color:var(--gold)}
+.row.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.row.three .btn{font-size:14px;letter-spacing:.02em;padding:0 2px}
+#nameGate .name-input{font-size:18px;padding-top:14px;padding-bottom:14px}
+.ng-state{min-height:20px;font-size:14px;font-weight:500;color:var(--muted);margin-top:-6px}
+.ng-state.ok{color:var(--good)}
+.ng-state.err{color:var(--bad)}
+.ng-owner{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:16px;background:rgba(255,210,63,.07);box-shadow:inset 0 0 0 1px rgba(255,210,63,.3)}
+.ng-owner .lbl{color:var(--gold)}
+.ng-owner input{letter-spacing:.08em;text-transform:uppercase}
+.ng-skip{align-self:center}
+.tlist{display:flex;flex-direction:column;gap:10px}
+.tcard{border-radius:18px;padding:13px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;text-align:left;width:100%}
+.tcard .tn{font-weight:700;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tcard .tm{grid-column:1;font-size:12.5px;color:var(--muted)}
+.tcard .chip{grid-column:2;grid-row:1 / span 2}
+.chip.st-open{background:rgba(61,255,162,.14);color:var(--good)}
+.chip.st-live{background:rgba(255,122,26,.18);color:var(--orange)}
+.chip.st-done{background:rgba(255,255,255,.08);color:var(--muted)}
+.trules{gap:8px}
+.trules p{margin:0;font-size:13px;line-height:1.5;color:#cfd8f3;text-wrap:pretty}
+.trules b{color:var(--text)}
+#tour .h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:34px}
+.tbox{border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.tbox .t1{font-weight:700;font-size:15px}
+.tbox .t2{font-size:13px;color:var(--muted);line-height:1.45}
+.mymatch{box-shadow:0 0 0 1px rgba(255,122,26,.5),0 10px 40px rgba(255,45,138,.14)}
+.mymatch .vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;font-weight:700;font-size:15px}
+.mymatch .vs span{overflow:hidden;text-overflow:ellipsis}
+.mymatch .vs .x{font-family:'Bebas Neue',sans-serif;font-size:22px;color:var(--muted)}
+.mymatch .vs .r{text-align:right}
+.tbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tbtns .btn{height:48px;font-size:14px}
+.ttable{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.ttable td,.ttable th{padding:9px 4px;border-bottom:1px solid rgba(255,255,255,.07)}
+.ttable th{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:700;text-align:right;padding-top:2px}
+.ttable th.l{text-align:left}
+.ttable .rk{width:30px;font-family:'Bebas Neue',sans-serif;font-size:21px;color:var(--muted);text-align:center}
+.ttable tr.p1 .rk{color:var(--gold)}
+.ttable tr.p2 .rk{color:#d7e0f7}
+.ttable tr.p3 .rk{color:#e3965c}
+.ttable .nm{font-weight:700;font-size:14px;max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ttable tr.me .nm{color:var(--cyan)}
+.ttable .pts{font-weight:900;font-size:17px;text-align:right;padding-left:10px}
+.ttable .wdl{color:var(--muted);text-align:right;font-size:12.5px;white-space:nowrap;padding-left:10px}
+.tround{display:flex;flex-direction:column;gap:6px}
+.tround h4{margin:8px 2px 0;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between}
+.tround h4.cur{color:var(--orange)}
+.tmatch{display:grid;grid-template-columns:minmax(0,1fr) 70px minmax(0,1fr);align-items:center;gap:6px;padding:9px 10px;border-radius:14px;background:rgba(14,21,48,.62);font-size:13px}
+.tmatch .ta{text-align:right}
+.tmatch .ta,.tmatch .tb{line-height:1.3;overflow:hidden}
+.tmatch .ta div,.tmatch .tb div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tmatch .me{color:var(--cyan);font-weight:700}
+.tmatch .sc{font-family:'Bebas Neue',sans-serif;font-size:24px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text)}
+.tmatch .sc.wait{font-size:13px;font-family:inherit;color:var(--muted)}
+.tmatch .win{color:var(--text);font-weight:700}
+.tmatch .lose{color:var(--muted)}
+.tmatch.mine{box-shadow:inset 0 0 0 1px rgba(34,211,255,.4)}
+.tmatch .edit{grid-column:1 / -1;display:flex;gap:8px;justify-content:center;align-items:center;margin-top:4px}
+.tmatch .edit input{width:64px;text-align:center;padding:8px;font-size:18px}
+.tmatch .edit button,.mini{min-height:38px;padding:6px 12px;border-radius:10px;font-size:12px;font-weight:700;text-transform:uppercase;background:rgba(34,211,255,.16);color:var(--cyan)}
+.mini.warn{background:rgba(255,77,94,.14);color:var(--bad)}
+.mini.gold{background:rgba(255,210,63,.14);color:var(--gold)}
+.tbye{font-size:12px;color:var(--muted);padding:0 4px}
+.tplayers{display:flex;flex-direction:column;gap:6px}
+.tplayer{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:rgba(14,21,48,.62);font-weight:700;font-size:14px}
+.tplayer span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tplayer .chip{flex:none}
+.tadmin{display:flex;flex-wrap:wrap;gap:8px}
+.tadmin .mini{flex:1 1 auto}
+.tempty{padding:18px 6px;text-align:center;color:var(--muted);font-size:14px}
+[data-lay=land] #tour .screen-inner,[data-lay=land] #tours .screen-inner{max-width:720px}
+[data-lay=land] #tcreate .screen-inner{max-width:640px}
 /* Rackets & progression */
 .rk-chip{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 12px 6px 8px;border-radius:12px;background:rgba(14,21,48,.85);box-shadow:inset 0 0 0 1px rgba(140,155,196,.3);text-align:left}
 .rk-chip canvas{width:30px;height:44px;flex:none}
@@ -443,14 +556,14 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
     <div class="spacer"></div>
     <div class="controls">
       <div class="card glass">
-      <label class="name-field"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><input class="name-input" id="nameIn" maxlength="14" placeholder="Твоё имя" autocomplete="off" aria-label="Имя игрока" enterkeyhint="done"></label>
+      <button class="name-chip" id="nameBtn" aria-label="Сменить имя"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span class="nc-txt"><b id="nameLbl">Игрок</b><small id="nameSub">Твоё имя в игре</small></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
         <button class="rk-chip" id="rkBtn"><canvas id="rkMini" width="44" height="64" aria-hidden="true"></canvas><span class="rk-txt"><b id="rkName">Старт</b><small id="rkLvl">Уровень 1</small><span class="rk-bar" aria-hidden="true"><i id="rkFill"></i></span></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
       <div class="seg" id="modeSeg"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
       <div class="seg small warm" id="diffSeg"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Норм</button><button data-v="2">Про</button></div>
       <div class="seg small" id="lenSeg"><span class="seg-lbl">Сет до</span><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
     </div>
     <button class="btn btn-primary" id="playBots"><span>Играть с ботами</span></button>
-    <div class="row two"><button class="btn btn-secondary" id="playOnline"><span>Онлайн</span></button><button class="btn btn-secondary" id="playPractice"><span>Тренировка</span></button></div>
+    <div class="row three"><button class="btn btn-secondary" id="playOnline"><span>Онлайн</span></button><button class="btn btn-secondary" id="playTours"><span>Турниры</span></button><button class="btn btn-secondary" id="playPractice"><span>Тренировка</span></button></div>
     </div>
   </div>
 </section>
@@ -524,6 +637,10 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
     <h2>Счёт</h2>
     <div class="glass card tip"><p>15 — 30 — 40 — гейм. При 40:40 — <b>punto de oro</b>, решающее очко. Сет — до выбранного числа геймов, но выиграть его нужно с разницей в два гейма: при 4:3 игра продолжается. При равенстве (например, 4:4) играется <b>тай-брейк</b>: очки считаются 1, 2, 3…, побеждает тот, кто первым наберёт 7 с разницей в два очка. В тай-брейке первое очко подаёт одна сторона, дальше подача переходит каждые два очка.</p></div>
 
+    <h2>Турниры</h2>
+    <div class="glass card tip"><p><b>Американо</b>: каждый раунд у тебя новый партнёр. <b>Мексикано</b>: после первого раунда пары собираются по таблице — 1-й и 4-й против 2-го и 3-го. Матч идёт до суммы очков (например, 21: при 13:8 матч окончен), подача переходит каждые 4 очка, а все очки твоей пары записываются тебе. Побеждает тот, у кого больше всего очков за турнир.</p>
+      <p>Открой «Турниры», нажми «Участвовать», а когда турнир начнётся — «Играть матч». Партнёр и соперники заходят в тот же матч; за тех, кого нет, играет бот.</p></div>
+
     <button class="btn btn-primary" id="howOk" style="margin-top:6px"><span>Понятно</span></button>
   </div>
 </section>
@@ -556,6 +673,84 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
   </div>
 </section>
 
+<!-- NAME -->
+<section class="screen hidden" id="nameGate" style="background:radial-gradient(120% 60% at 50% 0%,#1b1440,var(--bg) 70%)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass" id="ngBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew" id="ngTitle">КАК ТЕБЯ ЗОВУТ?</div></div>
+    <p class="note" id="ngNote">Это имя увидят соперники онлайн и в турнирах. Оно только твоё: второго игрока с таким именем не будет.</p>
+    <label class="name-field"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><input class="name-input" id="ngIn" maxlength="16" placeholder="Например, Лола" autocomplete="nickname" autocapitalize="words" spellcheck="false" aria-label="Имя игрока" enterkeyhint="done"></label>
+    <div class="ng-state" id="ngState" aria-live="polite"></div>
+    <div id="ngOwner" class="ng-owner hidden">
+      <div class="lbl">Ключ владельца</div>
+      <input class="name-input" id="ngKey" placeholder="FUEGO-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Ключ владельца" enterkeyhint="done">
+      <div class="note">Ключ вводится один раз на каждом устройстве.</div>
+    </div>
+    <div class="note ng-rules">2–16 символов: буквы одного алфавита, цифры, пробел, точка, дефис. Без мата и оскорблений.</div>
+    <div class="tg-box hidden" id="tgBox">
+      <div class="tg-row">
+        <span class="tg-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21.5 4.2 2.9 11.4c-1 .4-1 1.6.1 1.9l4.6 1.4 1.8 5.6c.2.7 1.1.9 1.6.4l2.6-2.4 4.8 3.5c.6.4 1.4.1 1.6-.6l3.2-15.4c.2-.9-.7-1.6-1.6-1.2zM9.6 14.3l8.2-7.3-6.9 8.6-.3 3.2z"/></svg></span>
+        <div class="tg-txt"><b id="tgTitle">Telegram</b><small id="tgSub"></small></div>
+        <button class="mini" id="tgAct">Привязать</button>
+      </div>
+      <div class="tg-code hidden" id="tgCode">
+        <a class="btn btn-secondary" id="tgOpen" target="_blank" rel="noopener"><span>Открыть Telegram</span></a>
+        <div class="note" id="tgHow"></div>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <button class="btn btn-primary" id="ngOk" disabled><span>Готово</span></button>
+    <button class="linkbtn ng-skip hidden" id="ngSkip">Нет связи — играть с ботами</button>
+  </div>
+</section>
+
+<!-- TOURNAMENTS -->
+<section class="screen hidden" id="tours" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass back" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">ТУРНИРЫ</div><div class="sub" id="toursSub">Американо и Мексикано</div></div></div>
+    <button class="btn btn-primary hidden" id="tNewBtn"><span>Создать турнир</span></button>
+    <div class="tlist" id="tList"></div>
+    <div class="card glass trules">
+      <b>Как играются турниры</b>
+      <p><b>Американо.</b> Каждый раунд — новый партнёр: за турнир ты сыграешь в паре с каждым и против каждого. Матч идёт до заданной суммы очков (например, 21: 13–8 или 11–10), и все очки твоей пары идут тебе в копилку.</p>
+      <p><b>Мексикано.</b> Первый раунд — жеребьёвка, дальше пары собираются по таблице: 1-й и 4-й играют против 2-го и 3-го, 5-й и 8-й — против 6-го и 7-го. Сильные встречаются с сильными, матчи получаются равными.</p>
+      <p>Места — по сумме очков, при равенстве — по победам и разнице. Подача переходит каждые 4 очка. Если игроков не кратно четырём, кто-то по очереди отдыхает и получает средний счёт раунда. Не пришёл на матч — за тебя сыграет бот.</p>
+    </div>
+  </div>
+</section>
+
+<!-- NEW TOURNAMENT -->
+<section class="screen hidden" id="tcreate" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass" id="tcBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">НОВЫЙ ТУРНИР</div></div>
+    <div class="lbl">Название</div>
+    <input class="name-input" id="tcName" maxlength="40" placeholder="Вечерний американо" autocomplete="off" aria-label="Название турнира">
+    <div class="lbl">Формат</div>
+    <div class="seg" id="tcFmt"><button data-v="americano" class="on">Американо</button><button data-v="mexicano">Мексикано</button></div>
+    <div class="note" id="tcFmtNote"></div>
+    <div class="lbl">Матч до суммы очков</div>
+    <div class="seg small" id="tcPts"><button data-v="16">16</button><button data-v="21" class="on">21</button><button data-v="24">24</button><button data-v="32">32</button></div>
+    <div class="lbl">Раунды</div>
+    <div class="seg small" id="tcRounds"></div>
+    <div class="lbl">Ты играешь в турнире?</div>
+    <div class="seg small" id="tcJoin"><button data-v="1" class="on">Играю</button><button data-v="0">Только организую</button></div>
+    <div class="status" id="tcStatus"></div>
+    <div class="spacer"></div>
+    <button class="btn btn-primary" id="tcOk"><span>Создать турнир</span></button>
+  </div>
+</section>
+
+<!-- ONE TOURNAMENT -->
+<section class="screen hidden" id="tour" style="background:var(--bg)">
+  <div class="screen-inner">
+    <div class="head"><button class="iconbtn glass" id="tBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div style="min-width:0"><div class="h1 disp skew" id="tTitle">ТУРНИР</div><div class="sub" id="tSub"></div></div></div>
+    <div id="tTop"></div>
+    <div class="seg small" id="tTabs"><button data-v="table" class="on">Таблица</button><button data-v="rounds">Раунды</button><button data-v="players">Игроки</button></div>
+    <div id="tBody"></div>
+    <div class="status" id="tStatus"></div>
+    <div id="tAdmin" class="tadmin"></div>
+  </div>
+</section>
+
 <!-- RESULTS -->
 <section class="screen hidden" id="results" style="background:radial-gradient(circle at 50% 20%,#1b1440,var(--bg) 70%)">
   <div class="screen-inner">
@@ -566,6 +761,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
     <div class="spacer"></div>
     <div class="status" id="resStatus"></div>
     <button class="btn btn-primary" id="rematchBtn"><span>Реванш</span></button>
+    <button class="btn btn-primary hidden" id="toTourBtn"><span>К турниру</span></button>
     <button class="btn btn-secondary btn-quiet" id="toMenuBtn"><span>В меню</span></button>
   </div>
 </section>

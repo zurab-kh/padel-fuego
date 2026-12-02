@@ -7,3 +7,11 @@ services:
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /healthz
+    envVars:
+      # Postgres connection string (e.g. a free Neon database). Without it names and tournaments live in a file that
+      # Render's free plan wipes on every deploy.
+      - key: DATABASE_URL
+        sync: false
+      # Telegram bot token from @BotFather: account linking and sign-in by code
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
