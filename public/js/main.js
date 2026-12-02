@@ -218,18 +218,29 @@ function resolvePoint(o, now) {
   if (ace && stats && G.srv === mySlot) stats.aces++;
   const reason = o.fault ? 'двойная ошибка' : ace ? 'эйс — подача навылет' : REASONS[o.reason] || '';
   G.faults = 0;
-  const p = G.score.p;
+  const p = G.score.p, g = G.score.g;
+  const passServe = () => { const cur = slotTeam(G.srv); G.tsi[cur] = (G.tsi[cur] + 1) % teamSlots(cur).length; const nt = 1 - cur; G.srv = teamSlots(nt)[G.tsi[nt]]; };
   let gameWon = false;
-  if (p[winner] >= 3) gameWon = true; else p[winner]++;
+  if (G.score.tb) {
+    // tie-break: points 1, 2, 3…; first to 7 with a two-point lead. The first point is served by one side, then
+    // the serve changes every two points.
+    p[winner]++;
+    if (p[winner] >= 7 && p[winner] - p[1 - winner] >= 2) gameWon = true;
+    else if ((p[0] + p[1]) % 2 === 1) passServe();
+  } else if (p[winner] >= 3) gameWon = true; else p[winner]++;
   let kind = o.reason === 'por3' ? 'por3' : 'point';
+  let sub = reason;
   if (gameWon) {
-    G.score.g[winner]++; G.score.p = [0, 0];
-    G.tsi[st] = (G.tsi[st] + 1) % teamSlots(st).length;
-    const nt = 1 - st; G.srv = teamSlots(nt)[G.tsi[nt]];
+    const wasTb = !!G.score.tb;
+    g[winner]++; G.score.p = [0, 0]; G.score.tb = false;
+    if (!wasTb) passServe();
     kind = 'game';
-    if (G.score.g[winner] >= G.len) { G.winner = winner; kind = 'match'; }
+    // a set is won by two games; at N–N a tie-break decides it
+    if (wasTb || (g[winner] >= G.len && g[winner] - g[1 - winner] >= 2)) { G.winner = winner; kind = 'match'; }
+    else if (g[0] === G.len && g[1] === G.len) { G.score.tb = true; sub = 'тай-брейк: до 7 очков, разница в 2'; }
+    else if (g[winner] >= G.len) sub = 'нужна разница в два гейма';
   }
-  postMsg(kind === 'match' ? 'МАТЧ!' : kind === 'game' ? 'ГЕЙМ!' : o.reason === 'por3' ? 'POR 3!' : 'ОЧКО', reason, winner, kind);
+  postMsg(kind === 'match' ? 'МАТЧ!' : kind === 'game' ? 'ГЕЙМ!' : o.reason === 'por3' ? 'POR 3!' : 'ОЧКО', sub, winner, kind);
   G.phase = 'point'; G.nextAt = now + (kind === 'match' ? 2.6 : kind === 'game' ? 2.4 : 1.9);
   // highlight replay (offline): por 3 / door winners, smash winners, long rallies
   const sh = G.shot;
@@ -272,7 +283,7 @@ function shotFx(shot) {
   if (pl) {
     const side = Math.sign((shot.p[0] - pl.x) * rightSign(slotTeam(shot.by))) || 1;
     const over = shot.kind === 'smash' || shot.kind === 'bandeja' || shot.kind === 'vibora' || shot.kind === 'por3';
-    pl.swing = { t: Math.min(hostNow(), fin(shot.t0) ? shot.t0 : hostNow()), kind: shot.kind, side, h: shot.p[1], reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
+    pl.swing = { t: Math.min(hostNow(), fin(shot.t0) ? shot.t0 : hostNow()), kind: shot.kind, side, h: shot.p[1], cp: [shot.p[0], shot.p[1], shot.p[2]], reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
   }
   const spd = Math.hypot(shot.v[0], shot.v[1], shot.v[2]);
   const big = shot.kind === 'smash' || shot.kind === 'por3' || shot.kind === 'vibora' || shot.fx === 'fire';
@@ -662,8 +673,13 @@ function updateMe(dt, now) {
           players[mySlot].lastSide = ci.side;
           const sh = makeShot({ kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd });
           if (sel.fx) fuego = 0;
-          if (q === 'perfect') { fuego = Math.min(1, fuego + 0.24); stats.perfect++; feedback('PERFECT', 'gold'); flash(); hitStop(0.12, 0.3); buzz(25); }
-          else {
+          if (q === 'perfect') {
+            // a run of PERFECT hits heats up: each one in a row fills FUEGO a quarter more (up to ×2)
+            perfStreak++; stats.bestStreak = Math.max(stats.bestStreak || 0, perfStreak);
+            fuego = Math.min(1, fuego + 0.24 * (1 + 0.25 * Math.min(4, perfStreak - 1)));
+            stats.perfect++; feedback(perfStreak >= 2 ? 'PERFECT ×' + perfStreak : 'PERFECT', 'gold'); flash(); hitStop(0.12, 0.3); buzz(perfStreak >= 3 ? [20, 30, 20] : 25);
+          } else {
+            perfStreak = 0;
             if (q === 'good') fuego = Math.min(1, fuego + 0.07);
             feedback(early ? 'РАНО · В КРОСС' : late ? 'ПОЗДНО · ПО ЛИНИИ' : q === 'stretch' ? 'ДАЛЕКО' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall ? 'ok' : 'bad');
           }
@@ -813,7 +829,7 @@ function updatePlayers(dt, now) {
     if (p.swing) {
       const k = p.swing.kind, over = k === 'smash' || k === 'bandeja' || k === 'vibora' || k === 'por3';
       const el = now - p.swing.t, ph = el / (over ? 0.62 : 0.55);
-      if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, h: p.swing.h, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
+      if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
     }
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
@@ -850,6 +866,7 @@ function prepFor(i, now) {
   return { w, side, h: by, over: by > 1.75, kind: near ? 'volley' : 'drive', dt, reach: bz !== null ? reachVec(i, bx, bz, by > 1.75 ? 0.4 : side) : null };
 }
 let lastTiming = null;
+let perfStreak = 0;
 // when the server's racket meets the ball (null while still waiting)
 function serveAt(i) {
   if (i === mySlot) return pendingServe ? pendingServe.at : null;
@@ -859,21 +876,35 @@ function serveAt(i) {
 let moodTeam = -1, moodUntil = 0;
 const ballTmp = [0, 0, 0], spinTmp = [0, 0, 0];
 let swipeNow = false;
+let svDrop = null;
+const palmTmp = [0, 0, 0];
 function ballPos(now) {
   if (traj) return posAt(traj, now, ballTmp);
   if (G.phase === 'serve' || !traj) {
     const s = G.srv; const p = players[s];
     if (!p) return [0, -5, 0];
     const t = slotTeam(s);
-    let h = 0.08 + Math.abs(Math.sin((now - G.phaseAt) * 3.2)) * 0.85;
+    const cx = p.x + rightSign(t) * 0.32, cz = p.z - teamSign(t) * 0.35;   // where the racket meets it
+    const palm = p.mesh && scene.leftPalm(p.mesh, palmTmp);
     const at = serveAt(s);
     if (at !== null && at - now < SERVE_WINDUP) {
-      // drop from the left hand at ~1.05 m, one bounce, met on the rise at 0.85 m (below the waist, as the rules ask)
+      // the routine's last part: the ball leaves the left hand, bounces once and is met on the rise at 0.85 m
+      // (below the waist, as the rules ask)
       const k = clamp(1 - (at - now) / SERVE_WINDUP, 0, 1);
-      const wy = k < 0.5 ? 0.06 + 0.99 * (1 - (k / 0.5) * (k / 0.5)) : 0.06 + 0.79 * Math.sin(((k - 0.5) / 0.5) * Math.PI / 2);
-      h = h + (wy - h) * Math.min(1, k * 5);
+      if (!svDrop || svDrop.at !== at) svDrop = { at, x: palm ? palm[0] : cx, y: palm ? clamp(palm[1], 0.6, 1.4) : 1.05, z: palm ? palm[2] : cz };
+      const kd = Math.min(1, k / 0.5);
+      ballTmp[0] = svDrop.x + (cx - svDrop.x) * kd; ballTmp[2] = svDrop.z + (cz - svDrop.z) * kd;
+      ballTmp[1] = k < 0.5 ? 0.06 + (svDrop.y - 0.06) * (1 - kd * kd) : 0.06 + 0.79 * Math.sin(((k - 0.5) / 0.5) * Math.PI / 2);
+      return ballTmp;
     }
-    ballTmp[0] = p.x + rightSign(t) * 0.32; ballTmp[1] = h; ballTmp[2] = p.z - teamSign(t) * 0.35;
+    if (palm) {
+      // waiting to serve: the ball rests in the left hand; now and then the player bounces it on the turf
+      const ph = (now - G.phaseAt + 0.9) % 2.8;
+      ballTmp[0] = palm[0]; ballTmp[2] = palm[2]; ballTmp[1] = palm[1];
+      if (ph < 0.56) ballTmp[1] = palm[1] - (palm[1] - 0.06) * Math.sin((ph / 0.56) * Math.PI);
+      return ballTmp;
+    }
+    ballTmp[0] = cx; ballTmp[1] = 0.08 + Math.abs(Math.sin((now - G.phaseAt) * 3.2)) * 0.85; ballTmp[2] = cz;
     return ballTmp;
   }
   return ballTmp;
@@ -1205,7 +1236,7 @@ function packHost(now) {
   return {
     v: 1, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff,
     sl: G.slots.map((s) => [s.k === 'human' ? 1 : 0, s.peer, s.n]),
-    ph: G.phase, sc: [G.score.p[0], G.score.p[1], G.score.g[0], G.score.g[1]], srv: G.srv, f: G.faults, seq: G.seq, rid: G.rid, pa: r3(G.phaseAt),
+    ph: G.phase, sc: [G.score.p[0], G.score.p[1], G.score.g[0], G.score.g[1], G.score.tb ? 1 : 0], srv: G.srv, f: G.faults, seq: G.seq, rid: G.rid, pa: r3(G.phaseAt),
     shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, sd: sh.sd, by: sh.by, kind: sh.kind, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
     m: G.msg, w: G.winner, b,
   };
@@ -1224,7 +1255,7 @@ function applyHost(h) {
   if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот') }));
   const prevPhase = G.phase;
   G.phase = ['lobby', 'serve', 'rally', 'point', 'over'].includes(h.ph) ? h.ph : 'lobby';
-  if (Array.isArray(h.sc)) G.score = { p: [h.sc[0] | 0, h.sc[1] | 0], g: [h.sc[2] | 0, h.sc[3] | 0] };
+  if (Array.isArray(h.sc)) G.score = { p: [h.sc[0] | 0, h.sc[1] | 0], g: [h.sc[2] | 0, h.sc[3] | 0], tb: !!h.sc[4] };
   G.srv = clamp(h.srv | 0, 0, nSlots() - 1); G.faults = h.f | 0; G.winner = fin(h.w) ? h.w : -1;
   // a provisional hit (mine or a peer's) the host hasn't echoed yet keeps the rally going locally
   const prov = pendingLocal && pendingLocal.s > (h.seq | 0) && localNow() - pendingLocal.at < 1.2;
@@ -1374,10 +1405,12 @@ function hud(now) {
     const names = teamSlots(t).map((s) => G.slots[s].n).join(' / ');
     setText('tn' + t, names || TEAM_NAMES[t]);
     setText('g' + t, sc.g[t]);
-    setText('p' + t, PTS[sc.p[t]] || '0');
+    setText('p' + t, sc.tb ? sc.p[t] : PTS[sc.p[t]] || '0');
     $('sv' + t).classList.toggle('on', slotTeam(G.srv) === t);
   }
-  $('oro').classList.toggle('hidden', !(sc.p[0] === 3 && sc.p[1] === 3));
+  const badge = sc.tb ? 'ТАЙ-БРЕЙК' : sc.p[0] === 3 && sc.p[1] === 3 ? 'PUNTO DE ORO' : '';
+  if (badge) setText('oro', badge);
+  $('oro').classList.toggle('hidden', !badge);
   const arc = $('meterArc'); arc.setAttribute('stroke-dashoffset', String(276.5 * (1 - fuego)));
   $('meter').style.setProperty('--fz', fuego.toFixed(2));
   $('meter').classList.toggle('full', fuego >= 1);
@@ -1481,7 +1514,7 @@ function skipIntro() {
 
 function enterGame() {
   inGame = true; paused = false;
-  if (!stats) stats = newStats();
+  if (!stats) stats = newStats(); perfStreak = 0;
   buildPlayers();
   scene.setView(myTeam());
   lastPhase = '';
@@ -1616,7 +1649,7 @@ function showResults() {
   const fav = Object.entries(st0.kinds || {}).sort((a, b) => b[1] - a[1])[0];
   const rows = [['Выиграно очков', st0.won], ['Виннеры', st0.winners], ['Ошибки', st0.errors], ['PERFECT-удары', st0.perfect],
     ['Самый быстрый удар', (st0.maxKmh || 0) + ' км/ч'], ['Самая быстрая подача', (st0.serveKmh || 0) + ' км/ч'], ['Эйсы', st0.aces || 0],
-    ['Лучший розыгрыш', st0.maxRally + ' ударов'], ['Бахады', st0.bajadas || 0], ['Любимый удар', fav ? SHOT_RU[fav[0]] || fav[0] : '—'], ['Por 3', st0.por3]];
+    ['Лучший розыгрыш', st0.maxRally + ' ударов'], ['Бахады', st0.bajadas || 0], ['Серия PERFECT', st0.bestStreak || 0], ['Любимый удар', fav ? SHOT_RU[fav[0]] || fav[0] : '—'], ['Por 3', st0.por3]];
   for (const [k, v] of rows) { const r = document.createElement('div'); r.className = 'stat'; const s1 = document.createElement('span'); s1.textContent = k; const s2 = document.createElement('span'); s2.textContent = v; r.append(s1, s2); st.appendChild(r); }
   $('rematchBtn').classList.toggle('hidden', online && !isHost);
   setStatus('res', online && !isHost ? 'Реванш запускает хост' : '');
@@ -1629,7 +1662,7 @@ function phaseWatch() {
   if (G.phase !== lastPhase) {
     const prev = lastPhase; lastPhase = G.phase;
     if (G.phase === 'over') { inGame = true; showResults(); }
-    else if (prev === 'over' && G.phase !== 'lobby') { stats = newStats(); fuego = 0; show(null); }
+    else if (prev === 'over' && G.phase !== 'lobby') { stats = newStats(); perfStreak = 0; fuego = 0; show(null); }
   }
   if (G.shot && stats) {
     if (G.shot.s !== stats.lastS) {

@@ -1029,6 +1029,8 @@ export function createScene(canvas, opts = {}) {
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
   const _upW = new THREE.Vector3(0, 1, 0);
   const _fl = new THREE.Vector3(), _fr = new THREE.Vector3(), _hw = new THREE.Vector3(), _knee = new THREE.Vector3();
+  const _face = new THREE.Vector3(), _cpD = new THREE.Vector3(), _S2 = new THREE.Vector3(), _E2 = new THREE.Vector3(), _H2 = new THREE.Vector3(), _pole = new THREE.Vector3();
+  const FACE_Y = 0.27;   // racket face centre along the handle axis (paddle local, m)
   const _leanAx = new THREE.Vector3(), _leanQ = new THREE.Quaternion(), _yawQ = new THREE.Quaternion(), _upAx = new THREE.Vector3(0, 1, 0);
   const _cx = new THREE.Vector3(), _cy = new THREE.Vector3(), _cz = new THREE.Vector3(), _pq = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
   function poseRealPlayer(pm, st, dt) {
@@ -1176,12 +1178,12 @@ export function createScene(canvas, opts = {}) {
     // ---- knees: get down to a low ball (hips drop, two-bone leg IK keeps both feet planted) ----
     {
       let cr = 0;
-      const lowK = (h) => (h === undefined ? 0 : clamp01((0.8 - h) / 0.55));
+      const lowK = (h) => (h === undefined ? 0 : clamp01((0.85 - h) / 0.55));
       if (sw && sw.p < 1 && !sw.over) cr = lowK(sw.h) * (sw.p < 0.5 ? 1 : 1 - (sw.p - 0.5) / 0.5);
       else if (prep && prep.w > 0 && !prep.over) cr = lowK(prep.h) * prep.w;
       if (prep && prep.kind === 'serve') cr = Math.max(cr, 0.35 * prep.w);
       cr = Math.max(cr, (st.split > 0 && st.split < 1 ? Math.sin(st.split * Math.PI) * 0.25 : 0)); // split-step landing
-      pm.crouch = (pm.crouch || 0) + (cr * 0.125 - (pm.crouch || 0)) * Math.min(1, dt * 10);
+      pm.crouch = (pm.crouch || 0) + (cr * 0.16 - (pm.crouch || 0)) * Math.min(1, dt * 10);
       const bb = pm.bones;
       if (pm.crouch > 0.004 && bb.Hips && bb.LeftUpLeg && bb.LeftLeg && bb.LeftFoot && bb.RightUpLeg && bb.RightLeg && bb.RightFoot) {
         pm.hipsPre = bb.Hips.position.clone();
@@ -1261,6 +1263,39 @@ export function createScene(canvas, opts = {}) {
       b.RightHand.parent.getWorldQuaternion(_qa).invert();
       b.RightHand.quaternion.copy(_qa.multiply(_pq));
       b.RightHand.updateMatrixWorld(true);
+    }
+    // ---- the racket meets the ball: around contact the arm is pulled (two-bone IK on top of the clip) so the
+    // face centre lands on the real contact point — mocap swings are recorded at one height and one stance ----
+    {
+      let cw = 0, cx = 0, cy = 0, cz = 0;
+      if (sw && sw.cp && sw.t !== undefined && sw.t < 0.16) { cw = 1 - smooth(0.03, 0.16, sw.t); [cx, cy, cz] = sw.cp; }
+      else if (prep && prep.w > 0 && prep.dt !== undefined && prep.dt < 0.22 && st.ball) { cw = 1 - smooth(0, 0.22, prep.dt); [cx, cy, cz] = st.ball; }
+      if (cw > 0.01 && pm.paddle.parent === b.RightHand) {
+        // tip the racket toward the ball (a low ball: the head drops to it), within what the wrist allows
+        const isServe = (sw && sw.kind === 'serve') || (prep && prep.kind === 'serve');
+        if (!isServe) {
+        b.RightHand.getWorldPosition(_H2); b.RightForeArm.getWorldPosition(_E2);
+        _cpD.set(cx - _H2.x, cy - _H2.y, cz - _H2.z).normalize();
+        _E2.subVectors(_H2, _E2).normalize();
+        const fd = _cpD.dot(_E2), lim = Math.max(-0.35, Math.min(0.42, fd));
+        if (lim !== fd) { _S2.copy(_cpD).addScaledVector(_E2, -fd); if (_S2.lengthSq() > 1e-6) { _S2.normalize(); _cpD.copy(_S2).multiplyScalar(Math.sqrt(1 - lim * lim)).addScaledVector(_E2, lim).normalize(); } }
+        pm.paddle.getWorldQuaternion(_pq); _face.set(0, 1, 0).applyQuaternion(_pq);
+        _qa.setFromUnitVectors(_face, _cpD); _qb.identity().slerp(_qa, cw * 0.6);
+        b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
+        b.RightHand.parent.getWorldQuaternion(_qa).invert(); b.RightHand.quaternion.copy(_qa.multiply(_pq)); b.RightHand.updateMatrixWorld(true);
+        }
+        for (let it = 0; it < 2; it++) {
+          pm.paddle.updateMatrixWorld(true);
+          _face.set(0, FACE_Y, 0); pm.paddle.localToWorld(_face);
+          _cpD.set(cx - _face.x, cy - _face.y, cz - _face.z);
+          const m = _cpD.length(); if (m < 0.01) break;
+          if (m > 0.6) _cpD.multiplyScalar(0.6 / m);
+          b.RightArm.getWorldPosition(_S2); b.RightForeArm.getWorldPosition(_E2); b.RightHand.getWorldPosition(_H2);
+          _pole.copy(_E2).sub(_S2.clone().add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
+          _H2.add(_cpD);
+          solveArm(b.RightArm, b.RightForeArm, b.RightHand, _H2, _pole, cw);
+        }
+      }
     }
     pm.paddle.getWorldPosition(_hand); pm.paddle.getWorldQuaternion(_pq);
     _y.set(0, 1, 0).applyQuaternion(_pq);
@@ -1710,7 +1745,17 @@ export function createScene(canvas, opts = {}) {
     if (o.shadows !== undefined) renderer.shadowMap.enabled = o.shadows;
     if (o.pr !== undefined) { renderer.setPixelRatio(o.pr); resize(); }
   }
-  return { setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  // world position of a player's left palm (where the server holds the ball), or null for the simple model
+  const _lh = new THREE.Vector3(), _lf = new THREE.Vector3();
+  function leftPalm(pm, out) {   // out: [x, y, z]
+    const h = pm && pm.bones && pm.bones.LeftHand; if (!h) return null;
+    h.getWorldPosition(_lh);
+    const f = h.children.find((c) => c.isBone);   // toward the fingers: the palm centre
+    if (f) { f.getWorldPosition(_lf); _lh.lerp(_lf, 0.55); }
+    out[0] = _lh.x; out[1] = _lh.y - 0.035; out[2] = _lh.z;
+    return out;
+  }
+  return { leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
