@@ -1753,7 +1753,7 @@ function setupInput() {
       }
     }
     g.clearRect(0, 0, cv.width, cv.height);
-    trail = trail.filter((p) => t - p[2] < 220);
+    if (trail.length && t - trail[0][2] >= 220) trail = trail.filter((p) => t - p[2] < 220);
     if (trail.length > 1) {
       g.lineCap = 'round'; g.lineJoin = 'round';
       for (let i = 1; i < trail.length; i++) {
@@ -1809,7 +1809,7 @@ function togglePause() {
 
 // ---------------------------------------------------------------- loop
 let lastT = performance.now(), lastSimT = performance.now(), frameEma = 16.7;
-const gapRing = new Array(31).fill(16.7), gapSorted = new Array(31).fill(16.7); let gapI = 0;
+const gapRing = new Float64Array(31).fill(16.7), gapSorted = new Float64Array(31); let gapI = 0;
 function frame() {
   requestAnimationFrame(frame);
   const t = performance.now(), dt = Math.min(0.05, (t - lastT) / 1000), gap = t - lastT;
@@ -1818,7 +1818,8 @@ function frame() {
   // "Hitch" is relative to this device's normal frame time, so a slow phone is never mistaken for a stalled one.
   // (the median of the last 31 frames: a lone spike does not move it, a steadily slow device does)
   gapRing[gapI++ % gapRing.length] = Math.min(gap, 1000);
-  const frameMs = gapSorted.length ? gapSorted.splice(0, gapSorted.length, ...gapRing).sort((x, y) => x - y)[15] : 16.7;
+  gapSorted.set(gapRing); gapSorted.sort();   // typed arrays sort numerically in place: no garbage per frame
+  const frameMs = gapSorted[15];
   frameEma = frameMs;
   const hitchMs = Math.max(80, frameMs * 2.5);
   window.__pfHitchMs = hitchMs;

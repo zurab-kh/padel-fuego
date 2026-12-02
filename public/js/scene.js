@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { C, COURT, teamSign } from './physics.js';
@@ -73,7 +74,7 @@ export function createScene(canvas, opts = {}) {
     new THREE.MeshBasicMaterial({ color: 0x8a93b8, side: THREE.BackSide, fog: false }),
   );
   backdrop.position.y = 9.5; backdrop.rotation.y = Math.PI / 2; scene.add(backdrop);
-  texLoader.load('assets/arena.jpg', (t) => {
+  texLoader.load('assets/arena.webp', (t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.repeat.set(1, 1); t.anisotropy = 8;
     backdrop.material.map = t; backdrop.material.color.set(0x8f98bd); backdrop.material.needsUpdate = true;
   }, undefined, () => {});
@@ -98,6 +99,7 @@ export function createScene(canvas, opts = {}) {
   const beamMat = new THREE.MeshBasicMaterial({ color: 0x9fc6ff, transparent: true, opacity: 0.022, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide, fog: false });
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 4, 4), toneMapped: false });
   const arenaG = new THREE.Group(); scene.add(arenaG);
+  const flareXYZ = [];
   for (const zs of [-1, 1]) {
     const truss = new THREE.Mesh(new THREE.BoxGeometry(22, 0.35, 0.35), steel); truss.position.set(0, 13, zs * 7); arenaG.add(truss);
     for (const x of [-7.5, -2.5, 2.5, 7.5]) {
@@ -105,10 +107,13 @@ export function createScene(canvas, opts = {}) {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(2.6, 12.5, 24, 1, true), beamMat);
       cone.position.set(x * 0.6, 6.5, zs * 5.5); cone.lookAt(x * 0.5, 30, zs * 7.5); cone.rotateX(Math.PI / 2);
       arenaG.add(cone);
-      const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xdfeaff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-      f.position.set(x, 12.6, zs * 7); f.scale.set(3.2, 3.2, 1); scene.add(f);
+      flareXYZ.push(x, 12.6, zs * 7);
     }
   }
+  // the eight floodlight flares are one draw call (camera-facing points) instead of eight sprites
+  const flares = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(flareXYZ, 3)),
+    new THREE.PointsMaterial({ map: glowTex, color: 0xdfeaff, size: 3.2, sizeAttenuation: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  flares.frustumCulled = false; scene.add(flares);
 
   mergeStatic(arenaG);
 
@@ -239,7 +244,7 @@ export function createScene(canvas, opts = {}) {
   // floodlight masts: 4 per court on the side fences, LED heads tilted into the court
   const mastMat = new THREE.MeshStandardMaterial({ color: 0x20263a, roughness: 0.4, metalness: 0.85 });
   const ledMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5.5, 5.4, 5.0), toneMapped: false });
-  const lampGlow = new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4e0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.22, fog: false });
+  const lampXYZ = [];
   for (const xs of [1, -1]) for (const zz of [-6, 6]) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 6.2, 10), mastMat); pole.position.set(xs * (C.W + 0.12), 3.1, zz); pole.castShadow = true; court.add(pole);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.06), mastMat); arm.position.set(xs * (C.W - 0.2), 6.1, zz); court.add(arm);
@@ -247,21 +252,26 @@ export function createScene(canvas, opts = {}) {
     const housing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.1, 0.42), mastMat); head.add(housing);
     const led = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.34), ledMat); led.rotation.x = Math.PI / 2; led.position.y = -0.052; head.add(led);
     head.rotation.z = xs * 0.5; court.add(head);
-    const gl = new THREE.Sprite(lampGlow); gl.scale.set(0.75, 0.75, 1); gl.position.set(xs * (C.W - 0.52), 5.93, zz); court.add(gl);
+    lampXYZ.push(xs * (C.W - 0.52), 5.93, zz);
   }
+  { const pts = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lampXYZ, 3)), new THREE.PointsMaterial({ map: glowTex, color: 0xfff4e0, size: 0.75, sizeAttenuation: true, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); pts.frustumCulled = false; court.add(pts); }
   // players' benches with towels and bottles, outside the side fences
   const benchMat = new THREE.MeshStandardMaterial({ color: 0x2a3150, roughness: 0.6, metalness: 0.3 });
+  const towelMat = { [0xff7a1a]: new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.95 }), [0x22d3ff]: new THREE.MeshStandardMaterial({ color: 0x22d3ff, roughness: 0.95 }) };
+  const bottleMat = new THREE.MeshPhysicalMaterial({ color: 0xbfe8ff, roughness: 0.1, transparent: true, opacity: 0.6 });
+  const benchesG = new THREE.Group(); scene.add(benchesG);
   for (const xs of [1, -1]) {
     const bench = new THREE.Group(); bench.position.set(xs * 6.4, 0, 0);
     const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 2.2), benchMat); seat.position.y = 0.45; seat.castShadow = true; bench.add(seat);
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.45, 2.2), benchMat); back.position.set(xs * 0.2, 0.72, 0); bench.add(back);
     for (const zz of [-0.95, 0.95]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 0.05), benchMat); leg.position.set(0, 0.225, zz); bench.add(leg); }
     [[0xff7a1a, -0.5], [0x22d3ff, 0.45]].forEach(([c, zz]) => {
-      const towel = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.03, 0.5), new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 })); towel.position.set(0, 0.49, zz); towel.rotation.y = 0.15; bench.add(towel);
-      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 10), new THREE.MeshPhysicalMaterial({ color: 0xbfe8ff, roughness: 0.1, transparent: true, opacity: 0.6 })); bottle.position.set(-xs * 0.32, 0.11, zz + 0.25); bench.add(bottle);
+      const towel = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.03, 0.5), towelMat[c]); towel.position.set(0, 0.49, zz); towel.rotation.y = 0.15; bench.add(towel);
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 10), bottleMat); bottle.position.set(-xs * 0.32, 0.11, zz + 0.25); bench.add(bottle);
     });
-    scene.add(bench);
+    benchesG.add(bench);
   }
+  mergeStatic(benchesG);   // two benches: 16 parts → one mesh per material
 
   const _fp = new THREE.Vector3();
   function fenceHit(p, n, speed) {
@@ -587,38 +597,19 @@ export function createScene(canvas, opts = {}) {
     const files = ['player1', 'player2', 'player3', 'player4', 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint'];
     const prog = new Array(files.length).fill(0);
     const tick = () => onProgress && onProgress(prog.reduce((a, b) => a + b, 0) / files.length);
-    // Models ship as glTF JSON with a base64 buffer. Decode it here and hand GLTFLoader an in-memory
-    // GLB, so nothing is fetched from a data: URL (page CSP may forbid that); textures are same-origin .webp.
+    // Models ship as binary glTF with quantized, meshopt-compressed geometry and embedded WebP textures
+    // (about half the bytes of the old base64 JSON); GLTFLoader decodes them with the meshopt WASM decoder.
+    loader.setMeshoptDecoder(MeshoptDecoder);
     const fetchModel = (f, i) => new Promise((res, rej) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('GET', 'assets/models/' + f + '.json');
+      xhr.open('GET', 'assets/models/' + f + '.glb');
+      xhr.responseType = 'arraybuffer';
       xhr.onprogress = (e) => { if (e.total) { prog[i] = e.loaded / e.total * 0.95; tick(); } };
       xhr.onerror = () => rej(new Error('load ' + f));
       xhr.onload = () => {
         try {
           if (xhr.status && xhr.status >= 400) throw new Error('HTTP ' + xhr.status + ' ' + f);
-          const json = JSON.parse(xhr.responseText);
-          const bufs = (json.buffers || []).map((bf) => {
-            const m = /^data:[^,]*;base64,(.*)$/.exec(bf.uri || '');
-            if (!m) throw new Error('unexpected buffer in ' + f);
-            const bin = atob(m[1]); const u8 = new Uint8Array(bin.length);
-            for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
-            return u8;
-          });
-          // merge buffers into one BIN chunk
-          const offs = []; let total = 0;
-          bufs.forEach((u) => { offs.push(total); total += Math.ceil(u.length / 4) * 4; });
-          const bin = new Uint8Array(total); bufs.forEach((u, k) => bin.set(u, offs[k]));
-          (json.bufferViews || []).forEach((v) => { v.byteOffset = (v.byteOffset || 0) + offs[v.buffer || 0]; v.buffer = 0; });
-          json.buffers = [{ byteLength: total }];
-          let jtxt = JSON.stringify(json); while (jtxt.length % 4) jtxt += ' ';
-          const jb = new TextEncoder().encode(jtxt);
-          const glb = new ArrayBuffer(12 + 8 + jb.length + 8 + bin.length);
-          const dv = new DataView(glb);
-          dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.byteLength, true);
-          dv.setUint32(12, jb.length, true); dv.setUint32(16, 0x4E4F534A, true); new Uint8Array(glb, 20, jb.length).set(jb);
-          dv.setUint32(20 + jb.length, bin.length, true); dv.setUint32(24 + jb.length, 0x004E4942, true); new Uint8Array(glb, 28 + jb.length, bin.length).set(bin);
-          loader.parse(glb, 'assets/models/', (g) => { prog[i] = 1; tick(); res(g); }, rej);
+          loader.parse(xhr.response, 'assets/models/', (g) => { prog[i] = 1; tick(); res(g); }, rej);
         } catch (err) { rej(err); }
       };
       xhr.send();
@@ -638,6 +629,13 @@ export function createScene(canvas, opts = {}) {
               for (let j = 0; j < v.length; j += 3) { v[j] = x0; v[j + 2] = z0; }
             }
           }
+          // drop position tracks that never move (every bone but the hips): they cost a blend per bone per frame
+          clip.tracks = clip.tracks.filter((tr) => {
+            if (!/\.position$/.test(tr.name) || /Hips\.position$/.test(tr.name)) return true;
+            const v = tr.values, n = 3;
+            for (let j = n; j < v.length; j++) if (Math.abs(v[j] - v[j % n]) > 1e-5) return true;
+            return false;
+          });
           assets.clips[k] = clip;
         });
         assets.chars.forEach((c) => c.scene.traverse((o) => {
@@ -651,8 +649,8 @@ export function createScene(canvas, opts = {}) {
         assets.paddle.traverse((o) => { if (o.isMesh) { o.castShadow = true; const m = o.material; m.envMapIntensity = 1.2; } });
         assets.ok = true;
         // motion-captured strokes (video → MediaPipe → Mixamo skeleton); optional
-        return fetch('assets/anims/manifest.json').then((r) => (r.ok ? r.json() : { strokes: ['fh', 'oh', 'sv', 'vo'], loco: [], cele: false }))
-          .catch(() => ({ strokes: ['fh', 'oh', 'sv', 'vo'], loco: [], cele: false }))
+        return fetch('assets/anims/manifest.json').then((r) => (r.ok ? r.json() : { strokes: ['fh', 'oh', 'vo'], loco: [], cele: false }))
+          .catch(() => ({ strokes: ['fh', 'oh', 'vo'], loco: [], cele: false }))
           .then((mf) => Promise.all([
             ...mf.strokes.map((n) => fetch('assets/anims/stroke_' + n + '.json').then((r) => (r.ok ? r.json() : null))
               .then((j) => { if (j) assets.strokes[n] = { clip: THREE.AnimationClip.parse(j), contact: (j.userData && j.userData.contact) || 2 }; }).catch(() => {})),
@@ -697,6 +695,7 @@ export function createScene(canvas, opts = {}) {
   }
 
   const _QI = Object.freeze(new THREE.Quaternion());
+  const _shk = new THREE.Vector3();
   const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _m = new THREE.Matrix4();
   function aimBone(bone, child, dirWorld, w) {
     if (w <= 0.001) return;
@@ -1108,8 +1107,9 @@ export function createScene(canvas, opts = {}) {
       pm.body.quaternion.copy(_leanQ).multiply(_yawQ);
     }
     // locomotion blend: idle / walk / run / sprint (Meshy) + mocap ready, shuffle L/R, backpedal
-    const W = { idle: 1 - smooth(0.25, 1.3, sp), walk: tri(sp, 0.4, 1.5, 2.8), run: tri(sp, 2.0, 3.6, 5.2), sprint: smooth(4.0, 5.6, sp) };
-    const LW = {};
+    const W = pm._W || (pm._W = {}), LW = pm._LW || (pm._LW = {});   // reused every frame (no garbage)
+    W.idle = 1 - smooth(0.25, 1.3, sp); W.walk = tri(sp, 0.4, 1.5, 2.8); W.run = tri(sp, 2.0, 3.6, 5.2); W.sprint = smooth(4.0, 5.6, sp);
+    for (const k in LW) LW[k] = 0;
     if (hasLoco && !turnRun) {
       const mv = smooth(0.25, 1.1, sp), inv = 1 / Math.max(sp, 1e-3);
       const fw = Math.max(0, st.mvz || 0) * inv, bw = Math.max(0, -(st.mvz || 0)) * inv;
@@ -1129,7 +1129,9 @@ export function createScene(canvas, opts = {}) {
     for (const k in pm.acts) {
       const a = pm.acts[k];
       pm.w[k] += ((W[k] || 0) / sum - pm.w[k]) * Math.min(1, dt * 10);
-      a.setEffectiveWeight(pm.w[k] * (1 - pm.strokeW) * (1 - (pm.celeW || 0)));
+      const ewk = pm.w[k] * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
+      a.enabled = ewk > 1e-4;   // a clip at zero weight is not evaluated at all (it stays bound: no pop when it returns)
+      a.setEffectiveWeight(ewk);
       a.timeScale = k === 'idle' ? 1 : dir * Math.max(0.6, sp / (k === 'walk' ? 1.4 : k === 'run' ? 3.6 : 5.6));
     }
     // celebration clip after a won point
@@ -1141,7 +1143,7 @@ export function createScene(canvas, opts = {}) {
     if (assets.cele && (pm.celeAct || pm.celeW > 0.001)) {
       let a = pm.celeAct;
       if (!a) { a = pm.celeAct = pm.mixer.clipAction(assets.cele.clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
-      a.timeScale = 0; a.enabled = true; a.time = Math.min(assets.cele.clip.duration - 0.01, pm.celeT || 0); a.setEffectiveWeight(pm.celeW);
+      a.timeScale = 0; a.enabled = pm.celeW > 1e-4; a.time = Math.min(assets.cele.clip.duration - 0.01, pm.celeT || 0); a.setEffectiveWeight(pm.celeW);
     }
     const keepW = (1 - pm.strokeW) * (1 - (pm.celeW || 0));
     pm.lw = pm.lw || {}; pm.lacts = pm.lacts || {};
@@ -1154,6 +1156,7 @@ export function createScene(canvas, opts = {}) {
       if (!a) { a = pm.lacts[k] = pm.mixer.clipAction(LC[k].clip); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * LC[k].clip.duration; }
       const sp0 = LC[k].speed || 0;
       a.timeScale = (LC[k].reverse ? -1 : 1) * (k === 'ready' ? 0.75 : Math.max(0.6, Math.min(k === 'back' ? 1.9 : 3.2, sp / Math.max(0.4, sp0))));
+      a.enabled = pm.lw[k] * keepW > 1e-4;
       a.setEffectiveWeight(pm.lw[k] * keepW);
       mocapLocoW += pm.lw[k];
     }
@@ -1165,13 +1168,13 @@ export function createScene(canvas, opts = {}) {
       const w = pm.sws[n] || 0;
       if (!a && w < 0.001) continue;
       if (!a) { a = pm.strokeActs[n] = pm.mixer.clipAction(assets.strokes[n].clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
-      a.timeScale = 0; a.enabled = true;
+      a.timeScale = 0; a.enabled = w > 1e-4;
       if (plan && plan.n === n) pm.stT[n] = plan.t; else if (pm.stT[n] !== undefined) pm.stT[n] += dt;
       if (pm.stT[n] !== undefined) a.time = Math.min(assets.strokes[n].clip.duration - 0.01, Math.max(0, pm.stT[n]));
       a.setEffectiveWeight(w);
     }
     // undo last frame's crouch (hips + leg IK) before the clips play: bones no clip rewrites must not accumulate it
-    if (pm.hipsPre && pm.bones.Hips) { pm.bones.Hips.position.copy(pm.hipsPre); for (const [bn, q] of pm.legPre) bn.quaternion.copy(q); pm.hipsPre = null; }
+    if (pm.legSaved && pm.bones.Hips) { pm.bones.Hips.position.copy(pm.hipsPre); for (let i = 0; i < pm.legBones.length; i++) pm.legBones[i].quaternion.copy(pm.legPre[i]); pm.legSaved = false; }
     pm.mixer.update(dt);
     // smash hop
     let hopT = 0;
@@ -1199,8 +1202,8 @@ export function createScene(canvas, opts = {}) {
       pm.crouch = (pm.crouch || 0) + (cr * 0.16 - (pm.crouch || 0)) * Math.min(1, dt * 10);
       const bb = pm.bones;
       if (pm.crouch > 0.004 && bb.Hips && bb.LeftUpLeg && bb.LeftLeg && bb.LeftFoot && bb.RightUpLeg && bb.RightLeg && bb.RightFoot) {
-        pm.hipsPre = bb.Hips.position.clone();
-        pm.legPre = [bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, bb.RightUpLeg, bb.RightLeg, bb.RightFoot].map((bn) => [bn, bn.quaternion.clone()]);
+        if (!pm.legBones) { pm.legBones = [bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, bb.RightUpLeg, bb.RightLeg, bb.RightFoot]; pm.legPre = pm.legBones.map(() => new THREE.Quaternion()); pm.hipsPre = new THREE.Vector3(); }
+        pm.hipsPre.copy(bb.Hips.position); for (let i = 0; i < pm.legBones.length; i++) pm.legPre[i].copy(pm.legBones[i].quaternion); pm.legSaved = true;
         bb.LeftFoot.getWorldPosition(_fl); bb.RightFoot.getWorldPosition(_fr);
         bb.Hips.getWorldPosition(_hw); _hw.y -= pm.crouch;
         bb.Hips.parent.worldToLocal(_hw); bb.Hips.position.copy(_hw); bb.Hips.updateMatrixWorld(true);
@@ -1308,7 +1311,7 @@ export function createScene(canvas, opts = {}) {
           const m = _cpD.length(); if (m < 0.01) break;
           if (m > 0.6) _cpD.multiplyScalar(0.6 / m);
           b.RightArm.getWorldPosition(_S2); b.RightForeArm.getWorldPosition(_E2); b.RightHand.getWorldPosition(_H2);
-          _pole.copy(_E2).sub(_S2.clone().add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
+          _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
           _H2.add(_cpD);
           solveArm(b.RightArm, b.RightForeArm, b.RightHand, _H2, _pole, cw);
         }
@@ -1340,7 +1343,7 @@ export function createScene(canvas, opts = {}) {
         const takeBack = tb > 0.5;
         const overK = ek === 'smash' || ek === 'bandeja' || ek === 'vibora' || ek === 'por3' || (sw && sw.over) || (prep && prep.over);
         const touch = ek === 'volley' || ek === 'drop' || ek === 'chiquita';
-        for (const [up, fo, ha, sgn] of ARMS(b)) {
+        for (const [up, fo, ha, sgn] of (pm.arms || (pm.arms = ARMS(b)))) {
           ha.getWorldPosition(_H2); _cpD.subVectors(_H2, _mid);
           const x = _cpD.dot(_lat) * sgn, f = _cpD.dot(_chF);
           // allowed depth: in front of the chest across the body, down to ~0.24 m behind it beside the shoulder
@@ -1807,7 +1810,7 @@ export function createScene(canvas, opts = {}) {
     shakeAmp *= Math.exp(-dt * 9); punch *= Math.exp(-dt * 6);
     camera.position.copy(camPos);
     if (punch > 0.001) camera.position.lerp(camLook, punch * 0.1);
-    if (shakeAmp > 0.002) camera.position.add(new THREE.Vector3((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
+    if (shakeAmp > 0.002) camera.position.add(_shk.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
     camera.lookAt(camLook);
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }
