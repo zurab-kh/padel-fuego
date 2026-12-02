@@ -305,7 +305,7 @@ function shotFx(shot) {
   }
   if (shot.by === mySlot) {
     buzz(shot.fx ? 40 : 14);
-    showChip((shot.sv ? SERVE_NAMES[shot.st] || SHOT_NAMES.serve : SHOT_NAMES[shot.kind]) + (shot.fx === 'fire' ? ' 🔥' : '') + (kmh >= 60 ? ' · ' + kmh + ' км/ч' : ''));
+    showChip((shot.sv ? SERVE_NAMES[shot.st] || SHOT_NAMES.serve : SHOT_NAMES[shot.kind]) + (shot.fx === 'fire' ? ' · FUEGO' : '') + (kmh >= 60 ? ' · ' + kmh + ' км/ч' : ''));
     if (big) hitStop(0.16, 0.25);
     coachEvent('hit');
   } else if (kmh >= 95 && big) showChip(SHOT_NAMES[shot.kind] + ' · ' + kmh + ' км/ч');
@@ -1338,7 +1338,7 @@ function alertLike(msg) { const t = $('toast'); t.textContent = ''; const el = d
 
 function seg(id, val, cb) {
   const el = $(id);
-  const set = (v) => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
+  const set = (v) => el.querySelectorAll('button').forEach((b) => { const on = b.dataset.v === String(v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   set(val);
   el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; set(b.dataset.v); cb(b.dataset.v); });
   return set;
@@ -1520,7 +1520,8 @@ function enterGame() {
   lastPhase = '';
   show(null);
   $('swipehelp').style.display = '';
-  setTimeout(() => ($('swipehelp').style.display = 'none'), 9000);
+  $('swipehelp').classList.remove('gone');
+  setTimeout(() => $('swipehelp').classList.add('gone'), 9000);   // fades out once the player has had a look
 }
 
 function startPractice() {
@@ -1882,7 +1883,11 @@ function boot() {
   seg('lobbyLen', S.len, (v) => { S.len = +v; store.set('len', +v); if (G && isHost) { G.len = +v; renderLobby(); } });
   seg('gfxSeg', S.gfx, (v) => { S.gfx = v; store.set('gfx', v); scene.setQuality(v); });
   seg('musicSeg', S.music ? 1 : 0, (v) => { S.music = v === '1'; store.set('music', S.music); sound.setMusic(S.music); });
-  const sndLbl = () => ($('sndLbl').textContent = 'Звук: ' + (S.sound ? 'вкл' : 'выкл'));
+  const sndLbl = () => {
+    $('sndLbl').textContent = 'Звук: ' + (S.sound ? 'вкл' : 'выкл');
+    const ic = $('sndBtn').querySelector('svg'); if (ic) ic.innerHTML = S.sound ? '<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>' : '<path d="M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6"/>';
+    $('sndBtn').setAttribute('aria-pressed', S.sound ? 'true' : 'false');
+  };
   sndLbl();
   $('sndBtn').addEventListener('click', () => { S.sound = !S.sound; store.set('sound', S.sound); sound.setEnabled(S.sound); sndLbl(); });
   document.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
