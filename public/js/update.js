@@ -67,8 +67,9 @@ const ui = {
     const ball = $('updBall'); ball.style.left = pc + '%'; ball.style.setProperty('--spin', Math.round(f * 900) + 'deg');
   },
   settled() { return new Promise((r) => { const tick = () => (this.shown >= this.target - 1e-3 ? r() : setTimeout(tick, 30)); tick(); }); },
-  // finish: hold long enough to read (min ~2.2 s on screen), flash the done state, then a soft blur-out
-  async finish() {
+  // finish: hold long enough to read (min ~2.2 s on screen), flash the done state. Before a reload the screen stays
+  // up in its done state (the new page picks it up and keeps it until the game is on screen); otherwise it blurs out.
+  async finish(reloading) {
     this.set(1);
     await this.settled();
     const el = $('upd');
@@ -79,8 +80,30 @@ const ui = {
     $('updTitle').textContent = 'Готово';
     $('updSub').textContent = 'Запускаем новую версию';
     await wait(reduced() ? 150 : 900);
+    if (reloading) { $('updSub').textContent = 'Запускаем игру…'; return; }
     el.classList.add('out');
     await wait(reduced() ? 50 : 520);
+  },
+  // the new version just loaded: the same screen, already done, stays until the game itself is ready
+  carry: false,
+  continueDone(entries) {
+    const el = $('upd'); if (!el) return;
+    this.carry = true;
+    el.classList.remove('hidden', 'out');
+    el.classList.add('in', 'done', 'still');
+    $('updKicker').textContent = 'Новая версия';
+    $('updTitle').textContent = 'Готово';
+    $('updSub').textContent = 'Запускаем игру…';
+    this.shown = this.target = 1; this.paint(1);
+    if (entries) { this.notes(entries); $('updTitle').textContent = 'Готово'; }
+  },
+  async release() {
+    if (!this.carry) return;
+    this.carry = false;
+    const el = $('upd');
+    el.classList.add('out');
+    await wait(reduced() ? 50 : 520);
+    el.classList.add('hidden'); el.classList.remove('still', 'done', 'out', 'in');
   },
   async fail() {
     const el = $('upd'); if (!el || el.classList.contains('hidden')) return;
@@ -190,7 +213,7 @@ function createUpdater() {
       await install(m, false);
       clearTimeout(safety);
       ls.set('whatsnew', '1');
-      await ui.finish();
+      await ui.finish(true);
       location.reload();
     } catch (e) {
       clearTimeout(safety);
@@ -207,7 +230,13 @@ function createUpdater() {
   async function earlyRun() {
     try { performance.mark('pf-update-check'); } catch (e) { /* ignore */ }
     if (swOK) navigator.serviceWorker.register('/sw.js', { scope: '/' }).then((r) => { reg = r; }).catch((e) => console.warn('sw', e));
-    if (ls.get('whatsnew') === '1') { ls.set('whatsnew', '0'); justUpdated = true; }
+    if (ls.get('whatsnew') === '1') {
+      ls.set('whatsnew', '0'); justUpdated = true;
+      // straight after an update: no plain loading screen — the update screen stays (done) until the game is ready
+      ui.continueDone(null);
+      changelog().then((list) => { if (ui.carry) { ui.notes(unseen(list)); $('updTitle').textContent = 'Готово'; } }).catch(() => {});
+      setTimeout(() => ui.release(), 45000);   // never longer than this, whatever happens to the game's loading
+    }
     let m;
     try { m = await manifest(); } catch (e) { gateResolve('offline'); return; }
     const installed = ls.get('ver');
@@ -259,6 +288,7 @@ function createUpdater() {
     },
     // the menu is on screen: greet a fresh install with the banner
     async ready() {
+      await ui.release();
       if (!justUpdated) return;
       justUpdated = false;
       const list = await changelog();
