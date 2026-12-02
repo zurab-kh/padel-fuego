@@ -37,6 +37,7 @@ export const account = {
 
   apply(r) {
     if (r.tok) { account.tok = r.tok; set('tok', r.tok); }
+    if (r.cert) set('cert', r.cert);   // the signed passport that restores this account if the server ever loses it
     account.user = r.user; set('user', r.user);
     set('name', r.user.name);
     account.state = 'ok'; account.emit();
@@ -48,7 +49,7 @@ export const account = {
     if (!hasServer) { account.state = account.name ? 'offline' : 'need'; account.emit(); return account.state; }
     const local = account.name;
     if (account.tok) {
-      const r = await call('/api/hello', { tok: account.tok });
+      const r = await call('/api/hello', { tok: account.tok, cert: get('cert', '') || undefined });
       if (r.user) { account.apply(r); return 'ok'; }
       if (r.err !== 'unknown') { account.state = local ? 'offline' : 'need'; account.emit(); return account.state; }
     }
@@ -87,7 +88,7 @@ export const account = {
   tgLogin: () => call('/api/tg/login', {}),
   tgPoll: (code, key) => call('/api/tg/poll', { code, key }),
   tgUnlink: () => call('/api/tg/unlink', { tok: account.tok }),
-  async refresh() { if (!account.tok) return; const r = await call('/api/hello', { tok: account.tok }); if (r.user) account.apply(r); },
+  async refresh() { if (!account.tok) return; const r = await call('/api/hello', { tok: account.tok, cert: get('cert', '') || undefined }); if (r.user) account.apply(r); },
 
   // ---- invite hand-off between a browser tab and the installed game ----
   leaveInvite: (inv) => call('/api/invite', inv, 4000),

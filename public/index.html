@@ -376,6 +376,61 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tempty{padding:18px 6px;text-align:center;color:var(--muted);font-size:14px}
 [data-lay=land] #tour .screen-inner,[data-lay=land] #tours .screen-inner{max-width:720px}
 [data-lay=land] #tcreate .screen-inner{max-width:640px}
+/* Lobby: court seating */
+.lhead{gap:12px}
+.lhead-t{flex:1;min-width:0}
+.lhead .code{font-size:46px;line-height:.92}
+.lhead .sub{margin-top:2px}
+.lcourt-wrap{flex:1;min-height:320px;display:flex;align-items:center;justify-content:center;padding:6px 0}
+.lcourt{--turf:#1565D8;position:relative;height:100%;max-height:470px;max-width:100%;aspect-ratio:1/2;border-radius:8px;
+  background:radial-gradient(90% 60% at 50% 50%,rgba(255,255,255,.08),transparent 70%),linear-gradient(180deg,#1a6fe6,var(--turf) 50%,#1a6fe6);
+  box-shadow:0 0 0 2px rgba(34,211,255,.55),0 0 0 7px rgba(34,211,255,.08),0 18px 60px rgba(21,101,216,.35)}
+.lcourt .ln{position:absolute;background:rgba(255,255,255,.75)}
+.lcourt .ln.s1{left:0;right:0;top:15.25%;height:2px}
+.lcourt .ln.s2{left:0;right:0;bottom:15.25%;height:2px}
+.lcourt .ln.c{left:50%;width:2px;margin-left:-1px;top:15.25%;bottom:15.25%}
+.lcourt .net{position:absolute;left:-6px;right:-6px;top:50%;height:4px;margin-top:-2px;background:repeating-linear-gradient(90deg,#fff 0 3px,rgba(255,255,255,.55) 3px 6px);box-shadow:0 0 12px rgba(255,255,255,.45);border-radius:2px}
+.lcourt .tlab{position:absolute;left:0;right:0;text-align:center;font-family:'Bebas Neue',sans-serif;font-size:19px;letter-spacing:.14em;transform:skewX(-8deg);opacity:.9;text-shadow:0 2px 8px rgba(0,0,0,.35)}
+.lcourt .tlab.t0{top:4%;color:#FFB070}
+.lcourt .tlab.t1{bottom:4%;color:#8BE8FF}
+.seatpos{position:absolute;left:calc(var(--v) * 100%);top:calc(var(--u) * 100%);transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:6px;width:46%;pointer-events:none}
+.tok{pointer-events:auto;width:62px;height:62px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;background:color-mix(in srgb,var(--tc) 88%,#000);color:#fff;
+  box-shadow:0 0 0 3px rgba(7,11,26,.85),0 0 0 5px var(--tc),0 8px 20px rgba(0,0,0,.35)}
+.tok svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tok.me{animation:tokGlow 2.2s ease-in-out infinite}
+@keyframes tokGlow{0%,100%{box-shadow:0 0 0 3px rgba(7,11,26,.85),0 0 0 5px var(--tc),0 0 18px var(--tc)}50%{box-shadow:0 0 0 3px rgba(7,11,26,.85),0 0 0 5px var(--tc),0 0 34px var(--tc)}}
+.tok.free{background:rgba(7,11,26,.45);box-shadow:none;border:2px dashed var(--tc);color:var(--tc)}
+.tok.free svg{width:24px;height:24px}
+.tok .tag{position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);padding:1px 7px;border-radius:6px;font-size:10px;font-weight:900;letter-spacing:.06em;white-space:nowrap}
+.tok .tag.you{background:var(--fuego);color:#140a04}
+.tok .tag.host{background:rgba(7,11,26,.9);color:var(--gold);box-shadow:inset 0 0 0 1px rgba(255,210,63,.5)}
+.seatpos .nm{max-width:100%;padding:3px 9px;border-radius:99px;background:rgba(7,11,26,.72);font-weight:700;font-size:13px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seatpos .nm.muted{color:#c3cde8;font-weight:500}
+.seatpos .sitb{pointer-events:auto;min-height:32px;padding:5px 14px;border-radius:99px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#fff;background:color-mix(in srgb,var(--tc) 55%,rgba(7,11,26,.6));box-shadow:inset 0 0 0 1px var(--tc)}
+.seatpos .wait{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#dce6ff;opacity:.85}
+.lfoot{display:flex;flex-direction:column;gap:12px}
+@media (prefers-reduced-motion: reduce){.tok.me{animation:none}}
+[data-lay=land] #lobby .screen-inner{max-width:1040px;display:grid;grid-template-columns:minmax(0,1.8fr) minmax(250px,1fr);grid-template-rows:auto 1fr;column-gap:28px;row-gap:12px;align-items:center}
+[data-lay=land] #lobby .lhead{grid-column:2;grid-row:1}
+[data-lay=land] #lobby .lfoot{grid-column:2;grid-row:2;align-self:end}
+[data-lay=land] #lobby .lcourt-wrap{grid-column:1;grid-row:1 / 3;min-height:0;height:100%}
+[data-lay=land] .lcourt{height:auto;width:100%;max-height:100%;max-width:640px;aspect-ratio:2/1}
+[data-lay=land] .lcourt .ln.s1{top:0;bottom:0;left:15.25%;right:auto;width:2px;height:auto}
+[data-lay=land] .lcourt .ln.s2{top:0;bottom:0;right:15.25%;left:auto;width:2px;height:auto}
+[data-lay=land] .lcourt .ln.c{top:50%;height:2px;margin:-1px 0 0;left:15.25%;right:15.25%;width:auto;bottom:auto}
+[data-lay=land] .lcourt .net{top:-6px;bottom:-6px;left:50%;right:auto;width:4px;height:auto;margin:0 0 0 -2px;background:repeating-linear-gradient(180deg,#fff 0 3px,rgba(255,255,255,.55) 3px 6px)}
+[data-lay=land] .lcourt .tlab{top:auto;bottom:5%;width:50%;right:auto}
+[data-lay=land] .lcourt .tlab.t0{left:0}
+[data-lay=land] .lcourt .tlab.t1{left:50%}
+[data-lay=land] .seatpos{left:calc(var(--u) * 100%);top:calc((1 - var(--v)) * 100%);width:34%;gap:4px}
+[data-lay=land] .tok{width:46px;height:46px}
+[data-lay=land] .tok svg{width:22px;height:22px}
+[data-lay=land] .tok .tag{bottom:-6px;font-size:9px}
+[data-lay=land] .seatpos .nm{font-size:12px;padding:2px 8px}
+[data-lay=land] .seatpos .sitb{min-height:28px;padding:3px 12px;font-size:11px}
+[data-lay=land] .seatpos .nm.muted:has(+ .sitb){display:none}
+[data-lay=land] .lcourt .tlab{bottom:auto;top:-30px;font-size:17px;opacity:1}
+[data-lay=land] #lobby .lcourt-wrap{padding-top:30px}
 /* Rackets & progression */
 .rk-chip{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 12px 6px 8px;border-radius:12px;background:rgba(14,21,48,.85);box-shadow:inset 0 0 0 1px rgba(140,155,196,.3);text-align:left}
 .rk-chip canvas{width:30px;height:44px;flex:none}
@@ -523,8 +578,8 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
   <div class="top">
     <button class="iconbtn glass" id="pauseBtn" aria-label="Пауза"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button>
     <div class="board glass" id="board">
-      <div class="tr"><i class="dot" style="background:var(--orange)"></i><span class="tn" id="tn0">ОГОНЬ</span><i class="srv" id="sv0"></i><span class="gm" id="g0">0</span><span class="pt" id="p0">0</span></div>
-      <div class="tr"><i class="dot" style="background:var(--cyan)"></i><span class="tn" id="tn1">ЛЁД</span><i class="srv" id="sv1"></i><span class="gm" id="g1">0</span><span class="pt" id="p1">0</span></div>
+      <div class="tr"><i class="dot" style="background:var(--orange)"></i><span class="tn" id="tn0">КОМАНДА 1</span><i class="srv" id="sv0"></i><span class="gm" id="g0">0</span><span class="pt" id="p0">0</span></div>
+      <div class="tr"><i class="dot" style="background:var(--cyan)"></i><span class="tn" id="tn1">КОМАНДА 2</span><i class="srv" id="sv1"></i><span class="gm" id="g1">0</span><span class="pt" id="p1">0</span></div>
       <div class="oro hidden" id="oro">PUNTO DE ORO</div>
     </div>
     <div class="netstat" id="netstat"></div>
@@ -663,17 +718,18 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
   </div>
 </section>
 
-<!-- LOBBY -->
-<section class="screen hidden" id="lobby" style="background:var(--bg)">
+<!-- LOBBY: the four seats stand on a top-down court, each team on its half -->
+<section class="screen hidden" id="lobby" style="background:radial-gradient(120% 70% at 50% 45%,#0f1d48,var(--bg) 72%)">
   <div class="screen-inner">
-    <div class="head"><button class="iconbtn glass" id="lobbyBack"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
-      <div style="flex:1"><div class="row"><div class="code disp skew" id="lobbyCode">----</div></div><div class="sub" id="lobbySub">Позови друзей — пусть введут код</div></div></div>
-    <button class="btn btn-secondary" id="shareBtn"><span>Пригласить по ссылке</span></button>
-    <div class="teams" id="teams"></div>
-    <div class="seg small" id="lobbyLen"><button data-v="2">До 2 геймов</button><button data-v="4" class="on">До 4</button><button data-v="6">До 6</button></div>
-    <div class="status" id="lobbyStatus"></div>
-    <div class="spacer"></div>
-    <button class="btn btn-primary" id="startBtn"><span>Старт матча</span></button>
+    <div class="head lhead"><button class="iconbtn glass" id="lobbyBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+      <div class="lhead-t"><div class="code disp skew" id="lobbyCode">----</div><div class="sub" id="lobbySub">Позови друзей — пусть введут код</div></div>
+      <button class="iconbtn glass" id="shareBtn" aria-label="Пригласить по ссылке"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg></button></div>
+    <div class="lcourt-wrap"><div class="lcourt" id="teams"></div></div>
+    <div class="lfoot">
+      <div class="seg small" id="lobbyLen"><button data-v="2">До 2 геймов</button><button data-v="4" class="on">До 4</button><button data-v="6">До 6</button></div>
+      <div class="status" id="lobbyStatus"></div>
+      <button class="btn btn-primary" id="startBtn"><span>Старт матча</span></button>
+    </div>
   </div>
 </section>
 

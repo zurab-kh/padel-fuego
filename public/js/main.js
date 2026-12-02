@@ -31,7 +31,7 @@ const DIFF = [
   { speed: 5.5, react: 0.09, err: 0.25, perfect: 0.6, smash: 0.75, power: 1 },
 ];
 const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'Инес', 'Рауль', 'Пепа'];
-const TEAM_NAMES = ['ОГОНЬ', 'ЛЁД'];
+const TEAM_NAMES = ['КОМАНДА 1', 'КОМАНДА 2'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO', bajada: 'BAJADA', chiquita: 'CHIQUITA' };
 const SERVE_NAMES = { flat: 'SAQUE PLANO', slice: 'SAQUE CORTADO', kick: 'SAQUE LIFTADO' };
 const SHOT_RU = { drive: 'драйв', volley: 'воле', lob: 'свеча', drop: 'дехада', smash: 'смэш', bandeja: 'бандеха', vibora: 'вибора', por3: 'por 3', slice: 'резаный', bajada: 'бахада', chiquita: 'чикита' };
@@ -1651,35 +1651,38 @@ function renderLobby() {
   lastLobbyRender = key;
   const T = G.tour;
   $('lobbyCode').textContent = T ? 'ТУРНИР' : Net.code || '----';
-  const teams = $('teams'); teams.textContent = '';
+  // the court: team 1 on the far half, team 2 on the near half; in landscape the court lies sideways
+  const court = $('teams'); court.textContent = '';
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  court.append(mk('i', 'ln s1'), mk('i', 'ln s2'), mk('i', 'ln c'), mk('i', 'net'), mk('div', 'tlab t0', TEAM_NAMES[0]), mk('div', 'tlab t1', TEAM_NAMES[1]));
+  const ICON = { human: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>', bot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/>', wait: '<path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9"/>' };
   for (const t of [0, 1]) {
-    const col = document.createElement('div'); col.className = 'team-col';
-    col.style.setProperty('--tc', t === 0 ? 'var(--orange)' : 'var(--cyan)');
-    const h = document.createElement('h3'); h.textContent = 'КОМАНДА ' + TEAM_NAMES[t]; h.style.color = 'var(--tc)'; col.appendChild(h);
-    for (const s of teamSlots(t)) {
+    const ss = teamSlots(t);
+    ss.forEach((s, k) => {
       const slot = G.slots[s];
-      const card = document.createElement('div'); card.className = 'seat glass' + (slot.k === 'bot' ? ' empty' : '');
-      card.style.setProperty('--tc', t === 0 ? 'var(--orange)' : 'var(--cyan)');
-      if (slot.k === 'human') {
-        const a = document.createElement('div'); a.className = 'ava'; a.innerHTML = '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>';
-        const n = document.createElement('div'); n.className = 'nm'; n.textContent = slot.n;
-        card.append(a, n);
-        if (s === mySlot) { const c = document.createElement('span'); c.className = 'chip me'; c.textContent = 'ТЫ'; card.appendChild(c); }
-        else { const c = document.createElement('span'); c.className = 'chip'; c.textContent = slot.peer === (isHost ? Net.myPeer : Net.hostPeer) ? 'ХОСТ' : 'ИГРОК'; card.appendChild(c); }
+      const pos = mk('div', 'seatpos');
+      pos.style.setProperty('--tc', t === 0 ? 'var(--orange)' : 'var(--cyan)');
+      pos.style.setProperty('--u', t === 0 ? 0.27 : 0.73);
+      pos.style.setProperty('--v', ss.length === 1 ? 0.5 : k === 0 ? 0.27 : 0.73);
+      const human = slot.k === 'human';
+      const tok = mk(human || !T ? 'button' : 'div', 'tok' + (human ? '' : ' free') + (s === mySlot ? ' me' : ''));
+      tok.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (human ? ICON.human : T && !T.bots[s] ? ICON.wait : ICON.bot) + '</svg>';
+      if (human) {
+        tok.setAttribute('aria-label', slot.n);
+        const host = slot.peer === (isHost ? Net.myPeer : Net.hostPeer);
+        if (s === mySlot) tok.append(mk('span', 'tag you', 'ТЫ'));
+        else if (host) tok.append(mk('span', 'tag host', 'ХОСТ'));
+        pos.append(tok, mk('div', 'nm', slot.n));
+      } else if (T) {
+        pos.append(tok, mk('div', 'nm muted', slot.n), mk('div', 'wait', T.bots[s] ? 'бот' : 'ждём · иначе бот'));
       } else {
-        if (T) {
-          const n = document.createElement('div'); n.className = 'nm'; n.textContent = slot.n;
-          const c = document.createElement('span'); c.className = 'chip'; c.textContent = T.bots[s] ? 'БОТ' : 'ЖДЁМ · ИНАЧЕ БОТ';
-          card.append(n, c);
-        } else {
-          const c = document.createElement('span'); c.className = 'chip'; c.textContent = 'БОТ'; card.appendChild(c);
-          const b = document.createElement('button'); b.className = 'sit'; b.textContent = 'Сесть';
-          b.addEventListener('click', () => sitAt(s)); card.appendChild(b);
-        }
+        tok.setAttribute('aria-label', 'Сесть на место бота ' + slot.n);
+        tok.addEventListener('click', () => sitAt(s));
+        const sit = mk('button', 'sitb', 'Сесть'); sit.addEventListener('click', () => sitAt(s));
+        pos.append(tok, mk('div', 'nm muted', 'Бот ' + slot.n), sit);
       }
-      col.appendChild(card);
-    }
-    teams.appendChild(col);
+      court.append(pos);
+    });
   }
   const humans = G.slots.filter((s) => s.k === 'human').length;
   if (T) {
