@@ -1841,10 +1841,10 @@ function openNameGate(required) {
   $('ngSkip').classList.add('hidden');
   show('nameGate');
   ngValidate();
-  tgStop(); tgRender();
+  tgStop(); tgRender().then(ngButtons);
   setTimeout(() => { try { $('ngIn').focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 350);
 }
-function ngState(text, cls) { const e = $('ngState'); e.textContent = text; e.className = 'ng-state' + (cls ? ' ' + cls : ''); }
+function ngState(text, cls) { const e = $('ngState'); e.textContent = text; e.className = 'ng-state' + (cls ? ' ' + cls : ''); setTimeout(ngButtons, 0); }
 function ngValidate() {
   const v = $('ngIn').value, seq = ++nameGate.seq;
   clearTimeout(nameGate.timer);
@@ -1914,7 +1914,10 @@ async function tgAction() {
   const login = !(u && account.state === 'ok');
   const r = login ? await account.tgLogin() : await account.tgLink();
   if (!r.code) { ngState(account.msg(r.err || 'offline'), 'err'); return; }
-  tgUI.flow = { code: r.code, key: r.key, login, until: Date.now() + (r.ttl || 600) * 1000 };
+  tgStartFlow(r, login, false);
+}
+function tgStartFlow(r, login, first) {
+  tgUI.flow = { code: r.code, key: r.key, login, first, until: Date.now() + (r.ttl || 600) * 1000 };
   $('tgOpen').href = r.url || 'https://t.me/' + r.bot;
   const how = $('tgHow'); how.textContent = '';
   const b1 = document.createElement('b'); b1.textContent = '@' + r.bot;
@@ -1929,7 +1932,7 @@ async function tgAction() {
     const p = await account.tgPoll(f.code, f.key);
     if (tgUI.flow !== f) return;
     if (p.status === 'ok' && p.user) { tgStop(); account.apply(p); S.name = account.name; ngDone(); alertLike('Вход через Telegram: ' + account.name); return; }
-    if (p.status === 'linked') { tgStop(); await account.refresh(); tgRender(); ngState('Telegram привязан ✓', 'ok'); return; }
+    if (p.status === 'linked') { tgStop(); await account.refresh(); if (f.first) { ngDone(); alertLike('Telegram привязан ✓'); return; } tgRender(); ngState('Telegram привязан ✓', 'ok'); return; }
     if (p.status === 'none') { tgStop(); tgRender(); ngState(f.login ? 'К этому Telegram не привязан аккаунт. Выбери имя, а потом привяжи Telegram' : 'Не получилось — попробуй ещё раз', 'err'); return; }
     if (p.status === 'taken') { tgStop(); tgRender(); ngState('Этот Telegram уже привязан к другому игроку', 'err'); return; }
     if (p.status === 'expired') { tgStop(); tgRender(); ngState('Код устарел — получи новый', 'err'); return; }
@@ -1937,7 +1940,41 @@ async function tgAction() {
   };
   tgUI.timer = setTimeout(poll, 2500);
 }
+// First entry: the name is taken and Telegram is linked in one tap. The Telegram window is opened right in the tap
+// (browsers block windows opened later), then pointed at the bot once the name is saved and the code is ready.
+function ngFirstMode() { return !!(tgUI.info && tgUI.info.enabled && !(account.user && account.state === 'ok')); }
+function ngButtons() {
+  const first = ngFirstMode();
+  $('ngTg').classList.toggle('hidden', !first);
+  $('ngTg').disabled = !nameGate.ok;
+  $('ngOk').classList.toggle('btn-primary', !first);
+  $('ngOk').classList.toggle('btn-secondary', first); $('ngOk').classList.toggle('btn-quiet', first);
+  $('ngOk').querySelector('span').textContent = first ? 'Без Telegram' : 'Готово';
+  // in first mode the separate «Уже играл?» box stays (login); its link button is the login flow
+}
+async function ngTelegram() {
+  if (!nameGate.ok || tgUI.flow) return;
+  let w = null;
+  try { w = window.open('', '_blank'); } catch (e) { w = null; }
+  const name = PFNames.clean($('ngIn').value), okey = PFNames.key(name) === PFNames.ownerKey ? $('ngKey').value.trim() : '';
+  $('ngTg').disabled = true; ngState('Сохраняю имя…');
+  const err = await account.claim(name, okey);
+  if (err) {
+    if (w) try { w.close(); } catch (e) { /* ignore */ }
+    ngState(account.msg(err), 'err'); $('ngTg').disabled = false;
+    if (err === 'owner') { $('ngOwner').classList.remove('hidden'); $('ngKey').focus(); }
+    return;
+  }
+  S.name = account.name;
+  const r = await account.tgLink();
+  if (!r.code) { if (w) try { w.close(); } catch (e) { /* ignore */ } ngDone(); return; }
+  tgRender(); tgStartFlow(r, false, true);
+  ngButtons(); $('ngTg').classList.add('hidden');
+  ngState('Имя сохранено ✓ Нажми «Старт» в Telegram', 'ok');
+  if (w && r.url) { try { w.location.href = r.url; } catch (e) { /* the link button below still works */ } }
+}
 function setupNameGate() {
+  $('ngTg').addEventListener('click', ngTelegram);
   $('nameBtn').addEventListener('click', () => openNameGate(false));
   $('ngIn').addEventListener('input', ngValidate);
   $('ngIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') ngSubmit(); });

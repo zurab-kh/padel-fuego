@@ -278,6 +278,10 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 @keyframes fsUp{0%{transform:translateY(16px);opacity:0}30%{opacity:1}100%{transform:translateY(-16px);opacity:0}}
 @media (prefers-reduced-motion: reduce){#fsHint .fs-hand{animation:none}}
 /* Names & tournaments */
+.tg-btn{background:#2AABEE;color:#fff;box-shadow:0 8px 26px rgba(42,171,238,.32),inset 0 1px 0 rgba(255,255,255,.25)}
+.tg-btn svg{width:22px;height:22px;fill:#fff;flex:none}
+.tg-btn[disabled]{background:rgba(42,171,238,.22);color:rgba(255,255,255,.55);box-shadow:none;opacity:1}
+.tg-btn[disabled] svg{fill:rgba(255,255,255,.55)}
 .pf-sheet{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.8);animation:blockIn .25s both}
 .pf-card{width:min(100%,380px);border-radius:24px;padding:20px;background:rgba(18,28,60,.95);border:1px solid var(--line);display:flex;flex-direction:column;gap:12px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .pf-kick{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--orange)}
@@ -698,6 +702,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       </div>
     </div>
     <div class="spacer"></div>
+    <button class="btn tg-btn hidden" id="ngTg" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 4.2 2.9 11.4c-1 .4-1 1.6.1 1.9l4.6 1.4 1.8 5.6c.2.7 1.1.9 1.6.4l2.6-2.4 4.8 3.5c.6.4 1.4.1 1.6-.6l3.2-15.4c.2-.9-.7-1.6-1.6-1.2zM9.6 14.3l8.2-7.3-6.9 8.6-.3 3.2z"/></svg><span>Войти через Telegram</span></button>
     <button class="btn btn-primary" id="ngOk" disabled><span>Готово</span></button>
     <button class="linkbtn ng-skip hidden" id="ngSkip">Нет связи — играть с ботами</button>
   </div>
