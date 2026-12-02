@@ -33,6 +33,7 @@ const DIFF = [
 ];
 // bots' consistency by level (scales their launch errors; a human player is 1)
 const BOT_SKILL = [1.9, 1.75, 1.45];
+const BOT_ACCEL = [3.2, 4.2, 5.5];   // 1/s: how quickly a bot gets up to running speed
 const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'Инес', 'Рауль', 'Пепа'];
 const TEAM_NAMES = ['КОМАНДА 1', 'КОМАНДА 2'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO', bajada: 'BAJADA', chiquita: 'CHIQUITA' };
@@ -593,7 +594,8 @@ function botThink(s, dt, now) {
     const lf = lastFenceT(now);
     if (lf > 0 && now - lf < d.react + 0.2 && mem.target) target = mem.target;  // fence bounce: needs a moment to read it
     else if (designated(t, now) === s) {
-      const ic = getIC(s, now, d.speed, d.react * 0.5);
+      // plan with the first step included: a bot needs ~half its acceleration time before it is at speed
+      const ic = getIC(s, now, d.speed, d.react * 0.5 + 0.5 / BOT_ACCEL[G.diff]);
       if (ic) target = [ic.x, ic.z];
     }
     mem.target = target;
@@ -601,7 +603,7 @@ function botThink(s, dt, now) {
   if (G.phase === 'point' && now - G.phaseAt > 0.9) { const sp = servePositions()[s]; target = sp; }
   if (G.phase === 'point' && now - G.phaseAt <= 0.9) target = [p.x, p.z];
   // a real first step: a bot needs a moment to get up to speed (a sprint takes ~0.3–0.5 s), so pace and angles beat it
-  if (G.phase !== 'serve') moveToward(p, target[0], target[1], G.phase === 'point' ? 2.3 : d.speed, dt, [3.2, 4.2, 5.5][G.diff]);
+  if (G.phase !== 'serve') moveToward(p, target[0], target[1], G.phase === 'point' ? 2.3 : d.speed, dt, BOT_ACCEL[G.diff]);
   else { p.vx *= 0.8; p.vz *= 0.8; }
   // hit
   if (G.phase === 'rally') {

@@ -277,7 +277,8 @@ export function hittableIdx(traj, i, team) {
   const b = traj.B[i];
   if (b > 1) return false;
   if (traj.shot.sv && b < 1) return false;
-  return y >= 0.1 && y <= 2.95 && Math.abs(z) < C.L;
+  // below ~20 cm a ball cannot be played (a slice or a bandeja that dies off the glass wins the point)
+  return y >= 0.2 && y <= 2.95 && Math.abs(z) < C.L;
 }
 
 // Free flight until the ball comes down to the floor: landing point, time, height over the net.
