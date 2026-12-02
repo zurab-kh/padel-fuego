@@ -848,22 +848,23 @@ function prepFor(i, now) {
     const at = serveAt(i);
     if (at === null) return null;
     const dt = at - now;
-    return dt < SERVE_WINDUP ? { w: 1, side: 1, kind: 'serve', over: false, dt: Math.max(0, dt) } : null;
+    return dt < SERVE_WINDUP ? { w: 1, side: 1, kind: 'serve', over: false, dt: Math.max(0, dt), h: 0.85, cp: serveHandPos(i) } : null;
   }
   if (!ballComing(t, now)) return null;
   let dt, bx, by;
   let bz = null;
-  if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; bz = ti.bz; }
+  let cp = null;
+  if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; bz = ti.bz; cp = [ti.bx, ti.by, ti.bz]; }
   else {
     if (designated(t, now) !== i) return null;
     const ic = getIC(i, now, speedOf(i), 0.05); if (!ic) return null;
-    dt = ic.t - now; bx = ic.bx; by = ic.y;
+    dt = ic.t - now; bx = ic.bx; by = ic.y; cp = [ic.bx, ic.y, ic.bz];
   }
   const w = clamp(1 - (dt - 0.1) / 0.5, 0, 1);
   if (w <= 0) return null;
   const side = Math.sign((bx - p.x) * rightSign(t)) || 1;
   const near = Math.abs(players[i].z) < 4.5;
-  return { w, side, h: by, over: by > 1.75, kind: near ? 'volley' : 'drive', dt, reach: bz !== null ? reachVec(i, bx, bz, by > 1.75 ? 0.4 : side) : null };
+  return { w, side, h: by, cp, over: by > 1.75, kind: near ? 'volley' : 'drive', dt, reach: bz !== null ? reachVec(i, bx, bz, by > 1.75 ? 0.4 : side) : null };
 }
 let lastTiming = null;
 let perfStreak = 0;

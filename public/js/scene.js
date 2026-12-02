@@ -696,13 +696,14 @@ export function createScene(canvas, opts = {}) {
     return side < 0 ? [P.bhB, P.bhC, P.bhF] : [P.fhB, P.fhC, P.fhF];
   }
 
+  const _QI = Object.freeze(new THREE.Quaternion());
   const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _m = new THREE.Matrix4();
   function aimBone(bone, child, dirWorld, w) {
     if (w <= 0.001) return;
     bone.getWorldPosition(_v1); child.getWorldPosition(_v2);
     _v2.sub(_v1).normalize();
     _q1.setFromUnitVectors(_v2, dirWorld);
-    if (w < 1) _q1.slerp(_qi, 1 - w);
+    if (w < 1) _q1.slerp(_QI, 1 - w);   // blend toward NO rotation (a constant: _qi is scratch space elsewhere)
     bone.getWorldQuaternion(_q2);
     _q1.multiply(_q2);
     bone.parent.getWorldQuaternion(_q3).invert();
@@ -740,7 +741,7 @@ export function createScene(canvas, opts = {}) {
     // underhand serve: take-back beside the right hip (never across the back), contact in front at hip height,
     // short follow-through forward to chest height
     sv: [
-      { hand: V(0.52, -0.16, 0.74), rd: V(0.25, -0.85, -0.45), lhand: V(0.02, 0.42, 1.0), pole: V(0.7, -0.2, -0.7), tw: 0.22 },
+      { hand: V(0.5, -0.04, 0.7), rd: V(0.3, -0.75, -0.6), lhand: V(0.02, 0.42, 1.0), pole: V(0.7, -0.2, -0.7), tw: 0.16 },
       { hand: V(0.3, 0.3, 0.78), rd: V(0.3, 0.85, -0.2), lhand: V(-0.3, 0.1, 1.0), pole: V(0.4, -0.3, -0.8), tw: 0 },
       { hand: V(0.14, 0.52, 1.18), rd: V(0.1, 0.55, 0.83), lhand: V(-0.3, 0.15, 1.0), pole: V(0.5, -0.4, -0.75), tw: -0.22 },
     ],
@@ -779,12 +780,12 @@ export function createScene(canvas, opts = {}) {
   // swing: p 0..1 starting at contact; prep: take-back weight before contact
   function strokeKeys(sw, prep, mood) {
     const R = STROKES.ready;
-    if (mood && !(sw && sw.p < 1)) { const k = lerpKey(R, mood > 0 ? STROKES.win : STROKES.lose, Math.min(1, Math.abs(mood))); k.active = true; return k; }
+    if (mood && !(sw && sw.p < 1)) { const k = lerpKey(R, mood > 0 ? STROKES.win : STROKES.lose, Math.min(1, Math.abs(mood))); k.active = true; k.act = Math.min(1, Math.abs(mood) * 2.5); return k; }
     if (sw && sw.p < 1) {
       // the swing state starts AT contact: contact pose → follow-through → recover
       const [, Cc, F] = strokeOf(sw.kind, sw.side), p = sw.p;
       const k = p < 0.42 ? lerpKey(Cc, F, 1 - Math.pow(1 - p / 0.42, 2)) : lerpKey(F, R, easeIO((p - 0.42) / 0.58));
-      k.active = true; return k;
+      k.active = true; k.act = 1 - smooth(0.85, 1, p); return k;
     }
     if (prep && prep.w > 0) {
       // before contact: ready → take-back, then the forward swing lands on the contact pose as the ball arrives
@@ -792,9 +793,9 @@ export function createScene(canvas, opts = {}) {
       let k;
       if (prep.dt !== undefined && prep.dt < 0.16) k = lerpKey(B, Cc, Math.pow(1 - Math.max(0, prep.dt) / 0.16, 1.6));
       else k = lerpKey(R, B, easeIO(prep.w));
-      k.active = prep.w > 0.3; return k;
+      k.active = prep.w > 0.3; k.act = smooth(0.1, 0.5, prep.w); return k;
     }
-    const k = lerpKey(R, R, 0); k.active = false; return k;
+    const k = lerpKey(R, R, 0); k.active = false; k.act = 0; return k;
   }
   const _tA = new THREE.Vector3(), _tP = new THREE.Vector3(), _tO = new THREE.Vector3(), _tQ = new THREE.Vector3();
   const _S = new THREE.Vector3(), _E = new THREE.Vector3(), _H = new THREE.Vector3(), _d = new THREE.Vector3(), _pp = new THREE.Vector3(), _ET = new THREE.Vector3();
@@ -1022,7 +1023,8 @@ export function createScene(canvas, opts = {}) {
       if (!S) return null;
       const lead = Math.min(S.contact, n === 'sv' ? 0.6 : 0.95);
       if (prep.dt > lead) return null;
-      return { n, S, t: S.contact - Math.max(0, prep.dt), w: Math.min(1, (lead - prep.dt) / 0.18) };
+      // blend in together with the preparation itself (never a step into the middle of the take-back)
+      return { n, S, t: S.contact - Math.max(0, prep.dt), w: Math.min(1, (lead - prep.dt) / 0.18) * smooth(0, 1, prep.w) };
     }
     return null;
   }
@@ -1030,10 +1032,21 @@ export function createScene(canvas, opts = {}) {
   const _upW = new THREE.Vector3(0, 1, 0);
   const _fl = new THREE.Vector3(), _fr = new THREE.Vector3(), _hw = new THREE.Vector3(), _knee = new THREE.Vector3();
   const _face = new THREE.Vector3(), _cpD = new THREE.Vector3(), _S2 = new THREE.Vector3(), _E2 = new THREE.Vector3(), _H2 = new THREE.Vector3(), _pole = new THREE.Vector3();
-  const FACE_Y = 0.27;   // racket face centre along the handle axis (paddle local, m)
+  const FACE_Y = 0.27;
+  const _sR = new THREE.Vector3(), _sL = new THREE.Vector3(), _lat = new THREE.Vector3(), _chF = new THREE.Vector3(), _mid = new THREE.Vector3();
+  const ARMS = (b) => [[b.RightArm, b.RightForeArm, b.RightHand, 1], [b.LeftArm, b.LeftForeArm, b.LeftHand, -1]];   // racket face centre along the handle axis (paddle local, m)
   const _leanAx = new THREE.Vector3(), _leanQ = new THREE.Quaternion(), _yawQ = new THREE.Quaternion(), _upAx = new THREE.Vector3(0, 1, 0);
   const _cx = new THREE.Vector3(), _cy = new THREE.Vector3(), _cz = new THREE.Vector3(), _pq = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
   function poseRealPlayer(pm, st, dt) {
+    // every clip is bound once, up front, at zero weight: an action created mid-game snapshots the bones' current
+    // (already animated) pose as its rest state, and the arms visibly jump on the first frame it plays
+    if (!pm.clipsReady) {
+      pm.clipsReady = true;
+      for (const n in assets.strokes) if (!pm.strokeActs[n]) { const a = pm.strokeActs[n] = pm.mixer.clipAction(assets.strokes[n].clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
+      pm.lacts = pm.lacts || {};
+      for (const k in assets.loco) if (!pm.lacts[k]) { const a = pm.lacts[k] = pm.mixer.clipAction(assets.loco[k].clip); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * assets.loco[k].clip.duration; a.setEffectiveWeight(0); }
+      if (assets.cele && !pm.celeAct) { const a = pm.celeAct = pm.mixer.clipAction(assets.cele.clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
+    }
     const base = pm.team === 0 ? Math.PI : 0;
     const sp = st.speed || 0;
     // movement-relative facing: run where you go, backpedal when retreating, square up to hit
@@ -1060,7 +1073,7 @@ export function createScene(canvas, opts = {}) {
     let wsum = 0;
     for (const n in assets.strokes) {
       const tw = plan && plan.n === n ? plan.w : 0;
-      pm.sws[n] = (pm.sws[n] || 0) + (tw - (pm.sws[n] || 0)) * Math.min(1, dt * (tw > (pm.sws[n] || 0) ? 16 : 9));
+      pm.sws[n] = (pm.sws[n] || 0) + (tw - (pm.sws[n] || 0)) * Math.min(1, dt * (tw > (pm.sws[n] || 0) ? 10 : 7));
       wsum += pm.sws[n];
     }
     pm.strokeW = Math.min(1, wsum);
@@ -1203,7 +1216,9 @@ export function createScene(canvas, opts = {}) {
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
     const K = strokeKeys(sw, prep, st.mood || 0);
     const runK = Math.min(1, sp / 5);
-    const wArm = (K.active ? 1 : (0.85 - runK * 0.35) * (1 - (pm.mocapLocoW || 0))) * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
+    // procedural arm weight flows between the clip-driven pose and the stroke path (never a 0 → 1 step)
+    const wBase = (0.85 - runK * 0.35) * (1 - (pm.mocapLocoW || 0));
+    const wArm = (wBase + (1 - wBase) * (K.act || 0)) * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
     // torso coil: shoulders turn back on the take-back and unwind through contact
     if (b.Spine) twistBone(b.Spine, K.tw * 0.45 * wArm);
     if (b.Spine2 || b.Spine1) twistBone(b.Spine2 || b.Spine1, K.tw * 0.55 * wArm);
@@ -1266,10 +1281,12 @@ export function createScene(canvas, opts = {}) {
     }
     // ---- the racket meets the ball: around contact the arm is pulled (two-bone IK on top of the clip) so the
     // face centre lands on the real contact point — mocap swings are recorded at one height and one stance ----
+    let contactW = 0;
     {
       let cw = 0, cx = 0, cy = 0, cz = 0;
       if (sw && sw.cp && sw.t !== undefined && sw.t < 0.16) { cw = 1 - smooth(0.03, 0.16, sw.t); [cx, cy, cz] = sw.cp; }
-      else if (prep && prep.w > 0 && prep.dt !== undefined && prep.dt < 0.22 && st.ball) { cw = 1 - smooth(0, 0.22, prep.dt); [cx, cy, cz] = st.ball; }
+      else if (prep && prep.w > 0 && prep.cp && prep.dt !== undefined && prep.dt < 0.22) { cw = 1 - smooth(0, 0.22, prep.dt); [cx, cy, cz] = prep.cp; }   // reach for where the ball WILL be met, never for the ball still in flight
+      contactW = cw;
       if (cw > 0.01 && pm.paddle.parent === b.RightHand) {
         // tip the racket toward the ball (a low ball: the head drops to it), within what the wrist allows
         const isServe = (sw && sw.kind === 'serve') || (prep && prep.kind === 'serve');
@@ -1294,6 +1311,72 @@ export function createScene(canvas, opts = {}) {
           _pole.copy(_E2).sub(_S2.clone().add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
           _H2.add(_cpD);
           solveArm(b.RightArm, b.RightForeArm, b.RightHand, _H2, _pole, cw);
+        }
+      }
+    }
+    // ---- anatomy guard: a hand may swing back only beside its own shoulder (the natural depth of a take-back);
+    // it never passes behind the back or behind the spine. Measured in the chest's own frame (from the shoulders,
+    // so it turns with the torso coil); a pose that breaks it is pulled forward by IK, elbow bending as before. ----
+    if (b.LeftArm && b.LeftForeArm && b.LeftHand) {
+      b.RightArm.getWorldPosition(_sR); b.LeftArm.getWorldPosition(_sL);
+      _lat.subVectors(_sR, _sL); _lat.y = 0;
+      const lw = _lat.length();
+      if (lw > 1e-4) {
+        _lat.divideScalar(lw);
+        _chF.crossVectors(_lat, _upW);
+        pm.body.getWorldQuaternion(_bodyQ); _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
+        if (_chF.dot(_fwd) < 0) _chF.negate();
+        _mid.addVectors(_sR, _sL).multiplyScalar(0.5);
+        const runRelax = 0.14 * Math.min(1, sp / 5);
+        // stroke envelope (racket arm, ground strokes): padel swings are compact — the recorded tennis loop that
+        // lifts the racket behind the head on the take-back and wraps it over the head on the finish is kept
+        // under the shoulder line; volleys and touch shots stay in front of the chest
+        // (the swing state lives on after the hit while the recorded finish plays out: keep the envelope until it blends away)
+        const inSwing = !!(sw && sw.t !== undefined && sw.t < 1.15);
+        const ek = inSwing ? sw.kind : prep && prep.w > 0 ? prep.kind : null;
+        const ew = inSwing ? 1 - smooth(0.8, 1.15, sw.t) : prep && prep.w > 0 ? Math.min(1, prep.w * 1.8) : 0;
+        const ewR = ew * (1 - contactW);   // around contact the ball wins: the racket arm goes where the ball is
+        const tb = inSwing ? 1 - smooth(0, 0.15, sw.t) : 1;          // take-back → finish limits flow over 0.15 s
+        const takeBack = tb > 0.5;
+        const overK = ek === 'smash' || ek === 'bandeja' || ek === 'vibora' || ek === 'por3' || (sw && sw.over) || (prep && prep.over);
+        const touch = ek === 'volley' || ek === 'drop' || ek === 'chiquita';
+        for (const [up, fo, ha, sgn] of ARMS(b)) {
+          ha.getWorldPosition(_H2); _cpD.subVectors(_H2, _mid);
+          const x = _cpD.dot(_lat) * sgn, f = _cpD.dot(_chF);
+          // allowed depth: in front of the chest across the body, down to ~0.24 m behind it beside the shoulder
+          const deep = sgn > 0 ? -0.18 : ek ? -0.1 : -0.18;   // the free arm balances out to the side during a stroke, not back
+          let fmin = x >= 0.3 ? deep : x > 0.05 ? 0.12 + (deep - 0.12) * (x - 0.05) / 0.25 : x > -0.25 ? 0.12 : 0.12 - 0.17 * Math.min(1, (-0.25 - x) / 0.15);
+          fmin -= runRelax;
+          let dy = 0;
+          // the free arm balances at or below shoulder height on ground strokes (overheads point it at the ball)
+          if (sgn < 0 && ek && !overK && ew > 0.01) { const maxL = _sL.y + 0.08; if (_H2.y > maxL) dy = (maxL - _H2.y) * ew; }
+          if (sgn > 0 && ek && ek !== 'serve' && !overK && ew > 0.01) {
+            if (touch) fmin = Math.max(fmin, 0.08 * ewR + fmin * (1 - ewR));
+            // take-back at chest height (volleys and touch shots shorter still), the finish just under the shoulder
+            const maxY = _sR.y + (ek === 'slice' ? 0.22 : lerp(touch ? -0.08 : -0.04, touch ? -0.2 : -0.12, tb));
+            if (_H2.y > maxY) dy = (maxY - _H2.y) * ewR;
+          }
+          const df = f < fmin - 0.004 ? (fmin - f) * (sgn > 0 ? 1 - contactW : 1) : 0;   // at contact the racket hand goes to the ball
+          if (df > 0 || dy < -0.004) {
+            fo.getWorldPosition(_E2); up.getWorldPosition(_S2);
+            _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));
+            _H2.addScaledVector(_chF, df); _H2.y += dy;
+            solveArm(up, fo, ha, _H2, _pole, 1);
+          }
+        }
+        // racket angle on ground strokes: held at an angle, never stood straight up behind or over the head
+        if (ek && ek !== 'serve' && !overK && ew > 0.01 && pm.paddle.parent === b.RightHand) {
+          pm.paddle.getWorldQuaternion(_pq); _face.set(0, 1, 0).applyQuaternion(_pq);
+          const maxEl = lerp(0.8, 0.6, tb);                      // ~35° on the take-back, ~45° on the finish
+          const el = Math.asin(Math.max(-1, Math.min(1, _face.y)));
+          if (el > maxEl) {
+            _cpD.set(_face.x, 0, _face.z);
+            if (_cpD.lengthSq() < 1e-6) _cpD.copy(_chF).negate();
+            _cpD.normalize().multiplyScalar(Math.cos(maxEl)); _cpD.y = Math.sin(maxEl);
+            _qa.setFromUnitVectors(_face, _cpD); _qb.identity().slerp(_qa, ewR);
+            b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
+            b.RightHand.parent.getWorldQuaternion(_qa).invert(); b.RightHand.quaternion.copy(_qa.multiply(_pq)); b.RightHand.updateMatrixWorld(true);
+          }
         }
       }
     }
