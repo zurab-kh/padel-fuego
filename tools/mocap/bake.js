@@ -2,8 +2,10 @@
 // window.bake(landmarksJson, name) -> clip JSON with userData.contact (seconds)
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 async function loadModel(url) {
+  if (/\.glb$/.test(url)) { const l = new GLTFLoader(); l.setMeshoptDecoder(MeshoptDecoder); return l.loadAsync(url); }   // the game's meshopt GLBs
   const json = await (await fetch(url)).json();
   const m = /^data:[^,]*;base64,(.*)$/.exec(json.buffers[0].uri);
   const bin = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
@@ -112,7 +114,7 @@ window.bake = async function bake(data, name, modelUrl) {
     const v = name === 'oh' ? F[k][L.rWr].y - hc.y : name === 'sv' ? F[k][L.rWr].z - hc.z - Math.max(0, F[k][L.rWr].y - hc.y) : F[k][L.rWr].z - hc.z;
     if (v > bestV) { bestV = v; kc = k; }
   }
-  const contact = kc / fps;
+  const contact = typeof data.contact === 'number' ? data.contact : kc / fps;   // segment.py already found it
   const times = Array.from({ length: N }, (_, k) => k / fps);
   const kt = names.map((n) => new THREE.QuaternionKeyframeTrack(bones[n].name + '.quaternion', times, tracks[n]));
   kt.push(new THREE.VectorKeyframeTrack(bones.Hips.name + '.position', times, hipPos));
