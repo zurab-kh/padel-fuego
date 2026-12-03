@@ -61,6 +61,7 @@ let api = null;
 const server = http.createServer((req, res) => {
   let url;
   try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); return res.end(); }
+  if (url.includes('\0')) { res.writeHead(400); return res.end(); }   // a NUL byte makes fs.stat throw (would end the process)
   if (url === '/healthz') { res.writeHead(200); return res.end('ok'); }
   if (url.startsWith('/api/')) {
     if (!api) { res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2' }); return res.end('{"err":"starting"}'); }
@@ -74,7 +75,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.endsWith('/')) url += 'index.html';
   const file = path.normalize(path.join(ROOT, url));
-  if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
+  if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file).toLowerCase();
@@ -119,6 +120,8 @@ let nextId = 1;
 // GRACE ms: the other players see nothing, and the client that comes back with its resume key just carries on.
 const GRACE = 15000;
 const ghosts = new Map();           // resume key -> { ws (the closed one), timer }
+const live = new Map();             // resume key -> the socket that holds it now (to take over a half-open one)
+const LOBBY = 'lobby', LOBBY_MAX = 400, ROOM_MAX = 16;
 
 const ROOM_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
 
@@ -152,6 +155,7 @@ wss.on('connection', (ws) => {
   ws.rooms = new Map();             // room -> presence
   ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
+  live.set(ws.key, ws);
   send(ws, { t: 'hello', peer: ws.peer, key: ws.key });
   let budget = 60, last = Date.now();
   ws.on('message', (raw) => {
@@ -163,32 +167,44 @@ wss.on('connection', (ws) => {
     if (msg && msg.t === 'time' && Number.isFinite(msg.c)) return send(ws, { t: 'time', c: msg.c, s: Date.now() });
     // back after a drop: take over the old peer id and its seats, before any join (the client sends this first)
     if (msg && msg.t === 'resume' && typeof msg.key === 'string' && !ws.rooms.size) {
+      let old = null;
       const g = ghosts.get(msg.key);
-      if (!g || g.ws.peer !== msg.peer) return;
-      ghosts.delete(msg.key); clearTimeout(g.timer);
-      ws.peer = g.ws.peer; ws.key = msg.key; ws.rooms = g.ws.rooms;
+      if (g && g.ws.peer === msg.peer) { ghosts.delete(msg.key); clearTimeout(g.timer); old = g.ws; }
+      else {
+        // the old socket may still look open (a mobile network switch sends no FIN; ping/pong notices only after
+        // 20–40 s): the key proves it is the same client, so take its seats over and drop the stale socket quietly
+        const o = live.get(msg.key);
+        if (!o || o === ws || o.peer !== msg.peer) return;
+        o.replaced = true; old = o; try { o.terminate(); } catch {}
+      }
+      live.delete(ws.key);
+      ws.peer = old.peer; ws.key = msg.key; ws.uid = old.uid; ws.rooms = old.rooms; old.rooms = new Map();
+      live.set(ws.key, ws);
       for (const room of ws.rooms.keys()) { const m = rooms.get(room); if (m) m.set(ws.peer, ws); }
       return send(ws, { t: 'hello', peer: ws.peer, key: ws.key, resumed: true });
     }
     if (!msg || typeof msg.room !== 'string' || !ROOM_RE.test(msg.room)) return;
     const room = msg.room;
     if (msg.t === 'join') {
+      // the account behind this peer, checked by its token (tournament seats trust only this, not what a client says)
+      if (typeof msg.tok === 'string' && api) { const u = api.acc.byToken(msg.tok); ws.uid = u ? u.id : ''; }
       if (ws.rooms.size >= 4 && !ws.rooms.has(room)) return send(ws, { t: 'error', room, code: 'limit_reached' });
       let m = rooms.get(room); if (!m) rooms.set(room, (m = new Map()));
-      if (m.size >= 16 && !m.has(ws.peer)) return send(ws, { t: 'error', room, code: 'room_full' });
+      if (m.size >= (room === LOBBY ? LOBBY_MAX : ROOM_MAX) && !m.has(ws.peer)) return send(ws, { t: 'error', room, code: 'room_full' });
       m.set(ws.peer, ws); if (!ws.rooms.has(room)) ws.rooms.set(room, {});
       const peers = [];
-      for (const [id, other] of m) if (id !== ws.peer) peers.push({ peer: id, p: other.rooms.get(room) || {} });
+      for (const [id, other] of m) if (id !== ws.peer) peers.push({ peer: id, p: other.rooms.get(room) || {}, u: other.uid || undefined });
       send(ws, { t: 'joined', room, peers });
-      broadcast(room, { t: 'pres', room, peer: ws.peer, p: ws.rooms.get(room) }, ws.peer);
+      broadcast(room, { t: 'pres', room, peer: ws.peer, p: ws.rooms.get(room), u: ws.uid || undefined }, ws.peer);
     } else if (msg.t === 'pres') {
       if (!ws.rooms.has(room) || typeof msg.p !== 'object' || msg.p === null) return;
       ws.rooms.set(room, msg.p);
-      broadcast(room, { t: 'pres', room, peer: ws.peer, p: msg.p, ts: Date.now() }, ws.peer);
+      broadcast(room, { t: 'pres', room, peer: ws.peer, p: msg.p, ts: Date.now(), u: ws.uid || undefined }, ws.peer);
     } else if (msg.t === 'leave') leave(ws, room);
   });
   ws.on('close', () => {
-    if (!ws.rooms.size) return;
+    if (live.get(ws.key) === ws) live.delete(ws.key);
+    if (ws.replaced || !ws.rooms.size) return;
     // keep the seats for a while; leave for real only if nobody comes back with the key
     const timer = setTimeout(() => { ghosts.delete(ws.key); for (const room of [...ws.rooms.keys()]) { const m = rooms.get(room); if (m && m.get(ws.peer) === ws) leave(ws, room); } }, GRACE);
     timer.unref && timer.unref();

@@ -69,6 +69,8 @@ export function showFullscreenHelp() {
   dismissed = false;
   if (!hint) hint = makeHint();
   hint.classList.add('on', 'manual');
+  // the bars collapse only by scrolling in landscape: in portrait the swipe does nothing, so say to turn first
+  hint.querySelector('b').textContent = land() ? 'Смахни вверх' : 'Поверни телефон и смахни вверх';
   const off = () => { hint.classList.remove('on', 'manual'); };
   hint.querySelector('.fs-skip').addEventListener('click', off, { once: true });
 }

@@ -378,8 +378,9 @@ export function createScene(canvas, opts = {}) {
   ends[1].userData.dynamic = ends[-1].userData.dynamic = false;
   mergeStatic(ends[1]); mergeStatic(ends[-1]);
 
-  let tapeWob = 0, tapeVel = 0;
+  let tapeWob = 0, tapeVel = 0, netAwake = true;
   function netUpdate(dt) {
+    if (!netAwake) return;   // a still net is not simulated or re-uploaded every frame
     const steps = Math.min(6, Math.ceil(dt / 0.006));
     const h = dt / Math.max(1, steps);
     const c2 = 2600, spring = 30, damp = 5.2;
@@ -416,9 +417,13 @@ export function createScene(canvas, opts = {}) {
     }
     fp.needsUpdate = true;
     tape.position.z = tapeWob * 0.9;
+    let mx = Math.abs(tapeWob) + Math.abs(tapeVel);
+    for (let k = 0; k < nDisp.length && mx < 1e-4; k++) mx = Math.max(mx, Math.abs(nDisp[k]), Math.abs(nVel[k]) * 0.1);
+    if (mx < 1e-4) netAwake = false;
   }
   // ball strikes the net at (x, y) moving with vz: bulge outward around the impact
   function netHit(x, y, vz, speed) {
+    netAwake = true;
     const ci = Math.round(((x + netW / 2) / netW) * (NX - 1)), cj = Math.round(((y - 0.03) / (netH - 0.03)) * (NY - 1));
     const amp = Math.sign(vz || 1) * Math.min(12, 1.5 + speed * 0.6);
     for (let j = 0; j < NY; j++) for (let i = Math.max(1, ci - 14); i <= Math.min(NX - 2, ci + 14); i++) {
@@ -429,7 +434,7 @@ export function createScene(canvas, opts = {}) {
     if (y > netH - 0.15) tapeVel += Math.sign(vz || 1) * Math.min(1.6, speed * 0.08);
   }
   // ball skims the tape: a little tremble
-  function netGraze(x, vz) { tapeVel += Math.sign(vz || 1) * 0.5; netHit(x, netH - 0.04, vz * 0.2, 1.5); }
+  function netGraze(x, vz) { netAwake = true; tapeVel += Math.sign(vz || 1) * 0.5; netHit(x, netH - 0.04, vz * 0.2, 1.5); }
   netUpdate(0.016);
 
   // ---------- Players ----------
@@ -542,7 +547,18 @@ export function createScene(canvas, opts = {}) {
     return { g, body, legs, chest, armPivot, elbow, headG, ring, label, team, runPhase: Math.random() * 6 };
   }
 
-  function removePlayer(pm) { if (pm) { scene.remove(pm.g); if (pm.paddle) scene.remove(pm.paddle); if (pm.swoosh) scene.remove(pm.swoosh.m); if (pm.mixer) pm.mixer.stopAllAction(); } }
+  // GPU objects made for this one player are freed (each match built new ones: name label, shadow, ring, swoosh,
+  // bone textures). The model's geometry and materials are shared with the loaded hero, so they stay.
+  function removePlayer(pm) {
+    if (!pm) return;
+    scene.remove(pm.g); if (pm.paddle && pm.paddle.parent === scene) scene.remove(pm.paddle); if (pm.swoosh) scene.remove(pm.swoosh.m);
+    if (pm.mixer) { pm.mixer.stopAllAction(); if (pm.model) pm.mixer.uncacheRoot(pm.model); }
+    if (pm.label) { pm.label.material.map && pm.label.material.map.dispose(); pm.label.material.dispose(); }
+    if (pm.shadow) { pm.shadow.geometry.dispose(); pm.shadow.material.dispose(); }
+    if (pm.ring) pm.ring.material.dispose();
+    if (pm.swoosh) { pm.swoosh.m.geometry.dispose(); pm.swoosh.m.material.dispose(); }
+    if (pm.model) pm.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose(); });
+  }
 
   function posePlayer(pm, st, dt) { if (pm.real) return poseRealPlayer(pm, st, dt); return poseSimplePlayer(pm, st, dt); }
   function makePlayer(team, name, isMe, variant = 0) { return assets.ok ? makeRealPlayer(team, name, isMe, variant) : makeSimplePlayer(team, name, isMe); }
@@ -1087,7 +1103,7 @@ export function createScene(canvas, opts = {}) {
         headUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q.invert()).normalize();   // world-up at bind, in head space
       });
     }
-    return { real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
+    return { real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
   }
 
   function strokeClipName(kind, side, over) {
@@ -1681,9 +1697,12 @@ export function createScene(canvas, opts = {}) {
       pBase[i * 3] = c.r * gm; pBase[i * 3 + 1] = c.g * gm; pBase[i * 3 + 2] = c.b * gm;
     }
   }
+  let pWas = true;
   function updateParticles(dt) {
+    let any = false;
     for (let i = 0; i < PN; i++) {
       if (pLife[i] <= 0) continue;
+      any = true;
       pLife[i] -= dt;
       if (pLife[i] <= 0) { pPos[i * 3 + 1] = -100; continue; }
       pVel[i * 3 + 1] -= 9 * dt;
@@ -1692,6 +1711,8 @@ export function createScene(canvas, opts = {}) {
       const k = pLife[i] / pMax[i];
       pCol[i * 3] = pBase[i * 3] * k; pCol[i * 3 + 1] = pBase[i * 3 + 1] * k; pCol[i * 3 + 2] = pBase[i * 3 + 2] * k;
     }
+    if (!any && !pWas) return;   // nothing alive: no upload of 400 points every frame
+    pWas = any;
     pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
   }
 
@@ -1774,7 +1795,12 @@ export function createScene(canvas, opts = {}) {
     const dpr = window.devicePixelRatio || 1;
     prMax = quality === 'high' ? Math.min(dpr, 2) : Math.min(dpr, 1.25);
     renderer.setPixelRatio(Math.max(0.75, prMax * prScale));
-    renderer.shadowMap.enabled = quality !== 'low';
+    const sh = quality !== 'low';
+    if (renderer.shadowMap.enabled !== sh) {
+      renderer.shadowMap.enabled = sh;
+      // three.js only re-reads this when a material recompiles: without it shadows stayed off (or kept being sampled)
+      scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+    }
     sun.shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     // post-processing (MSAA target + bloom) costs over half the frame: only on «Максимум»; «Баланс»/«Эконом» render directly
@@ -1876,8 +1902,9 @@ export function createScene(canvas, opts = {}) {
   }
 
   let adOff = 0;
-  function render(dt) {
-    adaptResolution(dt);
+  const lookS = new THREE.Vector3();
+  function render(dt, realDt = dt) {
+    adaptResolution(realDt);   // the real frame time, not the slowed hit-stop time
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     fenceUpdate(Math.min(dt, 0.05));
@@ -1891,11 +1918,12 @@ export function createScene(canvas, opts = {}) {
     adOff += dt * 0.04; boards.forEach((t) => (t.offset.x = adOff)); ribbonTex.offset.x -= dt * 0.02;
     const cine = dbgCam ? (tmpV.copy(dbgCam[0]), camLook.copy(dbgCam[1]), true) : cinematic(dt, tmpV, camLook);
     if (!cine) camTargets(tmpV, camLook);
-    if (!camReady || cine) { camPos.copy(tmpV); camReady = true; } else camPos.lerp(tmpV, damp(3.5, dt));
+    if (!camReady || cine) { camPos.copy(tmpV); lookS.copy(camLook); camReady = true; }
+    else { camPos.lerp(tmpV, damp(3.5, dt)); lookS.lerp(camLook, damp(6, dt)); camLook.copy(lookS); }   // no jerk when the ball turns
     shakeAmp *= Math.exp(-dt * 9); punch *= Math.exp(-dt * 6);
     camera.position.copy(camPos);
     if (punch > 0.001) camera.position.lerp(camLook, punch * 0.1);
-    if (shakeAmp > 0.002) camera.position.add(_shk.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
+    if (shakeAmp > 0.002 && dt > 0) camera.position.add(_shk.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
     camera.lookAt(camLook);
     if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
   }

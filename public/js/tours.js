@@ -151,7 +151,7 @@ function render() {
   if (!cur) return;
   const t = cur, me = myIdx();
   $('tTitle').textContent = t.name;
-  $('tSub').textContent = FMT[t.fmt] + ' · до ' + t.pts + ' очков, каждый подаёт 2 очка подряд · ' + t.players.length + ' ' + plural(t.players.length, 'игрок', 'игрока', 'игроков') +
+  $('tSub').textContent = FMT[t.fmt] + ' · до ' + t.pts + ' ' + plural(t.pts, 'очка', 'очков', 'очков') + ', каждый подаёт 2 очка подряд · ' + t.players.length + ' ' + plural(t.players.length, 'игрок', 'игрока', 'игроков') +
     (t.st === 'live' ? ' · раунд ' + Math.min(t.R.length, currentRound(t) + 1) + ' из ' + t.rounds : t.st === 'done' ? ' · завершён' : '');
   // top box: join / my next match / winner
   const top = $('tTop'); top.textContent = '';
@@ -186,7 +186,7 @@ function render() {
       vs.append(el('span', 'r', us.map((i) => (i === me ? 'Ты' : pname(i))).join(' + ')), el('span', 'x', 'VS'), el('span', '', them.map(pname).join(' + ')));
       box.append(vs);
       const waitRound = t.fmt === 'mexicano' && nx.r !== t.R.length - 1;
-      box.append(el('div', 't2', 'Игра до ' + t.pts + ' очков, каждый подаёт 2 очка подряд. Партнёр и соперники заходят в этот же матч; кого нет — за того играет бот.'));
+      box.append(el('div', 't2', 'Игра до ' + t.pts + ' ' + plural(t.pts, 'очка', 'очков', 'очков') + ', каждый подаёт 2 очка подряд. Партнёр и соперники заходят в этот же матч; кого нет — за того играет бот.'));
       const b = el('button', 'btn btn-primary tplay'); b.append(el('span', '', 'Играть матч'));
       b.disabled = waitRound;
       b.addEventListener('click', () => { stopPoll(); ctx.play(t, nx.r, nx.m); });
@@ -305,7 +305,7 @@ function renderAdmin() {
   const t = cur;
   const add = (label, cls, fn) => { const b = el('button', 'mini ' + (cls || ''), label); b.addEventListener('click', fn); box.append(b); };
   if (t.st !== 'done') add('Пригласить в турнир', '', async () => {
-    const url = location.origin + '/?t=' + t.id;
+    const url = location.origin + location.pathname + '?t=' + t.id;   // same path as room invites
     try {
       if (navigator.share) { await navigator.share({ title: 'Padel Fuego', text: 'Турнир «' + t.name + '» — ' + FMT[t.fmt] + '. Присоединяйся!', url }); return; }
       await navigator.clipboard.writeText(url); setStatus('Ссылка скопирована');

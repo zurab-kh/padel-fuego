@@ -106,8 +106,12 @@ export function computeTraj(shot) {
   let exitReason = null;
   let wasIn = Math.abs(x) <= C.W + 0.05 && Math.abs(z) <= C.L + 0.05;
 
+  // a serve that touched the net and landed in the box is a let — unless it then hits the fence before its second
+  // bounce (FIP): that is a fault. So the let is only decided once the ball is done; until then nobody plays it.
+  let letAt = -1;
   const setOutcome = (i, winner, reason) => {
     if (outcome) return;
+    if (letAt >= 0 && reason !== 'malla') { outcome = { t: i * DT, winner: -1, reason: 'let', fault: false }; return; }
     outcome = { t: i * DT, winner, reason, fault: !!shot.sv && winner === recv };
   };
   const seed = (shot.sd || 1) % 100000;
@@ -135,7 +139,7 @@ export function computeTraj(shot) {
   for (let i = 0; i <= n; i++) {
     P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
     W[i * 3] = st.wx; W[i * 3 + 1] = st.wy; W[i * 3 + 2] = st.wz;
-    B[i] = bounces; LIVE[i] = outcome ? 0 : 1;
+    B[i] = bounces; LIVE[i] = outcome || letAt >= 0 ? 0 : 1;
     if (i === n) break;
 
     if (stuck) continue;
@@ -191,9 +195,10 @@ export function computeTraj(shot) {
         else if (s === recv) {
           bounces++;
           if (bounces === 1 && shot.sv) {
-            const inBox = Math.abs(nz) <= C.SERVICE && Math.abs(nx) <= C.W && Math.sign(nx || 1) === shot.bx;
+            // the lines belong to the box: a ball touching the service or centre line is good
+            const inBox = Math.abs(nz) <= C.SERVICE + C.R && Math.abs(nx) <= C.W && nx * shot.bx >= -C.R;
             if (!inBox) setOutcome(i, recv, 'saque');
-            else if (netTouched && !outcome) { outcome = { t: i * DT, winner: -1, reason: 'let', fault: false }; }
+            else if (netTouched && !outcome) letAt = i;
           }
           if (bounces >= 2) setOutcome(i, team, 'doble');
         } else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
@@ -526,7 +531,7 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     if (!hittableIdx(traj, i, team)) { if (best && !traj.LIVE[i]) break; continue; }
     const bx = traj.P[i * 3], by = traj.P[i * 3 + 1], bz = traj.P[i * 3 + 2];
     const b = traj.B[i];
-    const out = Math.abs(bx) > C.W - 0.1;
+    const out = Math.abs(bx) > C.W + 0.05;   // a ball still touching the side glass is played from inside, not via the door
     const sx = clamp(bx - rs * 0.45, out ? -7 : -4.7, out ? 7 : 4.7);
     const sz = ts * clamp(ts * (bz + ts * 0.35), 0.5, out ? 11.5 : 9.75);
     const t = traj.t0 + i * C.DT;

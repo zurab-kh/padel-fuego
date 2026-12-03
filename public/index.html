@@ -263,8 +263,10 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 html.ios-scroll,html.ios-scroll body{overflow-y:auto;height:auto;touch-action:pan-y}
 html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120px)}
 .screen{overscroll-behavior:contain}
-#fsHint{position:fixed;inset:0;z-index:95;display:none;align-items:center;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.78);touch-action:pan-y}
+#fsHint{position:fixed;inset:0;z-index:95;overflow-y:auto;display:none;align-items:flex-start;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.78);touch-action:pan-y}
 #fsHint.on{display:flex}
+/* centred by auto margins: a card taller than a short landscape screen scrolls instead of being cut off */
+.pf-sheet>*,#fsHint>.fs-card{margin-block:auto}
 #fsHint .fs-card{max-width:420px;border-radius:24px;padding:18px 20px;background:rgba(18,28,60,.92);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
 #fsHint b{font-family:'Bebas Neue',Impact,sans-serif;font-size:34px;letter-spacing:.02em;line-height:1}
 #fsHint p{margin:0;font-size:14px;line-height:1.45;color:#d3dcf5;text-wrap:pretty}
@@ -280,7 +282,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tg-btn svg{width:22px;height:22px;fill:#fff;flex:none}
 .tg-btn[disabled]{background:rgba(42,171,238,.22);color:rgba(255,255,255,.55);box-shadow:none;opacity:1}
 .tg-btn[disabled] svg{fill:rgba(255,255,255,.55)}
-.pf-sheet{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.8);animation:blockIn .25s both}
+.pf-sheet{position:fixed;inset:0;z-index:100;overflow-y:auto;display:flex;align-items:flex-start;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.8);animation:blockIn .25s both}
 .pf-card{width:min(100%,380px);border-radius:24px;padding:20px;background:rgba(18,28,60,.95);border:1px solid var(--line);display:flex;flex-direction:column;gap:12px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .pf-kick{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--orange)}
 .pf-big{font-size:64px;line-height:.9;letter-spacing:.08em;background:var(--fuego);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
@@ -407,7 +409,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tok .tag.host{background:rgba(7,11,26,.9);color:var(--gold);box-shadow:inset 0 0 0 1px rgba(255,210,63,.5)}
 .seatpos .nm{max-width:100%;padding:3px 9px;border-radius:99px;background:rgba(7,11,26,.72);font-weight:700;font-size:13px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .seatpos .nm.muted{color:#c3cde8;font-weight:500}
-.seatpos .sitb{pointer-events:auto;min-height:32px;padding:5px 14px;border-radius:99px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#fff;background:color-mix(in srgb,var(--tc) 55%,rgba(7,11,26,.6));box-shadow:inset 0 0 0 1px var(--tc)}
+.seatpos .sitb{pointer-events:auto;min-height:40px;padding:5px 14px;border-radius:99px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#fff;background:color-mix(in srgb,var(--tc) 55%,rgba(7,11,26,.6));box-shadow:inset 0 0 0 1px var(--tc)}
 .seatpos .wait{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#dce6ff;opacity:.85}
 .lfoot{display:flex;flex-direction:column;gap:12px}
 @media (prefers-reduced-motion: reduce){.tok.me{animation:none}}
@@ -428,7 +430,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 [data-lay=land] .tok svg{width:22px;height:22px}
 [data-lay=land] .tok .tag{bottom:-6px;font-size:9px}
 [data-lay=land] .seatpos .nm{font-size:12px;padding:2px 8px}
-[data-lay=land] .seatpos .sitb{min-height:28px;padding:3px 12px;font-size:11px}
+[data-lay=land] .seatpos .sitb{min-height:36px;padding:3px 12px;font-size:11px}
 [data-lay=land] .seatpos .nm.muted:has(+ .sitb){display:none}
 [data-lay=land] .lcourt .tlab{bottom:auto;top:-30px;font-size:17px;opacity:1}
 [data-lay=land] #lobby .lcourt-wrap{padding-top:30px}
@@ -682,7 +684,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M15 7l5 5-5 5M9 7l-5 5 5 5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Вибора</b><span>свайп вбок</span></div><p>Резаный удар сверху с боковым вращением: мяч уходит к боковому стеклу и отскакивает в сторону.</p><p class="when">Когда: хочешь атаковать, но без риска смэша.</p></div></div>
 
     <h2>Подача</h2>
-    <div class="glass card tip"><p>Подача снизу после отскока, по диагонали в квадрат соперника — он подсвечен на корте. Пока ведёшь пальцем, на корте видна точка, куда упадёт мяч; красная — подача уйдёт мимо. Наклон свайпа — угол, скорость свайпа — сила. Две попытки; мяч задел сетку и попал в квадрат — переподача.</p>
+    <div class="glass card tip"><p>Подача снизу после отскока, по диагонали в квадрат соперника — он подсвечен на корте. Пока ведёшь пальцем, на корте видна точка, куда упадёт мяч; красная — подача уйдёт мимо. Наклон свайпа — угол, скорость свайпа — сила. Две попытки; линии квадрата — это квадрат. Мяч задел сетку и попал в квадрат — переподача, но если после отскока он ударится в сетку-рабицу — ошибка. Подачу принимает только игрок на диагонали: партнёр мяч не трогает.</p>
       <p><b>В игре 2 на 2</b> у каждого своя половина корта на весь сет. Подающий подаёт из того квадрата, который требует счёт, а после подачи возвращается на свою половину; напарник свою половину не меняет и ждёт у сетки. Принимает всегда тот, на чью половину идёт подача.</p>
       <ul>
         <li><b>Свайп вверх — плоская (plano).</b> Самая быстрая, до 85–90 км/ч. На полной силе есть риск уйти за линию квадрата.</li>
@@ -737,11 +739,11 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 <!-- ONLINE -->
 <section class="screen hidden" id="online" style="background:var(--bg)">
   <div class="screen-inner">
-    <div class="head"><button class="iconbtn glass back"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">ОНЛАЙН</div><div class="sub" id="onlineSub">Подключение…</div></div></div>
+    <div class="head"><button class="iconbtn glass back" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">ОНЛАЙН</div><div class="sub" id="onlineSub">Подключение…</div></div></div>
     <div class="note glass card" id="onlineNote">Создай комнату и отправь другу ссылку или код из 4 символов. Режим — <b id="onlineMode">1 на 1</b> (меняется в меню).</div>
     <button class="btn btn-primary" id="createRoom" disabled><span>Создать комнату</span></button>
     <div class="lbl">Войти по коду</div>
-    <div class="joinrow"><input class="name-input" id="codeIn" maxlength="4" placeholder="КОД" autocomplete="off"><button class="btn btn-secondary" id="joinBtn" disabled><span>Войти</span></button></div>
+    <div class="joinrow"><input class="name-input" id="codeIn" maxlength="4" placeholder="КОД" autocomplete="off" aria-label="Код комнаты"><button class="btn btn-secondary" id="joinBtn" disabled><span>Войти</span></button></div>
     <div class="status" id="onlineStatus"></div>
     <div class="lbl">Открытые комнаты</div>
     <div class="rooms" id="rooms"><div class="note">Пока пусто — создай свою.</div></div>
@@ -775,7 +777,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       <input class="name-input" id="ngKey" placeholder="FUEGO-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Ключ владельца" enterkeyhint="done">
       <div class="note">Ключ вводится один раз на каждом устройстве.</div>
     </div>
-    <div class="note ng-rules">2–16 символов: буквы одного алфавита, цифры, пробел, точка, дефис. Без мата и оскорблений.</div>
+    <div class="note ng-rules">2–16 символов: буквы одного алфавита, цифры, пробел, точка, дефис, апостроф, подчёркивание. Без мата и оскорблений.</div>
     <div class="tg-box hidden" id="tgBox">
       <div class="tg-row">
         <span class="tg-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21.5 4.2 2.9 11.4c-1 .4-1 1.6.1 1.9l4.6 1.4 1.8 5.6c.2.7 1.1.9 1.6.4l2.6-2.4 4.8 3.5c.6.4 1.4.1 1.6-.6l3.2-15.4c.2-.9-.7-1.6-1.6-1.2zM9.6 14.3l8.2-7.3-6.9 8.6-.3 3.2z"/></svg></span>
@@ -905,7 +907,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 <!-- SETTINGS -->
 <section class="screen hidden" id="settings" style="background:var(--bg)">
   <div class="screen-inner">
-    <div class="head"><button class="iconbtn glass" id="setBack"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">НАСТРОЙКИ</div></div>
+    <div class="head"><button class="iconbtn glass" id="setBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">НАСТРОЙКИ</div></div>
     <div class="set-group">
       <div class="lbl">Управление</div>
       <div class="seg" id="leftySeg"><button data-v="0" class="on">Правша</button><button data-v="1">Левша</button></div>
