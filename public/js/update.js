@@ -158,10 +158,39 @@ function createUpdater() {
     if (sw) sw.postMessage({ t: 'use', v: version });
   }
 
-  async function download(path, f, onBytes, reuse) {
+  // the file's identity: sha1(salt | bytes), first 16 hex digits — the same as the server's manifest
+  async function hashOf(salt, buf) {
+    if (!salt || !(window.crypto && crypto.subtle)) return null;
+    const pre = new TextEncoder().encode(salt + '|'), all = new Uint8Array(pre.length + buf.length);
+    all.set(pre); all.set(buf, pre.length);
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-1', all));
+    let h = ''; for (let i = 0; i < 8; i++) h += d[i].toString(16).padStart(2, '0');
+    return h;
+  }
+  // a downloaded file must be exactly the one the manifest names (a deploy can briefly mix old and new servers):
+  // checked, retried a few times, never stored if wrong
+  async function download(path, f, onBytes, reuse, salt) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt) await wait(1500 * attempt);
+      try {
+        let counted = 0;
+        const res = await fetchOnce(path, f, (n) => { counted += n; onBytes(n); }, reuse && attempt === 0);
+        const h = await hashOf(salt, res.buf);
+        if (h === null || h === f.h) return new Response(res.buf, { headers: { 'Content-Type': typeOf(path), ETag: '"' + f.h + '"' } });
+        onBytes(-counted);
+        lastErr = new Error(path + ' hash ' + h + ' ≠ ' + f.h);
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error(path);
+  }
+  async function fetchOnce(path, f, onBytes, reuse) {
     // updating: ?pfu goes past the service worker straight to the server. First install: a plain request, so the
     // files the browser has just downloaded for the game come out of its HTTP cache instead of the network again
-    const r = reuse ? await fetch(path, { cache: 'default' }) : await fetch(path + '?pfu=' + f.h, { cache: 'no-cache' });
+    const ac = 'AbortController' in window ? new AbortController() : null;
+    const tm = ac ? setTimeout(() => ac.abort(), 45000) : 0;   // a stalled transfer must not hang the update forever
+    try {
+    const r = reuse ? await fetch(path, { cache: 'default', signal: ac ? ac.signal : undefined }) : await fetch(path + '?pfu=' + f.h, { cache: 'no-cache', signal: ac ? ac.signal : undefined });
     if (!r.ok) throw new Error(path + ' ' + r.status);
     let buf;
     if (r.body && r.body.getReader) {
@@ -169,7 +198,8 @@ function createUpdater() {
       for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
       buf = new Uint8Array(n); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
     } else { buf = new Uint8Array(await r.arrayBuffer()); onBytes(buf.length); }
-    return new Response(buf, { headers: { 'Content-Type': typeOf(path), ETag: '"' + f.h + '"' } });
+    return { buf };
+    } finally { clearTimeout(tm); }
   }
 
   async function install(m, silent) {
@@ -193,7 +223,7 @@ function createUpdater() {
     const worker = async () => {
       while (next < todo.length) {
         const [path, f] = todo[next++];
-        const res = await download(path, f, (n) => { got += n; if (!silent) ui.progress(Math.min(1, total ? got / total : 1), got, total); }, silent);
+        const res = await download(path, f, (n) => { got += n; if (!silent) ui.progress(Math.max(0, Math.min(1, total ? got / total : 1)), Math.max(0, got), total); }, silent, m.salt);
         await cache.put(path, res);
       }
     };
@@ -238,7 +268,15 @@ function createUpdater() {
       setTimeout(() => ui.release(), 45000);   // never longer than this, whatever happens to the game's loading
     }
     let m;
-    try { m = await manifest(); } catch (e) { gateResolve('offline'); return; }
+    try { m = await manifest(); } catch (e) {
+      gateResolve('offline');
+      // the server may just be waking up (a free host sleeps when idle): keep asking for a while, then update as
+      // soon as the player is not in a match
+      let tries = 0;
+      const again = () => { if (++tries > 20 || updating) return; manifest(6000).then(() => check('wake'), () => setTimeout(again, 4000)); };
+      setTimeout(again, 2500);
+      return;
+    }
     const installed = ls.get('ver');
     if (!swOK) {
       // no service worker (old browser / plain http): the page is always fresh — only greet a new version

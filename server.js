@@ -21,6 +21,9 @@ const TYPES = {
 // ---- release manifest: content hash of every public file; the version is a hash of all of them ----
 const crypto = require('crypto');
 const MTIME = new Map();   // file → mtime at startup: a file edited later (local dev) falls back to a size/mtime ETag
+// Hashes are salted with a release epoch: bumping it changes every file's identity, so every installed copy is
+// downloaded again once (repairs a copy that was stored from the wrong server during a deploy).
+const SALT = 'pf2';
 function buildManifest() {
   const files = {};
   const walk = (dir) => {
@@ -30,13 +33,13 @@ function buildManifest() {
       const rel = '/' + path.relative(ROOT, full).split(path.sep).join('/');
       if (rel === '/sw.js') continue;                       // the worker updates through the browser's own channel
       const buf = fs.readFileSync(full);
-      files[rel] = { h: crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16), s: buf.length };
+      files[rel] = { h: crypto.createHash('sha1').update(SALT + '|').update(buf).digest('hex').slice(0, 16), s: buf.length };
       MTIME.set(rel, fs.statSync(full).mtimeMs);
     }
   };
   walk(ROOT);
   const version = crypto.createHash('sha1').update(Object.keys(files).sort().map((k) => k + ':' + files[k].h).join('|')).digest('hex').slice(0, 10);
-  return { version, files };
+  return { version, salt: SALT, files };
 }
 const MANIFEST = buildManifest();
 const MANIFEST_JSON = JSON.stringify(MANIFEST);
@@ -74,6 +77,10 @@ const server = http.createServer((req, res) => {
     if (rel === '/sw.js') headers['Service-Worker-Allowed'] = '/';
     const known = MANIFEST.files[rel];
     const fresh = known && MTIME.get(rel) === st.mtimeMs;
+    // the updater asks for an exact file version (?pfu=<hash>): never hand it different bytes under that name
+    // (during a deploy the old and the new server answer side by side)
+    const want = /[?&]pfu=([0-9a-f]{16})\b/.exec(req.url || '');
+    if (want && fresh && want[1] !== known.h) { res.writeHead(409, { 'Cache-Control': 'no-store' }); return res.end('version moved'); }
     const etag = '"' + (fresh ? known.h : st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36)) + '"';
     headers.ETag = etag;
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
@@ -165,5 +172,10 @@ setInterval(() => {
 }, 20000);
 
 server.listen(PORT, () => console.log('Padel Fuego on :' + PORT));
+// Render's free plan puts an idle service to sleep after 15 minutes, and waking it takes ~30–50 s (slow first load,
+// a late update check, online rooms unavailable). One service running all month fits the free hours, so keep it up.
+if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== '0') {
+  setInterval(() => { fetch(process.env.RENDER_EXTERNAL_URL + '/healthz').catch(() => {}); }, 10 * 60 * 1000).unref();
+}
 store.init().then(() => { api = createApi(store); }, (e) => { console.error('store init failed', e); api = createApi(store); });
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { store.close().finally(() => process.exit(0)); setTimeout(() => process.exit(0), 4000).unref(); });
