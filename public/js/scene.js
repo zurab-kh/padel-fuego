@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { C, COURT, teamSign } from './physics.js';
+import { C, COURT, teamSign, OVER_KINDS } from './physics.js';
 import { paintFace, FACE } from './rackets.js';
 
 export const TEAM_COL = [0xff7a1a, 0x22d3ff];
@@ -791,6 +791,13 @@ export function createScene(canvas, opts = {}) {
     { hand: V(-0.34, 0.45, 0.95), rd: V(-0.5, 0.82, 0.12), lhand: V(-0.62, -0.1, 1.05), pole: V(-0.1, -0.4, -0.85), tw: -0.05 },
     { hand: V(0.2, 0.62, 0.88), rd: V(-0.1, 0.98, 0.02), lhand: V(-0.62, -0.25, 1.0), pole: V(0.3, -0.5, -0.7), tw: 0.45 },
   ];
+  // backhand volley / dejada: a short punch set in front of the left shoulder (free hand on the throat), contact
+  // well in front, a firm finish that stops at chest height while the free arm draws back
+  STROKES.bvo = [
+    { hand: V(-0.42, 0.14, 1.22), rd: V(-0.35, -0.2, 0.9), lhand: V(-0.28, 0.2, 1.2), pole: V(-0.2, -0.3, -0.9), tw: -0.55 },
+    { hand: V(-0.3, 0.5, 1.08), rd: V(-0.55, 0.75, 0.35), lhand: V(-0.5, -0.05, 1.05), pole: V(-0.1, -0.4, -0.85), tw: -0.05 },
+    { hand: V(-0.14, 0.62, 1.06), rd: V(-0.3, 0.85, 0.42), lhand: V(-0.55, -0.2, 1.0), pole: V(0.1, -0.5, -0.8), tw: 0.12 },
+  ];
   // the server's stance while bouncing the ball: racket hanging relaxed beside the right leg, so the take-back is a
   // pendulum swinging back below the hip (from the ready pose the racket head would swing up past the shoulder)
   STROKES.svR = { hand: V(0.34, 0.2, 0.9), rd: V(0.3, 0.45, -0.84), lhand: V(-0.02, 0.44, 1.02), pole: V(0.5, -0.2, -0.84), tw: 0.05 };
@@ -808,6 +815,7 @@ export function createScene(canvas, opts = {}) {
     if (kind === 'serve') return STROKES.sv;
     if (kind === 'lob') return side < 0 ? STROKES.bh : STROKES.lb;
     if (kind === 'slice') return side < 0 ? STROKES.bsl : STROKES.sl;
+    if (side < 0 && (kind === 'volley' || kind === 'drop')) return STROKES.bvo;
     return side < 0 ? STROKES.bh : STROKES.fh;
   }
   // swing: p 0..1 starting at contact; prep: take-back weight before contact
@@ -831,7 +839,7 @@ export function createScene(canvas, opts = {}) {
     }
     if (prep && prep.w > 0) {
       // before contact: ready → take-back, then the forward swing lands on the contact pose as the ball arrives
-      const [B, Cc] = strokeOf(prep.over ? 'smash' : prep.kind || 'drive', prep.side);
+      const [B, Cc] = strokeOf(prep.over && !OVER_KINDS.has(prep.kind) ? 'smash' : prep.kind || 'drive', prep.side);
       let k;
       if (prep.dt !== undefined && prep.dt < 0.16) k = lerpKey(B, Cc, Math.pow(1 - Math.max(0, prep.dt) / 0.16, 1.6));
       else k = lerpKey(R, B, easeIO(prep.w));

@@ -1,5 +1,5 @@
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, COURT, OUT_X, OUT_Z, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import { chooseShot } from './tactics.js';
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
@@ -51,11 +51,9 @@ function swipeClass(g) {
   const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
   if (ax > ay * 1.15) return 'side';
   if (g.hold && g.dy < 0) return 'uphold';
-  if (g.dy < 0 && g.len < 60 && g.speed < 950) return 'short';
+  if (g.dy < 0 && g.len < 70 && g.speed < 1100) return 'short';
   return g.dy < 0 ? 'up' : 'down';
 }
-const sideAim = (g) => clamp(g.dx / 190, -1, 1);
-const tiltAim = (g) => clamp(g.dx / 130, -1, 1);
 // serve: UP flat · UP and HOLD liftado (topspin kick) · DOWN cortado (slice)
 const serveType = (cls) => (cls === 'down' ? 'slice' : cls === 'uphold' ? 'kick' : 'flat');
 // context: a short soft swipe from the back court is a chiquita (to the feet of the net players), at the net a
@@ -684,6 +682,7 @@ function botThink(s, dt, now) {
   else { const f = Math.pow(0.8, dt * 60); p.vx *= f; p.vz *= f; }   // the same slow-down at 30, 60 or 120 fps
   // hit
   if (G.phase === 'rally') {
+    if (ballComing(t, now)) botPlanAhead(s, now);
     const ci = contactInfo(s, now);
     if (ci && ci.d < 1.15 && mem.whiff !== traj.shot.s) {
       const fire = ci.d < 0.3 || (ci.d > mem.prevD + 0.003 && ci.d < 1.0);
@@ -698,11 +697,28 @@ function botThink(s, dt, now) {
   }
 }
 
-function botHit(s, ci, now) {
+// the shot is chosen by reading the court (tactics.js); a pro sometimes goes for the por 3 on a high ball
+function botChoice(s, ball, bounces, overhead, glass) {
   const t = slotTeam(s), d = DIFF[G.diff];
   const opps = teamSlots(1 - t).map((o) => ({ x: players[o].x, z: players[o].z }));
-  // the shot is chosen by reading the court (tactics.js); a pro sometimes goes for the por 3 on a high ball
-  const c = chooseShot({ ball: ci.ball, team: t, bounces: ci.bounces, overhead: ci.overhead, glass: ci.glass, opps, skill: G.diff, fuego: G.diff === 2 && ci.overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+  return chooseShot({ ball, team: t, bounces, overhead, glass, opps, skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+}
+// a bot decides its shot as it sets up (~0.6 s before contact), like a player does: the take-back then already
+// belongs to that stroke (a cortado high, a lob low and open, a bandeja side-on) instead of changing at contact
+function botPlanAhead(s, now) {
+  const mem = botMem[s], t = slotTeam(s);
+  if (!mem || !traj || (mem.plan && mem.plan.s === traj.shot.s) || designated(t, now) !== s) return;
+  const ic = getIC(s, now, speedOf(s), 0.05);
+  if (!ic || ic.t - now > 0.65) return;
+  const bounces = traj.B[Math.min(traj.n - 1, idxAt(traj, ic.t))], overhead = ic.y > 1.75;
+  mem.plan = { s: traj.shot.s, bounces, overhead, c: botChoice(s, [ic.bx, ic.y, ic.bz], bounces, overhead, offGlass(t, ic.t)) };
+}
+
+function botHit(s, ci, now) {
+  const t = slotTeam(s), d = DIFF[G.diff];
+  // the plan made while setting up holds if the ball arrived as read (same height class, same bounce count)
+  const pl = botMem[s] && botMem[s].plan;
+  const c = pl && pl.s === traj.shot.s && pl.overhead === ci.overhead && pl.bounces === ci.bounces ? pl.c : botChoice(s, ci.ball, ci.bounces, ci.overhead, ci.glass);
   const aim = clamp(c.aim + (Math.random() - 0.5) * d.err * 0.6, -1, 1);
   // a quick ball leaves no time to set up: the shorter the time since the opponent's hit, the likelier a stretch
   const tAvail = now - traj.t0;
@@ -761,7 +777,11 @@ function updateMe(dt, now) {
   if (swipe) {
     const age = localNow() - swipe.at;
     if (serving) {
-      if (!pendingServe) pendingServe = { g: gesture(swipe), at: now + SERVE_WINDUP, rid: G.rid };
+      if (!pendingServe) {
+        const g = gesture(swipe);
+        if (swipeClass(g) === 'tap') { g.power = 0.45; g.aim = 0; }   // a tap: a steady flat serve to the middle of the box
+        pendingServe = { g, at: now + SERVE_WINDUP, rid: G.rid };
+      }
       swipe = null;
     } else if (G.phase === 'rally') {
       const ci = contactInfo(mySlot, now);
@@ -775,7 +795,9 @@ function updateMe(dt, now) {
           const receding = ci.d > lastD + 0.004;
           const late = q !== 'perfect' && receding && swipe.at > cmin.t + 0.02;
           const early = q !== 'perfect' && !late && age >= 0.38;
-          if (!ci.overhead && (late || early)) {
+          // only a full swing is pulled cross-court or pushed down the line; lobs, drops and slices keep their aim
+          const bends = !ci.overhead && (sel.kind === 'drive' || sel.kind === 'volley' || sel.kind === 'bajada');
+          if (bends && (late || early)) {
             const amt = late ? clamp((now - cmin.t) / 0.25, 0.35, 1) : clamp((age - 0.38) / 0.6, 0.35, 1);
             sel.aim = clamp(sel.aim + (late ? 1 : -1) * amt * 0.34 * ci.side, -1, 1);
           }
@@ -793,7 +815,7 @@ function updateMe(dt, now) {
             perfStreak = 0;
             if (q === 'good') fuego = Math.min(1, fuego + 0.07 * (1 + 0.12 * (myRk().fue || 0)));
             const onRun = ci.run > 3;
-            feedback(early ? 'РАНО · В КРОСС' : late ? 'ПОЗДНО · ПО ЛИНИИ' : q === 'stretch' ? 'ДАЛЕКО' : onRun ? 'НА БЕГУ' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : ci.run < 0.6 ? 'В СТОЙКЕ' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall && !onRun ? 'ok' : 'bad');
+            feedback(early ? (bends ? 'РАНО · В КРОСС' : 'РАНО') : late ? (bends ? 'ПОЗДНО · ПО ЛИНИИ' : 'ПОЗДНО') : q === 'stretch' ? 'ДАЛЕКО' : onRun ? 'НА БЕГУ' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : ci.run < 0.6 ? 'В СТОЙКЕ' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall && !onRun ? 'ok' : 'bad');
           }
           if (sel.fx === 'por3') stats.por3try++;
           fireShot(sh, now); swipe = null; lastD = 1e9;
@@ -838,7 +860,7 @@ function gesture(sw) {
   const k = S.sens || 1;
   const len = Math.hypot(sw.dx, sw.dy) * k;
   const speed = len / Math.max(sw.dur, 0.04);
-  const aim = clamp((sw.dx * k) / 150, -1, 1);
+  const aim = clamp((sw.dx * k) / 150, -1, 1);   // one aim scale for every swipe direction (and for the serve)
   const power = clamp((speed - 300) / 1700, 0, 1) * 0.7 + clamp((len - 40) / 220, 0, 1) * 0.3;
   return { len, speed, aim, power, dx: sw.dx, dy: sw.dy, curve: sw.curve, hold: !!sw.hold };
 }
@@ -863,13 +885,13 @@ function selectShot(g, ci) {
     return { kind: c.kind, aim: c.aim, power: c.power, feet: c.feet || 0 };
   }
   if (ci.overhead) {
-    if (full && cls !== 'down') return { kind: 'por3', aim: cls === 'side' ? sideAim(g) : tiltAim(g), power: 1, fx: 'por3' };
+    if (full && cls !== 'down') return { kind: 'por3', aim: g.aim, power: 1, fx: 'por3' };
     const kind = shotKindFor(cls, true);
-    return { kind, aim: kind === 'vibora' ? sideAim(g) : tiltAim(g), power: g.power };
+    return { kind, aim: g.aim, power: g.power };
   }
   const kind = refineKind(shotKindFor(cls, false, nearNet, noBounce), ci.ball[2], ci.glass, ci.ball[1]);
-  if (kind === 'lob' || kind === 'slice' || kind === 'drop' || kind === 'chiquita') return { kind, aim: tiltAim(g), power: g.power };
-  const aim = cls === 'side' ? sideAim(g) : tiltAim(g);
+  if (kind === 'lob' || kind === 'slice' || kind === 'drop' || kind === 'chiquita') return { kind, aim: g.aim, power: g.power };
+  const aim = g.aim;
   if (full && g.power > FIRE_MIN) return { kind, aim, power: g.power, fx: 'fire', spin };
   return { kind, aim, power: g.power, spin };
 }
@@ -956,8 +978,20 @@ function prepFor(i, now) {
   const w = clamp(1 - (dt - 0.1) / 0.5, 0, 1);
   if (w <= 0) return null;
   const side = Math.sign((bx - p.x) * rightSign(t)) || 1;
-  const near = Math.abs(players[i].z) < 4.5;
-  return { w, side, h: by, cp, over: by > 1.75, kind: near ? 'volley' : 'drive', dt, reach: bz !== null ? reachVec(i, bx, bz, by > 1.75 ? 0.4 : side) : null };
+  const near = Math.abs(players[i].z) < 4.5, over = by > 1.75;
+  // the stroke already decided (the player's swipe waiting for the ball, a bot's plan) shapes the take-back
+  const pk = plannedKind(i);
+  const kind = pk && OVER_KINDS.has(pk) === over ? pk : near ? 'volley' : 'drive';
+  return { w, side, h: by, cp, over, kind, dt, reach: bz !== null ? reachVec(i, bx, bz, over ? 0.4 : side) : null };
+}
+function plannedKind(i) {
+  if (i === mySlot) {
+    if (!swipe || G.phase !== 'rally') return null;
+    const k = swipeKind(gesture(swipe), lastTiming).kind;
+    return k === 'auto' ? null : k;
+  }
+  const pl = botMem[i] && botMem[i].plan;
+  return pl && traj && pl.s === traj.shot.s ? pl.c.kind : null;
 }
 let lastTiming = null;
 let perfStreak = 0;
@@ -1060,10 +1094,10 @@ function renderBall(now) {
   if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
     const over = ti && ti.by > 1.75;
-    const sk = swipeKind(g, ti), cls = sk.cls, kind = sk.kind === 'por3' ? 'smash' : sk.kind;
+    const sk = swipeKind(g, ti), kind = sk.kind === 'por3' ? 'smash' : sk.kind;
     const pw = kind === 'auto' ? 0.45 : g.power;
-    const depth = { bajada: 7 + pw * 2.3, chiquita: 3 + pw * 1.7, auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, bandeja: 7.6 + pw * 1.4, vibora: 7 + pw * 1.5, drop: 1.9, drive: 6.6 + pw * 2.8, volley: 5 + pw * 3, slice: 6.4 + pw * 2.4 }[kind];
-    const ax = kind === 'auto' ? autoAim(t) : cls === 'side' ? sideAim(g) : tiltAim(g);
+    const depth = { bajada: 7 + pw * 2.3, chiquita: 2 + pw * 1.2, auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 1.8, bandeja: 7.6 + pw * 1.4, vibora: 7 + pw * 1.5, drop: 1.9, drive: 6.6 + pw * 2.8, volley: 5 + pw * 3, slice: 6.4 + pw * 2.4 }[kind];
+    const ax = kind === 'auto' ? autoAim(t) : g.aim;
     const low = ti && ti.by < 0.5 && !over;
     let spread = (0.22 + 0.95 * pw * pw) * (low ? 1.3 : 1) * ({ smash: 1.25, lob: 0.72, drop: 0.75 }[kind] || 1) * 0.85;
     const x = clamp(rs * ax * 4.45, -4.8, 4.8);
@@ -1085,6 +1119,7 @@ function renderBall(now) {
 
 let svPrev = null;
 function servePreview(g) {
+  if (swipeClass(g) === 'tap') g = { ...g, power: 0.45, aim: 0 };   // as served: a tap is a steady serve to the middle
   const stype = serveType(swipeClass(g));
   const key = [Math.round(g.aim * 20), Math.round(g.power * 20), stype, G.rid].join();
   if (svPrev && svPrev.key === key) return svPrev.v;
@@ -1713,6 +1748,7 @@ function hud(now) {
   // hint
   if (G.phase === 'serve' && G.srv === mySlot) setHint((G.faults ? 'Вторая подача' : 'Подача') + ': ↑ плоская · ↑ и держи — крученая · ↓ резаная', false);
   else if (G.phase === 'serve') setHint('Подаёт ' + G.slots[G.srv].n, false);
+  else if (G.phase === 'rally' && dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18) setHint(swipePreview(dragSwipe), true);
   else if (G.phase === 'rally' && swipe) setHint('Готов: ' + swipePreview(swipe), true);
   else if (G.phase === 'rally') setHint(swipeNow ? 'СВАЙП!' : fuego >= 1 ? 'FUEGO! Смэш над головой = POR 3' : '', swipeNow);
   else setHint('', false);
@@ -2290,7 +2326,7 @@ function setupInput() {
       trail.push([e.clientX, e.clientY, performance.now()]);
       // live aim while the finger is still moving
       const a = pts[0], b = pts[pts.length - 1];
-      dragSwipe = { at: localNow(), dx: b[0] - a[0], dy: b[1] - a[1], dur: Math.max(0.03, (b[2] - a[2]) / 1000), curve: 0 };
+      dragSwipe = { at: localNow(), dx: b[0] - a[0], dy: b[1] - a[1], dur: Math.max(0.03, (b[2] - moveStart(pts)) / 1000), curve: 0, hold: false };
     }
   });
   const end = (e) => {
@@ -2319,7 +2355,9 @@ function setupInput() {
     for (const id in sw) {
       const s = sw[id]; if (s.fired || s.pts.length < 2) continue;
       const a = s.pts[0], b = s.pts[s.pts.length - 1], dy = b[1] - a[1], dx = b[0] - a[0];
-      if (t - s.lastMove >= 280 && dy < -40 && Math.abs(dy) >= Math.abs(dx) * 0.87) {
+      const lobLike = -dy * (S.sens || 1) > 60 && Math.abs(dy) >= Math.abs(dx) * 0.87;
+      if (lobLike && dragSwipe && t - s.lastMove >= 120) dragSwipe.hold = true;   // the live hint: keep holding = lob
+      if (t - s.lastMove >= 280 && lobLike) {
         s.fired = true; dragSwipe = null;
         registerSwipe(s.pts.filter((q) => q[2] <= s.lastMove + 1), true);
         buzz(12);
@@ -2353,10 +2391,18 @@ function setupInput() {
   addEventListener('keyup', (e) => { keys[e.code] = false; });
 }
 
+// when the stroke itself began: the last sample still within 5 px of where the finger landed (a finger that rests
+// before it moves must not make the swipe read slow and weak)
+function moveStart(pts) {
+  const a = pts[0];
+  let t0 = a[2];
+  for (const q of pts) { if (Math.hypot(q[0] - a[0], q[1] - a[1]) > 5) break; t0 = q[2]; }
+  return t0;
+}
 function registerSwipe(pts, hold = false) {
   if (!inGame || paused || mySlot < 0) return;
   const a = pts[0], b = pts[pts.length - 1];
-  const dx = b[0] - a[0], dy = b[1] - a[1], dur = Math.max(0.03, (b[2] - a[2]) / 1000);
+  const dx = b[0] - a[0], dy = b[1] - a[1], dur = Math.max(0.03, (b[2] - moveStart(pts)) / 1000);
   let curve = 0;
   if (pts.length >= 4) {
     const m = pts[Math.floor(pts.length / 2)];
@@ -2544,7 +2590,7 @@ function boot() {
   $('newsOk').addEventListener('click', () => show(newsFrom));
   $('newsBack').addEventListener('click', () => show(newsFrom));
   $('setVer').textContent = updater.version ? 'Версия ' + updater.version : '';
-  if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
+  if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, get botMem() { return botMem; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); updater.ready(); startAccount(); };
   const warm = () => { if (lt) lt.textContent = 'Готовлю корт…'; return new Promise((res) => requestAnimationFrame(() => { try { scene.prewarm(); } catch (e) { console.warn('prewarm', e); } res(); })); };

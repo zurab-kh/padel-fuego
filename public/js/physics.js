@@ -78,6 +78,8 @@ export const COURT = { doorZ: [0.07, 1.1], doorH: 2.2, postEvery: 2 };
 // the free run-off around the enclosure where a ball that left the court can still be played (pro-event size):
 // players reach |x| ≤ OUT_X beside the court and |z| ≤ OUT_Z behind it
 export const OUT_X = 10.4, OUT_Z = 13.6;
+// the strokes played over the head
+export const OVER_KINDS = new Set(['smash', 'bandeja', 'vibora', 'por3']);
 export function sideWall(az) {
   if (az >= 8) return [3, 4];
   if (az >= 6) return [3, 3];
@@ -410,7 +412,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
 
   let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
   let sv = 0, bx = 0;
-  const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0, slice: -2.4, bajada: 1.4, chiquita: 1.6 };
+  const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0, slice: -2.4, bajada: 1.4, chiquita: 0.7 };
   // pace off the opponent's ball: a firm racket returns part of the incoming speed (blocks and counters)
   const pace = clamp((inSpd - 14) * (kind === 'volley' ? 0.3 : 0.2), 0, 4.5);
   let tp = (TOP[kind] ?? 0) + (fx === 'fire' ? 0.8 : 0);
@@ -432,7 +434,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       // three serves: flat (pace), cortado (backspin and slice: skids low, curls away), liftado (topspin: kicks
       // high and deep toward the glass)
       if (stype === 'slice') { tp = -2.2; depth = 3.6 + pw * 2.6; T = dist / (11 + pw * 5); clear = 0.12; sp = 2.2 * bx; }
-      else if (stype === 'kick') { tp = 1.7; depth = 4.6 + pw * 2.0; T = Math.hypot(tx - p[0], depth * opp - p[2]) / (9.5 + pw * 5); clear = 0.42; sp = 0; }
+      else if (stype === 'kick') { tp = 1.7; depth = 4.6 + pw * 2.0; T = Math.hypot(tx - p[0], depth * opp - p[2]) / (12.5 + pw * 5); clear = 0.22; sp = 0; }
       else { tp = -0.3; depth = 3.8 + pw * 2.45; T = dist / (13.5 + pw * 7); clear = 0.14 - pw * 0.04; sp = 0; }   // all pace, more risk
       sv = 1;
       break;
@@ -473,9 +475,10 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     }
     case 'chiquita': {
       // chiquita: a soft, dipping ball from the back that skims the net and dies at the feet of the net players
-      depth = 3.2 + pw * 1.4;
+      // (they stand ~2–3 m off the net): 40–50 km/h, landing 2–3.2 m past the net, only a touch of topspin
+      depth = 2 + pw * 1.2;
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
-      T = Math.max(0.5, dist / (13 + pw * 3));
+      T = Math.max(0.55, dist / (11 + pw * 2.5));
       clear = 0.18;
       break;
     }
@@ -486,11 +489,13 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     case 'bandeja':
       depth = 7.4 + pw * 1.3; T = 1.12 - pw * 0.18; clear = 0.25; break;
     case 'vibora':
-      depth = 7 + pw * 1.5; T = 0.72 - pw * 0.12; clear = 0.2; sp = rs * (aim >= 0 ? -6 : 6); break;
+      depth = 7 + pw * 1.5; T = 0.72 - pw * 0.12; clear = 0.2; sp = rs * (aim >= 0 ? -3.5 : 3.5); break;
     case 'smash':
-      depth = 5 + pw * 1.8; T = 0.62 - pw * 0.18; clear = 0.18; break;
+      // 70–110 km/h at the net (measured smashes reach 105–135; the game keeps them returnable off the glass);
+      // from the back of the court there is no angle to hit down through, so the same swing carries much less pace
+      depth = 5 + pw * 1.8; T = (0.52 - pw * 0.16) * (1 + Math.max(0, Math.abs(p[2]) - 3.5) * 0.1); clear = 0.18; break;
     case 'por3':
-      tx = (aim >= 0 ? rs : -rs) * 1.9; depth = 5.4; T = 0.4; clear = 0.25; sp = 0; break;
+      tx = (aim >= 0 ? rs : -rs) * 1.9; depth = 5.4; T = 0.33 * (1 + Math.max(0, Math.abs(p[2]) - 3.5) * 0.1); clear = 0.25; sp = 0; break;
   }
   // under pressure the ball falls short and floats: a defensive reply
   if (pressure > 0 && kind !== 'drop' && kind !== 'chiquita' && kind !== 'smash' && kind !== 'vibora') {
