@@ -188,7 +188,10 @@ function servePositions() {
   const even = (G.score.p[0] + G.score.p[1]) % 2 === 0;
   const sx = rs * (even ? 1 : -1) * 2.3;
   pos[G.srv] = [sx, ts * 7.6];
-  for (const s of teamSlots(st)) if (s !== G.srv) pos[s] = [-sx, ts * 3.6];
+  // In padel each player keeps one half (drive or revés) for the whole set: the server serves from whichever box
+  // the score says and then runs back to their own half; the partner never switches — they wait at the net on
+  // their own half, even when the serve goes from that side (they stand wide there, clear of the ball's path)
+  for (const s of teamSlots(st)) if (s !== G.srv) { const lx = laneOf(s) * rs; pos[s] = [lx * (Math.sign(lx) === Math.sign(sx) ? 3.0 : 2.3), ts * 3.6]; }
   const rt = 1 - st, rts = teamSign(rt), rSlots = teamSlots(rt);
   let recv = rSlots[0];
   if (rSlots.length > 1) {
