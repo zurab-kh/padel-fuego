@@ -610,6 +610,10 @@ export function createScene(canvas, opts = {}) {
   // Heroes: hero 1 is the skeleton every mocap clip is baked on (tools/mocap/bake.js)
   const HERO_FILES = ['player1', 'player2', 'player3', 'player4', 'player5', 'player6', 'player7', 'player8'];
   const bakedClip = (j) => { const c = THREE.AnimationClip.parse(j); clipSrc.set(c, assets.rest && assets.rest[0]); return c; };
+  // The clips were cut at the wrist's peak speed. On the forehand that peak comes ~0.1 s after the racket meets
+  // the ball (the hand is already across the body there), so the contact frame is moved back to where the hand is
+  // still beside the right hip, in front — where the game's contact point is.
+  const CONTACT_SHIFT = { fh: -0.1 };
   const loadingManager = new THREE.LoadingManager();
   function loadAssets(onProgress) {
     const loader = new GLTFLoader(loadingManager);
@@ -675,7 +679,7 @@ export function createScene(canvas, opts = {}) {
           .catch(() => ({ strokes: ['fh', 'oh', 'vo'], loco: [], cele: false }))
           .then((mf) => Promise.all([
             ...mf.strokes.map((n) => fetch('assets/anims/stroke_' + n + '.json').then((r) => (r.ok ? r.json() : null))
-              .then((j) => { if (j) assets.strokes[n] = { clip: bakedClip(j), contact: (j.userData && j.userData.contact) || 2 }; }).catch(() => {})),
+              .then((j) => { if (j) assets.strokes[n] = { clip: bakedClip(j), contact: ((j.userData && j.userData.contact) || 2) + (CONTACT_SHIFT[n] || 0) }; }).catch(() => {})),
             ...mf.loco.map((n) => fetch('assets/anims/loco_' + n + '.json').then((r) => (r.ok ? r.json() : null))
               .then((j) => { if (j) assets.loco[n] = { clip: bakedClip(j), speed: (j.userData && j.userData.speed) || 1, reverse: !!(j.userData && j.userData.reverse) }; }).catch(() => {})),
             mf.cele ? fetch('assets/anims/cele.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) assets.cele = { clip: bakedClip(j) }; }).catch(() => {}) : null,
@@ -1150,7 +1154,9 @@ export function createScene(canvas, opts = {}) {
       const lead = Math.min(S.contact, n === 'sv' ? 0.6 : 0.95);
       if (prep.dt > lead) return null;
       // blend in together with the preparation itself (never a step into the middle of the take-back)
-      return { n, S, t: S.contact - Math.max(0, prep.dt), w: Math.min(1, (lead - prep.dt) / 0.18) * smooth(0, 1, prep.w) };
+      // the recorded take-back has to be on screen: the clip takes over early in the anticipation (by ~0.3 s before
+      // contact), not only in the last instant when the racket is already coming forward
+      return { n, S, t: S.contact - Math.max(0, prep.dt), w: Math.min(1, (lead - prep.dt) / 0.18) * smooth(0, 0.45, prep.w) };
     }
     return null;
   }
@@ -1493,6 +1499,19 @@ export function createScene(canvas, opts = {}) {
             _H2.addScaledVector(_chF, df); _H2.y += dy;
             solveArm(up, fo, ha, _H2, _pole, 1);
           }
+        }
+        // the free arm on forehands and overheads. The recorded tennis arm, cut down to the shoulder line above,
+        // stuck straight out sideways like a wing. A player points it at the ball on the take-back (forward on a
+        // forehand, up at the ball on an overhead) and pulls it in to the body as the racket comes through, which
+        // also turns the shoulders. Backhands keep the recorded one: there it balances back, as it should.
+        const fside = inSwing ? sw.side : prep ? prep.side : 1;
+        if (ek && ek !== 'serve' && ew > 0.01 && (overK || fside > 0) && b.LeftArm && b.LeftForeArm && b.LeftHand) {
+          const pull = inSwing ? smooth(-0.02, overK ? 0.22 : 0.3, sw.t) : 0;
+          if (overK) { _tQ.set(-0.14, 0.4, 1.9).lerp(_tO.set(-0.3, 0.22, 1.06), pull); _pole.set(0.75, -0.55, 0.1); }
+          else { _tQ.set(-0.04, 0.48, 1.26).lerp(_tO.set(-0.3, 0.2, 1.1), pull); _pole.set(0.6, -0.62, -0.15); }
+          pm.body.localToWorld(_tA.set(-_tQ.x, _tQ.z, _tQ.y));
+          pm.body.getWorldQuaternion(_bodyQ); _pole.applyQuaternion(_bodyQ);   // elbow down and out to the left (body frame: x = left, y = up, z = forward)
+          solveArm(b.LeftArm, b.LeftForeArm, b.LeftHand, _tA, _pole, ew * 0.85);
         }
         // racket angle on ground strokes: held at an angle, never stood straight up behind or over the head
         if (ek && ek !== 'serve' && !overK && ew > 0.01 && pm.paddle.parent === b.RightHand) {
