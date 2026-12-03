@@ -1,7 +1,7 @@
 // WebSocket rooms with the same shape as the Claude artifact `room` capability
 // (presence + onPeers + named rooms), backed by our own server (server.js).
 export function createRoomClient(url) {
-  let ws = null, myPeer = null, isOpen = false, retry = 800, lastArrival = 0;
+  let ws = null, myPeer = null, myKey = null, isOpen = false, retry = 800, lastArrival = 0, dropTimer = 0;
   // ---- clock sync with the server (NTP-style): keep the samples with the fastest round trips ----
   const clk = { off: 0, rtt: 0, min: 0, ok: false, samples: [], timer: 0, jit: 0 };
   function syncTick() { raw({ t: 'time', c: performance.timeOrigin + performance.now() }); }
@@ -47,21 +47,33 @@ export function createRoomClient(url) {
   }
   function connect() {
     ws = new WebSocket(url);
-    ws.onopen = () => { isOpen = true; retry = 800; startSync(); for (const s of rooms.values()) if (s.want) raw({ t: 'join', room: s.name }); connL.forEach((f) => f(true)); };
+    ws.onopen = () => {
+      isOpen = true; retry = 800; startSync();
+      // back after a drop: ask for our old peer id first (the server keeps our seats ~15 s), then rejoin the rooms
+      if (myPeer && myKey) raw({ t: 'resume', peer: myPeer, key: myKey });
+      for (const s of rooms.values()) if (s.want) raw({ t: 'join', room: s.name });
+      connL.forEach((f) => f(true));
+    };
     ws.onclose = () => {
       isOpen = false; connL.forEach((f) => f(false));
-      for (const s of rooms.values()) { s.ok = false; const left = [...s.peers.values()]; s.peers.clear(); if (left.length) emit(s, [], left, []); }
+      // a short drop is not "everyone left": keep the peers; the rejoin reconciles them. Only a long outage clears them.
+      for (const s of rooms.values()) s.ok = false;
+      clearTimeout(dropTimer);
+      dropTimer = setTimeout(() => { if (isOpen) return; for (const s of rooms.values()) { const left = [...s.peers.values()]; s.peers.clear(); if (left.length) emit(s, [], left, []); } }, 16000);
       setTimeout(connect, retry); retry = Math.min(8000, retry * 1.6);
     };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.t === 'hello') { myPeer = m.peer; return; }
+      if (m.t === 'hello') { myPeer = m.peer; if (m.key) myKey = m.key; return; }
       if (m.t === 'time') { onTime(m); return; }
       const s = rooms.get(m.room); if (!s) return;
       if (m.t === 'joined') {
-        s.ok = true; s.peers.clear();
-        const joined = (m.peers || []).map((q) => { const o = peerObj(q.peer, q.p); s.peers.set(q.peer, o); return o; });
-        emit(s, [peerObj(myPeer, s.mine, true), ...joined]);
+        s.ok = true; clearTimeout(dropTimer);
+        const old = new Map(s.peers); s.peers.clear();
+        const joined = [], updated = [];
+        for (const q of m.peers || []) { const o = peerObj(q.peer, q.p); s.peers.set(q.peer, o); (old.has(q.peer) ? updated : joined).push(o); old.delete(q.peer); }
+        if (!updated.length && !old.size) joined.unshift(peerObj(myPeer, s.mine, true));   // a first join (not a rejoin)
+        emit(s, joined, [...old.values()], updated);
         if (Object.keys(s.mine).length) sendPres(s);
         s.waiters.splice(0).forEach((w) => w.res());
       } else if (m.t === 'pres') {

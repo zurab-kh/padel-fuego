@@ -37,3 +37,9 @@ Any video of a player (a match broadcast, a training clip, phone footage):
    shoulder height.
 5. The clips are baked on player1; the game retargets them at load for each hero (scene.js `retargetClip`: per-bone
    world delta plus a bind-direction alignment, so A-pose and T-pose rigs both stand right; hip height is scaled).
+
+## Posture pass for clips without a source (posefix)
+`node posefixrun.js in.json out.json lean headLo headHi roll mid` — keeps a baked clip's motion but limits the chest's
+lean from vertical (the excess spread over Spine/Spine1/Spine2), shifts the head's pitch curve so its mean is `mid`
+(the natural nods stay) and clamps it to [headLo, headHi], and limits head roll. Used for the ready stance and
+shuffles (`20 -14 6 15 -5`), back-pedal (`18 -14 6 15 -4`) and the celebration (`15 -10 22 15 4`).

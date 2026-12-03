@@ -83,7 +83,7 @@ function setupCreate() {
 }
 function paintCreate() {
   $('tcFmtNote').textContent = form.fmt === 'americano'
-    ? 'Каждый сыграет в паре с каждым. Расписание всех раундов строится сразу после старта.'
+    ? 'В «Полном круге» каждый сыграет в паре с каждым; при 3, 5 или 7 раундах — с несколькими партнёрами. Расписание всех раундов строится сразу после старта.'
     : 'Пары каждого раунда собираются по текущей таблице: 1+4 против 2+3. Следующий раунд появляется, когда сыгран предыдущий.';
   const box = $('tcRounds'); box.textContent = '';
   const opts = form.fmt === 'americano' ? [[0, 'Полный круг'], [3, '3'], [5, '5'], [7, '7']] : [[3, '3'], [4, '4'], [5, '5'], [6, '6'], [7, '7']];
@@ -151,7 +151,7 @@ function render() {
   if (!cur) return;
   const t = cur, me = myIdx();
   $('tTitle').textContent = t.name;
-  $('tSub').textContent = FMT[t.fmt] + ' · до ' + t.pts + ' очков, по 2 подачи · ' + t.players.length + ' ' + plural(t.players.length, 'игрок', 'игрока', 'игроков') +
+  $('tSub').textContent = FMT[t.fmt] + ' · до ' + t.pts + ' очков, каждый подаёт 2 очка подряд · ' + t.players.length + ' ' + plural(t.players.length, 'игрок', 'игрока', 'игроков') +
     (t.st === 'live' ? ' · раунд ' + Math.min(t.R.length, currentRound(t) + 1) + ' из ' + t.rounds : t.st === 'done' ? ' · завершён' : '');
   // top box: join / my next match / winner
   const top = $('tTop'); top.textContent = '';
@@ -186,7 +186,7 @@ function render() {
       vs.append(el('span', 'r', us.map((i) => (i === me ? 'Ты' : pname(i))).join(' + ')), el('span', 'x', 'VS'), el('span', '', them.map(pname).join(' + ')));
       box.append(vs);
       const waitRound = t.fmt === 'mexicano' && nx.r !== t.R.length - 1;
-      box.append(el('div', 't2', 'Игра до ' + t.pts + ' очков, по 2 подачи. Партнёр и соперники заходят в этот же матч; кого нет — за того играет бот.'));
+      box.append(el('div', 't2', 'Игра до ' + t.pts + ' очков, каждый подаёт 2 очка подряд. Партнёр и соперники заходят в этот же матч; кого нет — за того играет бот.'));
       const b = el('button', 'btn btn-primary tplay'); b.append(el('span', '', 'Играть матч'));
       b.disabled = waitRound;
       b.addEventListener('click', () => { stopPoll(); ctx.play(t, nx.r, nx.m); });

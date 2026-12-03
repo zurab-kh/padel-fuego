@@ -115,6 +115,11 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024, perMessageDeflate: false });
 const rooms = new Map();            // name -> Map(peerId -> ws)
 let nextId = 1;
+// A dropped connection (Wi-Fi → LTE, the app backgrounded for a moment) keeps its peer id and room seats for
+// GRACE ms: the other players see nothing, and the client that comes back with its resume key just carries on.
+const GRACE = 15000;
+const ghosts = new Map();           // resume key -> { ws (the closed one), timer }
+
 const ROOM_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
 
 // Test-only network simulation (NETSIM_DELAY_MS / NETSIM_JITTER_MS): delays every frame the server sends,
@@ -143,10 +148,11 @@ function leave(ws, room) {
 wss.on('connection', (ws) => {
   if (ws._socket && ws._socket.setNoDelay) ws._socket.setNoDelay(true);   // no Nagle batching: each frame leaves at once
   ws.peer = 'p' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
+  ws.key = crypto.randomBytes(12).toString('base64url');   // secret: only this client can resume this peer id
   ws.rooms = new Map();             // room -> presence
   ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
-  send(ws, { t: 'hello', peer: ws.peer });
+  send(ws, { t: 'hello', peer: ws.peer, key: ws.key });
   let budget = 60, last = Date.now();
   ws.on('message', (raw) => {
     // simple rate limit: ~60 msgs/s sustained
@@ -155,6 +161,15 @@ wss.on('connection', (ws) => {
     let msg; try { msg = JSON.parse(raw); } catch { return; }
     // clock sync: echo the client's stamp with the server's clock (NTP-style, the client keeps the fastest round trip)
     if (msg && msg.t === 'time' && Number.isFinite(msg.c)) return send(ws, { t: 'time', c: msg.c, s: Date.now() });
+    // back after a drop: take over the old peer id and its seats, before any join (the client sends this first)
+    if (msg && msg.t === 'resume' && typeof msg.key === 'string' && !ws.rooms.size) {
+      const g = ghosts.get(msg.key);
+      if (!g || g.ws.peer !== msg.peer) return;
+      ghosts.delete(msg.key); clearTimeout(g.timer);
+      ws.peer = g.ws.peer; ws.key = msg.key; ws.rooms = g.ws.rooms;
+      for (const room of ws.rooms.keys()) { const m = rooms.get(room); if (m) m.set(ws.peer, ws); }
+      return send(ws, { t: 'hello', peer: ws.peer, key: ws.key, resumed: true });
+    }
     if (!msg || typeof msg.room !== 'string' || !ROOM_RE.test(msg.room)) return;
     const room = msg.room;
     if (msg.t === 'join') {
@@ -172,7 +187,13 @@ wss.on('connection', (ws) => {
       broadcast(room, { t: 'pres', room, peer: ws.peer, p: msg.p, ts: Date.now() }, ws.peer);
     } else if (msg.t === 'leave') leave(ws, room);
   });
-  ws.on('close', () => { for (const room of [...ws.rooms.keys()]) leave(ws, room); });
+  ws.on('close', () => {
+    if (!ws.rooms.size) return;
+    // keep the seats for a while; leave for real only if nobody comes back with the key
+    const timer = setTimeout(() => { ghosts.delete(ws.key); for (const room of [...ws.rooms.keys()]) { const m = rooms.get(room); if (m && m.get(ws.peer) === ws) leave(ws, room); } }, GRACE);
+    timer.unref && timer.unref();
+    ghosts.set(ws.key, { ws, timer });
+  });
 });
 
 setInterval(() => {

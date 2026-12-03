@@ -40,18 +40,18 @@ const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо
 const TEAM_NAMES = ['КОМАНДА 1', 'КОМАНДА 2'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO', bajada: 'BAJADA', chiquita: 'CHIQUITA' };
 const SERVE_NAMES = { flat: 'SAQUE PLANO', slice: 'SAQUE CORTADO', kick: 'SAQUE LIFTADO' };
-const SHOT_RU = { drive: 'драйв', volley: 'воле', lob: 'свеча', drop: 'дехада', smash: 'смэш', bandeja: 'бандеха', vibora: 'вибора', por3: 'por 3', slice: 'резаный', bajada: 'бахада', chiquita: 'чикита' };
+const SHOT_RU = { drive: 'драйв', volley: 'воле', lob: 'свеча', drop: 'укороченный', smash: 'смэш', bandeja: 'бандеха', vibora: 'вибора', por3: 'por 3', slice: 'резаный', bajada: 'бахада', chiquita: 'чикита' };
 // Swipe language (screen up = toward the net):
 //   ball below the shoulder: UP (bottom→top, release) drive/forehand — volley at the net · UP and HOLD the finger = lob ·
-//                            DOWN (top→bottom) cortado · SIDEWAYS drive too · SHORT & slow dejada
-//   ball overhead:           UP smash · DOWN bandeja · SIDEWAYS víbora · FUEGO full + up/sideways = por 3
+//                            DOWN (top→bottom) cortado · SIDEWAYS drive too · SHORT & slow UP dejada
+//   ball overhead:           UP (short or long) smash · DOWN bandeja · SIDEWAYS víbora · FUEGO full + up/sideways = por 3
 //   tap: automatic shot. Power = swipe speed and length. Up/down swipes aim with their tilt, sideways by direction.
 function swipeClass(g) {
   if (g.len < 22) return 'tap';
   const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
   if (ax > ay * 1.15) return 'side';
   if (g.hold && g.dy < 0) return 'uphold';
-  if (g.len < 60 && g.speed < 950) return 'short';
+  if (g.dy < 0 && g.len < 60 && g.speed < 950) return 'short';
   return g.dy < 0 ? 'up' : 'down';
 }
 const sideAim = (g) => clamp(g.dx / 190, -1, 1);
@@ -66,12 +66,12 @@ function refineKind(kind, bz, offGlass, bh) {
   return kind;
 }
 function shotKindFor(cls, over, nearNet, noBounce) {
-  if (over) return cls === 'up' || cls === 'uphold' ? 'smash' : cls === 'side' ? 'vibora' : 'bandeja';
+  if (over) return cls === 'up' || cls === 'uphold' || cls === 'short' ? 'smash' : cls === 'side' ? 'vibora' : 'bandeja';
   if (cls === 'up' || cls === 'side') return nearNet && noBounce ? 'volley' : 'drive';
   return cls === 'uphold' ? 'lob' : cls === 'down' ? 'slice' : cls === 'short' ? 'drop' : 'drive';
 }
 const REASONS = {
-  doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через калитку!',
+  doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через дверь!',
   propia: 'мяч в свою сетку', enganchada: 'мяч застрял в сетке', fuera: 'аут', net: 'в сетку', pared: 'в стекло без отскока',
   vuelve: 'мяч вернулся через сетку', tiempo: 'розыгрыш', saque: 'подача мимо квадрата', malla: 'подача в сетку-рабицу',
 };
@@ -164,7 +164,7 @@ function newMatchState(mode, len, diff) {
 }
 
 function startMatch() {
-  G.score = { p: [0, 0], g: [0, 0] }; G.faults = 0; G.tsi = [0, 0]; G.winner = -1; G.rally = 0; xpDoneFor = null;
+  G.score = { p: [0, 0], g: [0, 0] }; G.faults = 0; G.tsi = [0, 0]; G.winner = -1; G.rally = 0; G.msg = null; xpDoneFor = null;
   G.srv = teamSlots(0)[0];
   // de-duplicate bot names
   const used = new Set(G.slots.filter((s) => s.k !== 'bot').map((s) => s.n));
@@ -756,14 +756,21 @@ function updateMe(dt, now) {
   }
 }
 const cmin = { s: -1, d: 1e9, t: 0 };
-function swipePreview(sw) {
-  const len = Math.hypot(sw.dx, sw.dy), g = { len, speed: len / Math.max(sw.dur, 0.04), dx: sw.dx, dy: sw.dy, hold: !!sw.hold };
+// the shot a swipe will make, by the same rules as selectShot (the live hint and the aim marker use it)
+const FIRE_MIN = 0.35;   // a FUEGO shot needs at least this much swipe power; a softer one keeps the meter
+function swipeKind(g, ti) {
   const cls = swipeClass(g);
-  if (cls === 'tap') return 'авто';
-  const over = lastTiming && lastTiming.by > 1.75;
-  if (over && fuego >= 1 && cls !== 'down') return 'POR 3';
-  const kind = shotKindFor(cls, over, false, false);
-  return (fuego >= 1 && (kind === 'drive' || kind === 'volley') ? 'FUEGO ' : '') + SHOT_NAMES[kind] + (cls === 'side' ? (sw.dx > 0 ? ' →' : ' ←') : '');
+  if (cls === 'tap') return { cls, kind: 'auto', fire: false };
+  const over = !!ti && ti.by > 1.75;
+  if (over) return fuego >= 1 && cls !== 'down' ? { cls, kind: 'por3', fire: true } : { cls, kind: shotKindFor(cls, true), fire: false };
+  const kind = refineKind(shotKindFor(cls, false, !!ti && Math.abs(ti.bz) < 5, false), ti ? ti.bz : 8, !!ti && !!ti.glass, ti ? ti.by : 1);
+  return { cls, kind, fire: fuego >= 1 && g.power > FIRE_MIN && kind !== 'lob' && kind !== 'slice' && kind !== 'drop' && kind !== 'chiquita' };
+}
+function swipePreview(sw) {
+  const g = gesture(sw), k = swipeKind(g, lastTiming);
+  if (k.kind === 'auto') return 'авто';
+  if (k.kind === 'por3') return 'POR 3';
+  return (k.fire ? 'FUEGO ' : '') + SHOT_NAMES[k.kind] + (k.cls === 'side' ? (sw.dx > 0 ? ' →' : ' ←') : '');
 }
 
 function fireShot(sh, now) {
@@ -805,15 +812,14 @@ function selectShot(g, ci) {
     return { kind: c.kind, aim: c.aim, power: c.power, feet: c.feet || 0 };
   }
   if (ci.overhead) {
-    if (full && cls !== 'down' && cls !== 'short') return { kind: 'por3', aim: cls === 'side' ? sideAim(g) : tiltAim(g), power: 1, fx: 'por3' };
-    if (cls === 'up' || cls === 'uphold') return { kind: 'smash', aim: tiltAim(g), power: g.power };
-    if (cls === 'side') return { kind: 'vibora', aim: sideAim(g), power: g.power };
-    return { kind: 'bandeja', aim: tiltAim(g), power: cls === 'short' ? Math.min(0.4, g.power) : g.power };
+    if (full && cls !== 'down') return { kind: 'por3', aim: cls === 'side' ? sideAim(g) : tiltAim(g), power: 1, fx: 'por3' };
+    const kind = shotKindFor(cls, true);
+    return { kind, aim: kind === 'vibora' ? sideAim(g) : tiltAim(g), power: g.power };
   }
   const kind = refineKind(shotKindFor(cls, false, nearNet, noBounce), ci.ball[2], ci.glass, ci.ball[1]);
   if (kind === 'lob' || kind === 'slice' || kind === 'drop' || kind === 'chiquita') return { kind, aim: tiltAim(g), power: g.power };
   const aim = cls === 'side' ? sideAim(g) : tiltAim(g);
-  if (full && g.power > 0.35) return { kind, aim, power: g.power, fx: 'fire', spin };
+  if (full && g.power > FIRE_MIN) return { kind, aim, power: g.power, fx: 'fire', spin };
   return { kind, aim, power: g.power, spin };
 }
 
@@ -1024,13 +1030,13 @@ function renderBall(now) {
     scene.setServeBox(-(Math.sign(players[mySlot].x) || 1), -teamSign(t), t === 0 ? 0xff7a1a : 0x22d3ff);
   } else scene.setServeBox(null);
   const ti = timingInfo(now);
+  if (ti) ti.glass = offGlass(myTeam(), now + ti.dt);
   lastTiming = ti;
   const aimSw = dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18 ? dragSwipe : swipe;
   if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
     const over = ti && ti.by > 1.75;
-    const cls = swipeClass(g);
-    const kind = cls === 'tap' ? 'auto' : over ? shotKindFor(cls, over, false, false) : refineKind(shotKindFor(cls, false, false, false), ti ? ti.bz : 8, ti ? offGlass(t, now + ti.dt) : false, ti ? ti.by : 1);
+    const sk = swipeKind(g, ti), cls = sk.cls, kind = sk.kind === 'por3' ? 'smash' : sk.kind;
     const pw = kind === 'auto' ? 0.45 : g.power;
     const depth = { bajada: 7 + pw * 2.3, chiquita: 3 + pw * 1.7, auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 2.4, bandeja: 7.6 + pw * 1.4, vibora: 7 + pw * 1.5, drop: 1.9, drive: 6.6 + pw * 2.8, volley: 5 + pw * 3, slice: 6.4 + pw * 2.4 }[kind];
     const ax = kind === 'auto' ? autoAim(t) : cls === 'side' ? sideAim(g) : tiltAim(g);
@@ -1191,7 +1197,7 @@ function setOnlineAvail(ok) {
     $('onlineSub').textContent = 'Недоступно здесь';
     $('onlineNote').innerHTML = '';
     const n = $('onlineNote');
-    n.append('Онлайн работает, когда игра открыта в Claude (claude.ai или приложение) и игроки вошли в аккаунт и приглашены к этому артефакту. Здесь доступна игра с ботами.');
+    n.append('Нет связи с сервером — онлайн сейчас недоступен. Можно играть с ботами; попробуй позже.');
   }
 }
 
@@ -1224,6 +1230,7 @@ async function joinRoom(code) {
   let gr;
   try { gr = await Net.room.join('pf-' + code.toLowerCase()); } catch (e) { setStatus('online', 'Не удалось подключиться', true); return; }
   Net.game = gr; Net.code = code; isHost = false; online = true; Net.hostPeer = null; G = null; mySlot = -1;
+  fuego = 0; stats = null; lastRid = -1; lastMsgId = -1; Net.peerC = {}; Net.seenHit = {};   // nothing carries over from the last match
   clock.samples = []; Net.wantSeat = -1; Net.myHit = null;
   Net.unsub = gr.onPeers(onGamePeers, () => leaveOnline('Связь с комнатой потеряна'));
   clearTimeout(Net.joinTimer);
@@ -1292,10 +1299,10 @@ async function reportTourResult() {
   reportedFor = G;
   const a = G.score.p[0], b = G.score.p[1];
   if (a + b !== T.pts || !account.user || !T.ids.includes(account.user.id)) return;
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < 6; k++) {
     const r = await account.tourAct(T.id, 'result', { r: T.r, m: T.m, a, b });
     if (!r.err || r.err === 'done') return;
-    if (r.err !== 'offline') { setStatus('res', 'Результат не записан: ' + r.err, true); return; }
+    if (r.err !== 'offline' && r.err !== 'starting' && r.err !== 'rate' && r.err !== 'server') { setStatus('res', 'Результат не записан: ' + r.err, true); return; }
     await new Promise((res) => setTimeout(res, 2500 * (k + 1)));
   }
   setStatus('res', 'Нет связи — результат не записан. Организатор может ввести счёт вручную.', true);
@@ -1321,9 +1328,11 @@ function hostLobbyPresence(force) {
 }
 
 function onGamePeers(ch) {
+  const prevMe = Net.myPeer;
   for (const p of ch.peers) if (p.sameTab) Net.myPeer = p.peer;
   if (isHost) {
-    if (G && Net.myPeer) G.slots.forEach((s) => { if (s.peer === 'host') s.peer = Net.myPeer; });
+    // my seat follows my peer id (it changes if a reconnect could not resume the old one)
+    if (G && Net.myPeer) G.slots.forEach((s) => { if (s.peer === 'host' || (prevMe && s.peer === prevMe)) s.peer = Net.myPeer; });
     for (const p of ch.peers) {
       if (p.isMe) continue;
       const c = p.presence && p.presence.c;
@@ -1754,7 +1763,7 @@ function matchIntro() {
   scene.intro(2.6); introUntil = localNow() + 2.6;
   if (isHost && G) G.phaseAt = hostNow() + 1.6;
   const names = [0, 1].map((t) => teamSlots(t).map((s) => G.slots[s].n).join(' / '));
-  if (!G.practice) toast(names[0] + '  —  ' + names[1], G.pts ? (G.tour ? 'турнир · ' : '') + 'до ' + G.pts + ' очков · по 2 подачи' : 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
+  if (!G.practice) toast(names[0] + '  —  ' + names[1], G.pts ? (G.tour ? 'турнир · ' : '') + 'до ' + G.pts + ' очков · каждый подаёт 2 очка подряд' : 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
   else toast('ТРЕНИРОВКА', 'пушка подаёт — отбивай', 'cyan');
 }
 
@@ -1804,7 +1813,7 @@ function coachTick(now) {
   if (!coach) return;
   const t = localNow() - coach.t;
   if (coach.step === 'move' && (joy.active || t > 5)) { coach.step = 'wait'; coach.t = localNow(); coachHide(); }
-  else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп снизу вверх справа — удар. Попади, когда кольцо у ног станет золотым'); }
+  else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп снизу вверх ' + (S.lefty ? 'слева' : 'справа') + ' — удар. Попади, когда кольцо у ног станет золотым'); }
   else if (coach.step === 'swipe' && t > 7) coachHide();
   else if (coach.step === 'kinds' && t > 4.5) { coachHide(); coach = null; S.tut = true; store.set('tut1', true); }
 }
@@ -2105,7 +2114,8 @@ function renderLocker() {
     requestAnimationFrame(() => paintInto(cv, r, locked));
   }
 }
-function openLocker() { show('locker'); renderLocker(); }
+let lockerFrom = 'menu';
+function openLocker() { lockerFrom = inGame && G && G.phase === 'over' ? 'results' : 'menu'; show('locker'); renderLocker(); }
 function awardMatchXP() {
   const box = $('xpBox');
   if (mySlot < 0 || !stats || G.practice) { box.classList.add('hidden'); return; }
@@ -2121,7 +2131,7 @@ function awardMatchXP() {
   $('xpLvl').textContent = res.after > res.before ? 'Новый уровень ' + L.level + '!' : 'Уровень ' + L.level + ' · ' + L.into + ' / ' + L.need;
   const parts = $('xpParts'); parts.textContent = '';
   for (const [label, v] of x.parts) { const sp = document.createElement('span'); sp.append(label + ' '); const b = document.createElement('b'); b.textContent = '+' + v; sp.appendChild(b); parts.appendChild(sp); }
-  if (x.mult !== 1) { const sp = document.createElement('span'); sp.textContent = '× ' + x.mult.toFixed(1).replace('.', ',') + (online ? ' онлайн' : G.diff === 2 ? ' за «Про»' : ' за «Лёгкий»'); parts.appendChild(sp); }
+  if (x.mult !== 1) { const sp = document.createElement('span'); sp.textContent = '× ' + x.mult.toFixed(1).replace('.', ',') + (G.diff === 2 ? ' за «Про»' : G.diff === 0 ? ' за «Лёгкий»' : '') + (online ? (G.diff === 1 ? ' онлайн' : ' и онлайн') : ''); parts.appendChild(sp); }
   // the bar fills from where it was (a level-up fills to the end first)
   const fill = $('xpFill');
   fill.style.transition = 'none'; fill.style.width = (100 * startL.into / startL.need).toFixed(1) + '%'; void fill.offsetWidth; fill.style.transition = '';
@@ -2171,7 +2181,7 @@ function phaseWatch() {
   if (G.phase !== lastPhase) {
     const prev = lastPhase; lastPhase = G.phase;
     if (G.phase === 'over') { inGame = true; showResults(); }
-    else if (prev === 'over' && G.phase !== 'lobby') { stats = newStats(); perfStreak = 0; fuego = 0; show(null); }
+    else if (prev === 'over' && G.phase !== 'lobby') { stats = newStats(); perfStreak = 0; fuego = 0; xpDoneFor = null; show(null); }
   }
   if (G.shot && stats) {
     if (G.shot.s !== stats.lastS) {
@@ -2334,7 +2344,8 @@ function frame() {
   if (hitch) window.__pfStallAt = t;
   window.__pfLastFrame = t;
   // Offline, game time simply waits for us: the rally resumes exactly where it was, no jump of the ball.
-  if (!online && inGame && hitch) { pauseAccum += (gap - frameEma) / 1000; lastSimT = t - frameEma; }
+  // (not while paused: the pause itself counts that time, counting it twice would leave the game seconds behind)
+  if (!online && inGame && !paused && hitch) { pauseAccum += (gap - frameEma) / 1000; lastSimT = t - frameEma; }
   lastT = t;
   if (online && isHost && G && G.phase === 'lobby') { processLobbyHost(); }
   if (online && !isHost && G && G.phase === 'lobby') sendClient(false);
@@ -2413,7 +2424,7 @@ function boot() {
   const openGuide = () => { howFrom = inGame ? 'pause' : !$('settings').classList.contains('hidden') ? 'settings' : 'menu'; show('howto'); $('howto').scrollTop = 0; };
   $('howBtn').addEventListener('click', openGuide);
   $('rkBtn').addEventListener('click', openLocker);
-  $('lockerBack').addEventListener('click', () => { show('menu'); renderRkChip(); });
+  $('lockerBack').addEventListener('click', () => { show(lockerFrom === 'results' && inGame && G && G.phase === 'over' ? 'results' : 'menu'); renderRkChip(); });
   renderRkChip();
   $('guideBtn').addEventListener('click', openGuide);
   $('howBack').addEventListener('click', () => show(howFrom));
