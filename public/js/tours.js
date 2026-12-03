@@ -9,7 +9,7 @@ const ST = { open: 'Набор', live: 'Идёт', done: 'Завершён' };
 const ERR = {
   owner: 'Это может только владелец', started: 'Турнир уже начался', full: 'Мест нет', few: 'Нужно минимум 4 игрока', state: 'Сейчас нельзя',
   score: 'Проверь счёт', done: 'Результат уже записан', nomatch: 'Матч не найден', auth: 'Сначала выбери имя', offline: 'Нет связи с сервером', rate: 'Слишком часто — подожди',
-  bad: 'Такое название нельзя', taken: 'Такой игрок уже есть', nf: 'Турнир не найден',
+  bad: 'Такое название нельзя', taken: 'Такой игрок уже есть', nf: 'Турнир не найден', draw: 'Ничьей быть не может — у кого-то должно быть больше очков',
 };
 const errText = (e) => ERR[e] || account.msg(e);
 const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c);
@@ -60,7 +60,7 @@ async function loadList() {
 }
 
 // ---------------------------------------------------------------- create (owner)
-const form = { fmt: 'americano', pts: 21, rounds: 0, join: 1 };
+const form = { fmt: 'americano', pts: 21, rounds: 0, join: 1 };   // points: odd only (no draws)
 function segPick(id, val, cb) {
   const box = $(id);
   for (const b of box.querySelectorAll('button')) {
@@ -151,7 +151,7 @@ function render() {
   if (!cur) return;
   const t = cur, me = myIdx();
   $('tTitle').textContent = t.name;
-  $('tSub').textContent = FMT[t.fmt] + ' · матч до ' + t.pts + ' очков · ' + t.players.length + ' ' + plural(t.players.length, 'игрок', 'игрока', 'игроков') +
+  $('tSub').textContent = FMT[t.fmt] + ' · до ' + t.pts + ' очков, по 2 подачи · ' + t.players.length + ' ' + plural(t.players.length, 'игрок', 'игрока', 'игроков') +
     (t.st === 'live' ? ' · раунд ' + Math.min(t.R.length, currentRound(t) + 1) + ' из ' + t.rounds : t.st === 'done' ? ' · завершён' : '');
   // top box: join / my next match / winner
   const top = $('tTop'); top.textContent = '';
@@ -168,6 +168,15 @@ function render() {
     top.append(box);
   } else if (t.st === 'live') {
     const nx = nextMatchFor(t, me);
+    // matches being played right now, with their running score
+    const now = [];
+    t.R.forEach((R, r) => R.m.forEach((M, mi) => { if (M.sa == null && M.live && Date.now() - M.live.at < 180000) now.push([r, mi, M]); }));
+    if (now.length) {
+      const box = el('div', 'tbox glass tlive');
+      box.append(el('div', 't1', 'Сейчас играют'));
+      for (const [r, mi, M] of now) box.append(matchRow(t, r, mi, M, me));
+      top.append(box);
+    }
     if (nx) {
       const box = el('div', 'tbox glass mymatch');
       box.append(el('div', 't1', 'Твой матч · раунд ' + (nx.r + 1)));
@@ -177,7 +186,7 @@ function render() {
       vs.append(el('span', 'r', us.map((i) => (i === me ? 'Ты' : pname(i))).join(' + ')), el('span', 'x', 'VS'), el('span', '', them.map(pname).join(' + ')));
       box.append(vs);
       const waitRound = t.fmt === 'mexicano' && nx.r !== t.R.length - 1;
-      box.append(el('div', 't2', 'Игра до ' + t.pts + ' очков. Партнёр и соперники заходят в этот же матч; кого нет — за того играет бот.'));
+      box.append(el('div', 't2', 'Игра до ' + t.pts + ' очков, по 2 подачи. Партнёр и соперники заходят в этот же матч; кого нет — за того играет бот.'));
       const b = el('button', 'btn btn-primary tplay'); b.append(el('span', '', 'Играть матч'));
       b.disabled = waitRound;
       b.addEventListener('click', () => { stopPoll(); ctx.play(t, nx.r, nx.m); });
@@ -246,6 +255,10 @@ function renderBody() {
       if (account.owner && t.st === 'open') {
         const k = el('button', 'mini warn', 'Убрать'); k.addEventListener('click', () => act('kick', { pid: p.id })); row.append(k);
       }
+      if (p.left) row.append(el('span', 'chip', 'ушёл'));
+      if (account.owner && t.st === 'live' && !p.bot) {
+        const k = el('button', 'mini', 'Заменить ботом'); k.addEventListener('click', () => { if (confirm(p.n + ' больше не играет? Его оставшиеся матчи сыграет бот.')) act('tobot', { pid: p.id }); }); row.append(k);
+      }
       box.append(row);
     });
     body.append(box);
@@ -258,7 +271,9 @@ function matchRow(t, r, mi, M, me) {
   const side = (ids, cls) => { const d = el('div', 'ta' === cls ? 'ta' : 'tb'); for (const i of ids) d.append(el('div', i === me ? 'me' : '', pname(i))); return d; };
   const A = side(M.a, 'ta'), B = side(M.b, 'tb');
   if (done) { A.classList.add(M.sa > M.sb ? 'win' : M.sa < M.sb ? 'lose' : ''); B.classList.add(M.sb > M.sa ? 'win' : M.sb < M.sa ? 'lose' : ''); }
-  const sc = el('div', 'sc' + (done ? '' : ' wait'), done ? M.sa + ':' + M.sb : 'не сыгран');
+  const live = !done && M.live && Date.now() - M.live.at < 180000;
+  const sc = el('div', 'sc' + (done ? '' : live ? ' live' : ' wait'), done ? M.sa + ':' + M.sb : live ? M.live.a + ':' + M.live.b : 'не сыгран');
+  if (live) sc.title = 'идёт сейчас';
   if (M.sim) sc.title = 'счёт назначен';
   row.append(A, sc, B);
   // owner: type the score of any match (a real-life tournament, a correction) or let the bots decide it

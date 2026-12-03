@@ -358,6 +358,9 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tmatch .me{color:var(--cyan);font-weight:700}
 .tmatch .sc{font-family:'Bebas Neue',sans-serif;font-size:24px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text)}
 .tmatch .sc.wait{font-size:13px;font-family:inherit;color:var(--muted)}
+.tmatch .sc.live{color:var(--bad);font-size:22px}
+.tmatch .sc.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin:0 5px 3px 0;vertical-align:middle;animation:pulse .9s infinite alternate}
+.tlive{display:flex;flex-direction:column;gap:6px}
 .tmatch .win{color:var(--text);font-weight:700}
 .tmatch .lose{color:var(--muted)}
 .tmatch.mine{box-shadow:inset 0 0 0 1px rgba(34,211,255,.4)}
@@ -710,7 +713,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
     <div class="glass card tip"><p>15 — 30 — 40 — гейм. При 40:40 — <b>punto de oro</b>, решающее очко. Сет — до выбранного числа геймов, но выиграть его нужно с разницей в два гейма: при 4:3 игра продолжается. При равенстве (например, 4:4) играется <b>тай-брейк</b>: очки считаются 1, 2, 3…, побеждает тот, кто первым наберёт 7 с разницей в два очка. В тай-брейке первое очко подаёт одна сторона, дальше подача переходит каждые два очка.</p></div>
 
     <h2>Турниры</h2>
-    <div class="glass card tip"><p><b>Американо</b>: каждый раунд у тебя новый партнёр. <b>Мексикано</b>: после первого раунда пары собираются по таблице — 1-й и 4-й против 2-го и 3-го. Матч идёт до суммы очков (например, 21: при 13:8 матч окончен), подача переходит каждые 4 очка, а все очки твоей пары записываются тебе. Побеждает тот, у кого больше всего очков за турнир.</p>
+    <div class="glass card tip"><p><b>Американо</b>: каждый раунд у тебя новый партнёр. <b>Мексикано</b>: после первого раунда пары собираются по таблице — 1-й и 4-й против 2-го и 3-го. Матч идёт до нечётной суммы очков (например, 21: при 13:8 матч окончен — ничьих не бывает), каждый подаёт по 2 очка подряд, а все очки твоей пары записываются тебе. Побеждает тот, у кого больше всего очков за турнир.</p>
       <p>Открой «Турниры», нажми «Участвовать», а когда турнир начнётся — «Играть матч». Партнёр и соперники заходят в тот же матч; за тех, кого нет, играет бот.</p></div>
 
     <button class="btn btn-primary" id="howOk" style="margin-top:6px"><span>Понятно</span></button>
@@ -785,9 +788,9 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
     <div class="tlist" id="tList"></div>
     <div class="card glass trules">
       <b>Как играются турниры</b>
-      <p><b>Американо.</b> Каждый раунд — новый партнёр: за турнир ты сыграешь в паре с каждым и против каждого. Матч идёт до заданной суммы очков (например, 21: 13–8 или 11–10), и все очки твоей пары идут тебе в копилку.</p>
+      <p><b>Американо.</b> Каждый раунд — новый партнёр: за турнир ты сыграешь в паре с каждым и против каждого. Матч идёт до заданной суммы очков — всегда нечётной, поэтому ничьих нет (например, до 21: 13–8 или 11–10). Все очки твоей пары идут тебе в копилку.</p>
       <p><b>Мексикано.</b> Первый раунд — жеребьёвка, дальше пары собираются по таблице: 1-й и 4-й играют против 2-го и 3-го, 5-й и 8-й — против 6-го и 7-го. Сильные встречаются с сильными, матчи получаются равными.</p>
-      <p>Места — по сумме очков, при равенстве — по победам и разнице. Подача переходит каждые 4 очка. Если игроков не кратно четырём, кто-то по очереди отдыхает и получает средний счёт раунда. Не пришёл на матч — за тебя сыграет бот.</p>
+      <p>Места — по сумме очков, при равенстве — по победам и разнице. Каждый подаёт по 2 очка подряд: игрок первой пары, игрок второй, партнёр первого, партнёр второго. Если игроков не кратно четырём, кто-то по очереди отдыхает и получает средний счёт раунда. Не пришёл на матч — за тебя сыграет бот.</p>
     </div>
   </div>
 </section>
@@ -802,7 +805,8 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
     <div class="seg" id="tcFmt"><button data-v="americano" class="on">Американо</button><button data-v="mexicano">Мексикано</button></div>
     <div class="note" id="tcFmtNote"></div>
     <div class="lbl">Матч до суммы очков</div>
-    <div class="seg small" id="tcPts"><button data-v="16">16</button><button data-v="21" class="on">21</button><button data-v="24">24</button><button data-v="32">32</button></div>
+    <div class="seg small" id="tcPts"><button data-v="11">11</button><button data-v="15">15</button><button data-v="21" class="on">21</button><button data-v="25">25</button><button data-v="31">31</button></div>
+    <div class="note">Нечётное число — ничьих не бывает. Каждый игрок подаёт по 2 очка подряд.</div>
     <div class="lbl">Раунды</div>
     <div class="seg small" id="tcRounds"></div>
     <div class="lbl">Ты играешь в турнире?</div>

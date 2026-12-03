@@ -252,7 +252,8 @@ function resolvePoint(o, now) {
   const passServe = () => { const cur = slotTeam(G.srv); G.tsi[cur] = (G.tsi[cur] + 1) % teamSlots(cur).length; const nt = 1 - cur; G.srv = teamSlots(nt)[G.tsi[nt]]; };
   let gameWon = false;
   if (G.pts) {
-    // tournament format: a fixed number of points; the serve passes every 4 points (A, B, A's partner, B's partner)
+    // tournament format: a fixed, odd number of points (always a winner); each player serves 2 points in a row,
+    // in turn: A, B, A's partner, B's partner
     p[winner]++;
     const played = p[0] + p[1];
     let kind = o.reason === 'por3' ? 'por3' : 'point', sub = reason;
@@ -260,10 +261,11 @@ function resolvePoint(o, now) {
       G.winner = p[0] > p[1] ? 0 : p[1] > p[0] ? 1 : 2; kind = 'match';
       sub = p[0] === p[1] ? 'ничья ' + p[0] + ':' + p[1] : '';
     } else {
-      if (played % 4 === 0) passServe();
+      if (played % 2 === 0) passServe();
       if (G.pts - played <= 3) sub = (sub ? sub + ' · ' : '') + 'осталось ' + (G.pts - played);
     }
     postMsg(kind === 'match' ? 'МАТЧ!' : o.reason === 'por3' ? 'POR 3!' : 'ОЧКО', sub, kind === 'match' && G.winner === 2 ? -1 : winner, kind);
+    if (G.tour && kind !== 'match' && account.user && G.tour.ids.includes(account.user.id)) account.tourAct(G.tour.id, 'live', { r: G.tour.r, m: G.tour.m, a: p[0], b: p[1] });
     G.phase = 'point'; G.nextAt = now + (kind === 'match' ? 2.6 : 1.7);
     return;
   }
@@ -1728,7 +1730,7 @@ function matchIntro() {
   scene.intro(2.6); introUntil = localNow() + 2.6;
   if (isHost && G) G.phaseAt = hostNow() + 1.6;
   const names = [0, 1].map((t) => teamSlots(t).map((s) => G.slots[s].n).join(' / '));
-  if (!G.practice) toast(names[0] + '  —  ' + names[1], G.pts ? (G.tour ? 'турнир · ' : '') + 'до ' + G.pts + ' очков · подача каждые 4 очка' : 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
+  if (!G.practice) toast(names[0] + '  —  ' + names[1], G.pts ? (G.tour ? 'турнир · ' : '') + 'до ' + G.pts + ' очков · по 2 подачи' : 'до ' + G.len + ' геймов · punto de oro при 40:40', 'fuego');
   else toast('ТРЕНИРОВКА', 'пушка подаёт — отбивай', 'cyan');
 }
 
