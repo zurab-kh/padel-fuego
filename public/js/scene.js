@@ -591,11 +591,15 @@ export function createScene(canvas, opts = {}) {
   }
 
   // ---------- Realistic rigged players (Meshy models, Mixamo skeleton) ----------
-  const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {}, loco: {}, cele: null };
+  const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {}, loco: {}, cele: null, rest: null };
+  // Heroes: hero 1 is the skeleton every mocap clip is baked on (tools/mocap/bake.js)
+  const HERO_FILES = ['player1', 'player2', 'player3', 'player4', 'player5', 'player6', 'player7', 'player8'];
+  const bakedClip = (j) => { const c = THREE.AnimationClip.parse(j); clipSrc.set(c, assets.rest && assets.rest[0]); return c; };
   const loadingManager = new THREE.LoadingManager();
   function loadAssets(onProgress) {
     const loader = new GLTFLoader(loadingManager);
-    const files = ['player1', 'player2', 'player3', 'player4', 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint'];
+    const files = [...HERO_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint'];
+    const NH = HERO_FILES.length;
     const prog = new Array(files.length).fill(0);
     const tick = () => onProgress && onProgress(prog.reduce((a, b) => a + b, 0) / files.length);
     // Models ship as binary glTF with quantized, meshopt-compressed geometry and embedded WebP textures
@@ -617,12 +621,14 @@ export function createScene(canvas, opts = {}) {
     });
     return Promise.all(files.map((f, i) => fetchModel(f, i)))
       .then((g) => {
-        assets.chars = g.slice(0, 4);
-        assets.paddle = g[4].scene;
+        assets.chars = g.slice(0, NH);
+        assets.rest = assets.chars.map((c) => restInfo(c.scene));   // bind poses, before anything poses them
+        assets.paddle = g[NH].scene;
         ['idle', 'walk', 'run', 'sprint'].forEach((k, i) => {
-          const clip = g[5 + i].animations[0];
+          const clip = g[NH + 1 + i].animations[0];
           if (!clip) return;
           clip.name = k;
+          clipSrc.set(clip, restInfo(g[NH + 1 + i].scene));
           // strip root motion: keep hips height, pin horizontal position
           for (const tr of clip.tracks) {
             if (/Hips\.position$/.test(tr.name)) {
@@ -654,10 +660,10 @@ export function createScene(canvas, opts = {}) {
           .catch(() => ({ strokes: ['fh', 'oh', 'vo'], loco: [], cele: false }))
           .then((mf) => Promise.all([
             ...mf.strokes.map((n) => fetch('assets/anims/stroke_' + n + '.json').then((r) => (r.ok ? r.json() : null))
-              .then((j) => { if (j) assets.strokes[n] = { clip: THREE.AnimationClip.parse(j), contact: (j.userData && j.userData.contact) || 2 }; }).catch(() => {})),
+              .then((j) => { if (j) assets.strokes[n] = { clip: bakedClip(j), contact: (j.userData && j.userData.contact) || 2 }; }).catch(() => {})),
             ...mf.loco.map((n) => fetch('assets/anims/loco_' + n + '.json').then((r) => (r.ok ? r.json() : null))
-              .then((j) => { if (j) assets.loco[n] = { clip: THREE.AnimationClip.parse(j), speed: (j.userData && j.userData.speed) || 1, reverse: !!(j.userData && j.userData.reverse) }; }).catch(() => {})),
-            mf.cele ? fetch('assets/anims/cele.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) assets.cele = { clip: THREE.AnimationClip.parse(j) }; }).catch(() => {}) : null,
+              .then((j) => { if (j) assets.loco[n] = { clip: bakedClip(j), speed: (j.userData && j.userData.speed) || 1, reverse: !!(j.userData && j.userData.reverse) }; }).catch(() => {})),
+            mf.cele ? fetch('assets/anims/cele.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) assets.cele = { clip: bakedClip(j) }; }).catch(() => {}) : null,
           ]));
       });
   }
@@ -951,6 +957,93 @@ export function createScene(canvas, opts = {}) {
   }
   const GRIP = { tilt: 12 };
 
+  // ---- Retargeting: every clip is authored on one skeleton (the baked mocap on hero 1, the Meshy loops on their own
+  // rig), but each hero's bind pose differs (shoulders, hips, height). Playing raw local rotations on another hero
+  // bends the arms and sinks or lifts the feet. Instead each bone keeps the clip's WORLD rotation change from its
+  // bind pose: W_t = W_s · inv(Bind_s) · Bind_t, then back to local; the hips' height scales with leg length.
+  const boneKey = (n) => n.replace(/^mixamorig\d*[:_]?/, '');
+  function restInfo(root) {
+    root.updateMatrixWorld(true);
+    const m = {}, order = [];
+    root.traverse((o) => {
+      if (!o.isBone) return;
+      const k = boneKey(o.name);
+      if (m[k]) return;
+      // the bone's direction at bind (toward its main child): binds differ in pose (A-pose vs T-pose), not only in
+      // proportions, so the retarget first lines each target bone up with the source bone
+      const kids = o.children.filter((c) => c.isBone);
+      const main = kids.find((c) => /Spine$/.test(c.name)) || kids.find((c) => /(Spine1|Spine2|Neck|Head|HeadTop_End|ForeArm|Hand|Middle\d?|Leg|Foot|ToeBase|Toe_End)$/.test(c.name) && !/UpLeg$/.test(c.name)) || kids[0];
+      const wpos = o.getWorldPosition(new THREE.Vector3());
+      const dir = main ? main.getWorldPosition(new THREE.Vector3()).sub(wpos).normalize() : null;
+      m[k] = { q: o.quaternion.clone(), p: o.position.clone(), wq: o.getWorldQuaternion(new THREE.Quaternion()),
+        parent: o.parent && o.parent.isBone ? boneKey(o.parent.name) : null, dir,
+        pwq: o.parent ? o.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion(), node: o.name };
+      order.push(k);
+    });
+    return { m, order };
+  }
+  const clipSrc = new WeakMap();   // clip → restInfo of the skeleton it was authored on
+  const rtCache = new Map();       // hero → Map(clip → retargeted clip)
+  function rtClip(hero, clip) {
+    const S = clipSrc.get(clip), T = assets.rest && assets.rest[hero];
+    if (!S || !T || S === T) return clip;
+    let c = rtCache.get(hero); if (!c) rtCache.set(hero, (c = new Map()));
+    let r = c.get(clip);
+    if (!r) { try { r = retargetClip(clip, S, T); } catch (e) { console.warn('retarget', clip.name, e); r = clip; } c.set(clip, r); }
+    return r;
+  }
+  function retargetClip(clip, S, T) {
+    const qTr = {}, out = [];
+    let times = null;
+    for (const tr of clip.tracks) {
+      const i = tr.name.lastIndexOf('.'), node = tr.name.slice(0, i), prop = tr.name.slice(i + 1), k = boneKey(node);
+      if (prop === 'quaternion' && S.m[k] && T.m[k]) { qTr[k] = tr; if (!times || tr.times.length > times.length) times = tr.times; }
+      else if (prop === 'position' && k === 'Hips' && S.m[k] && T.m[k]) {
+        const s0 = S.m.Hips.p, t0 = T.m.Hips.p, ratio = t0.y / Math.max(1e-6, s0.y), v = tr.values.slice();
+        for (let j = 0; j < v.length; j += 3) { v[j] = t0.x + (v[j] - s0.x) * ratio; v[j + 1] *= ratio; v[j + 2] = t0.z + (v[j + 2] - s0.z) * ratio; }
+        out.push(new THREE.VectorKeyframeTrack(T.m.Hips.node + '.position', tr.times.slice(), v));
+      } else if (T.m[k]) out.push(Object.assign(tr.clone(), { name: T.m[k].node + '.' + prop }));
+    }
+    if (!times) return clip;
+    const N = times.length, keys = Object.keys(qTr), vals = {}, samp = {};
+    for (const k of keys) {
+      const tr = qTr[k];
+      vals[k] = new Float32Array(N * 4);
+      if (tr.times.length !== N) samp[k] = tr.createInterpolant(new Float32Array(4));
+    }
+    const Ws = {}, Wt = {}, L = new THREE.Quaternion(), tmp = new THREE.Quaternion();
+    // per bone: W_t = W_s · corr, corr = inv(Bind_s) · R · Bind_t, R turning the target's bind direction onto the source's
+    const corr = {};
+    for (const k of keys) {
+      const sb = S.m[k], tb = T.m[k], R = new THREE.Quaternion();
+      if (sb.dir && tb.dir) R.setFromUnitVectors(tb.dir, sb.dir);
+      corr[k] = sb.wq.clone().invert().multiply(R).multiply(tb.wq);
+    }
+    for (const k of S.order) Ws[k] = new THREE.Quaternion();
+    for (const k of T.order) Wt[k] = new THREE.Quaternion();
+    const prev = {};
+    for (let f = 0; f < N; f++) {
+      for (const k of S.order) {
+        const b = S.m[k], tr = qTr[k];
+        if (tr) { if (samp[k]) { const r = samp[k].evaluate(times[f]); L.set(r[0], r[1], r[2], r[3]); } else L.fromArray(tr.values, f * 4); L.normalize(); }
+        else L.copy(b.q);
+        Ws[k].copy(b.parent ? Ws[b.parent] : b.pwq).multiply(L);
+      }
+      for (const k of T.order) {
+        const b = T.m[k], pw = b.parent ? Wt[b.parent] : b.pwq;
+        if (qTr[k]) {
+          Wt[k].copy(Ws[k]).multiply(corr[k]);
+          tmp.copy(pw).invert().multiply(Wt[k]);
+          if (prev[k] && prev[k].dot(tmp) < 0) tmp.set(-tmp.x, -tmp.y, -tmp.z, -tmp.w);
+          (prev[k] || (prev[k] = new THREE.Quaternion())).copy(tmp);
+          tmp.toArray(vals[k], f * 4);
+        } else Wt[k].copy(pw).multiply(b.q);
+      }
+    }
+    for (const k of keys) out.push(new THREE.QuaternionKeyframeTrack(T.m[k].node + '.quaternion', Array.from(times), vals[k]));
+    return new THREE.AnimationClip(clip.name, clip.duration, out);
+  }
+
   function makeRealPlayer(team, name, isMe, variant) {
     const src = assets.chars[variant % assets.chars.length];
     const model = SkeletonUtils.clone(src.scene);
@@ -961,7 +1054,7 @@ export function createScene(canvas, opts = {}) {
     const acts = {};
     for (const k of ['idle', 'walk', 'run', 'sprint']) {
       if (!assets.clips[k]) continue;
-      const a = mixer.clipAction(assets.clips[k]); a.play(); a.setEffectiveWeight(k === 'idle' ? 1 : 0); acts[k] = a;
+      const a = mixer.clipAction(rtClip(variant % assets.chars.length, assets.clips[k])); a.play(); a.setEffectiveWeight(k === 'idle' ? 1 : 0); acts[k] = a;
       a.time = Math.random() * assets.clips[k].duration;
     }
     // paddle in the fist: a child of the hand bone, pivot at the middle of the handle
@@ -994,11 +1087,12 @@ export function createScene(canvas, opts = {}) {
         headUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q.invert()).normalize();   // world-up at bind, in head space
       });
     }
-    return { real: true, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
+    return { real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
   }
 
   function strokeClipName(kind, side, over) {
     const has = (n) => !!assets.strokes[n];
+    if (kind === 'vibora' && has('vi')) return 'vi';
     if ((kind === 'bandeja' || kind === 'vibora') && has('bd')) return 'bd';
     if (over || kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return has('oh') ? 'oh' : 'bd';
     if (kind === 'serve') return 'svp';   // procedural underhand serve (the mocap cut turned the body away and hid the racket behind the back)
@@ -1042,10 +1136,10 @@ export function createScene(canvas, opts = {}) {
     // (already animated) pose as its rest state, and the arms visibly jump on the first frame it plays
     if (!pm.clipsReady) {
       pm.clipsReady = true;
-      for (const n in assets.strokes) if (!pm.strokeActs[n]) { const a = pm.strokeActs[n] = pm.mixer.clipAction(assets.strokes[n].clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
+      for (const n in assets.strokes) if (!pm.strokeActs[n]) { const a = pm.strokeActs[n] = pm.mixer.clipAction(rtClip(pm.hero, assets.strokes[n].clip)); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
       pm.lacts = pm.lacts || {};
-      for (const k in assets.loco) if (!pm.lacts[k]) { const a = pm.lacts[k] = pm.mixer.clipAction(assets.loco[k].clip); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * assets.loco[k].clip.duration; a.setEffectiveWeight(0); }
-      if (assets.cele && !pm.celeAct) { const a = pm.celeAct = pm.mixer.clipAction(assets.cele.clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
+      for (const k in assets.loco) if (!pm.lacts[k]) { const a = pm.lacts[k] = pm.mixer.clipAction(rtClip(pm.hero, assets.loco[k].clip)); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * assets.loco[k].clip.duration; a.setEffectiveWeight(0); }
+      if (assets.cele && !pm.celeAct) { const a = pm.celeAct = pm.mixer.clipAction(rtClip(pm.hero, assets.cele.clip)); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
     }
     const base = pm.team === 0 ? Math.PI : 0;
     const sp = st.speed || 0;
@@ -1143,7 +1237,7 @@ export function createScene(canvas, opts = {}) {
     pm.celeW = (pm.celeW || 0) + ((celeOn ? 1 : 0) - (pm.celeW || 0)) * Math.min(1, dt * 6);
     if (assets.cele && (pm.celeAct || pm.celeW > 0.001)) {
       let a = pm.celeAct;
-      if (!a) { a = pm.celeAct = pm.mixer.clipAction(assets.cele.clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
+      if (!a) { a = pm.celeAct = pm.mixer.clipAction(rtClip(pm.hero, assets.cele.clip)); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
       a.timeScale = 0; a.enabled = pm.celeW > 1e-4; a.time = Math.min(assets.cele.clip.duration - 0.01, pm.celeT || 0); a.setEffectiveWeight(pm.celeW);
     }
     const keepW = (1 - pm.strokeW) * (1 - (pm.celeW || 0));
@@ -1154,7 +1248,7 @@ export function createScene(canvas, opts = {}) {
       pm.lw[k] = (pm.lw[k] || 0) + (tw - (pm.lw[k] || 0)) * Math.min(1, dt * 10);
       let a = pm.lacts[k];
       if (!a && pm.lw[k] < 0.001) continue;
-      if (!a) { a = pm.lacts[k] = pm.mixer.clipAction(LC[k].clip); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * LC[k].clip.duration; }
+      if (!a) { a = pm.lacts[k] = pm.mixer.clipAction(rtClip(pm.hero, LC[k].clip)); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * LC[k].clip.duration; }
       const sp0 = LC[k].speed || 0;
       a.timeScale = (LC[k].reverse ? -1 : 1) * (k === 'ready' ? 0.75 : Math.max(0.6, Math.min(k === 'back' ? 1.9 : 3.2, sp / Math.max(0.4, sp0))));
       a.enabled = pm.lw[k] * keepW > 1e-4;
@@ -1168,7 +1262,7 @@ export function createScene(canvas, opts = {}) {
       let a = pm.strokeActs[n];
       const w = pm.sws[n] || 0;
       if (!a && w < 0.001) continue;
-      if (!a) { a = pm.strokeActs[n] = pm.mixer.clipAction(assets.strokes[n].clip); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
+      if (!a) { a = pm.strokeActs[n] = pm.mixer.clipAction(rtClip(pm.hero, assets.strokes[n].clip)); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
       a.timeScale = 0; a.enabled = w > 1e-4;
       if (plan && plan.n === n) pm.stT[n] = plan.t; else if (pm.stT[n] !== undefined) pm.stT[n] += dt;
       if (pm.stT[n] !== undefined) a.time = Math.min(assets.strokes[n].clip.duration - 0.01, Math.max(0, pm.stT[n]));

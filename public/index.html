@@ -437,6 +437,16 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 /* Rackets & progression */
 .rk-chip{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 12px 6px 8px;border-radius:12px;background:rgba(14,21,48,.85);box-shadow:inset 0 0 0 1px rgba(140,155,196,.3);text-align:left}
 .rk-chip canvas{width:30px;height:44px;flex:none}
+.rk-chip .hero-mini{width:30px;height:44px;flex:none;border-radius:8px;object-fit:cover;object-position:50% 12%}
+.lk-h{margin:6px 2px -4px;font-size:13px;font-weight:700;color:var(--muted)}
+.hero-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.hero-card{position:relative;border-radius:14px;overflow:hidden;padding:0;aspect-ratio:176/250;background:#0e1530;box-shadow:inset 0 0 0 1px rgba(140,155,196,.25)}
+.hero-card img{width:100%;height:100%;object-fit:cover;object-position:50% 0;display:block}
+.hero-card .hn{position:absolute;left:0;right:0;bottom:0;padding:16px 4px 5px;background:linear-gradient(transparent,rgba(6,10,24,.92));font-family:'Bebas Neue',Impact,sans-serif;font-size:19px;line-height:1;letter-spacing:.02em;text-align:center}
+.hero-card .hn small{display:block;font-family:inherit;font-size:10px;font-family:system-ui,sans-serif;letter-spacing:0;color:#cfd8f3;margin-top:2px;font-weight:600}
+.hero-card.on{box-shadow:inset 0 0 0 2px var(--cyan),0 6px 20px rgba(34,211,255,.22)}
+.hero-card:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+[data-lay=land] .hero-grid{grid-template-columns:repeat(8,minmax(0,1fr))}
 .rk-chip .rk-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .rk-chip b{font-size:15px;line-height:1.1}
 .rk-chip small{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -626,7 +636,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
     <div class="controls">
       <div class="card glass">
       <button class="name-chip" id="nameBtn" aria-label="Сменить имя"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span class="nc-txt"><b id="nameLbl">Игрок</b><small id="nameSub">Твоё имя в игре</small></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
-        <button class="rk-chip" id="rkBtn"><canvas id="rkMini" width="44" height="64" aria-hidden="true"></canvas><span class="rk-txt"><b id="rkName">Старт</b><small id="rkLvl">Уровень 1</small><span class="rk-bar" aria-hidden="true"><i id="rkFill"></i></span></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+        <button class="rk-chip" id="rkBtn"><img id="heroMini" class="hero-mini" alt="" src="assets/heroes/h1.webp"><canvas id="rkMini" width="44" height="64" aria-hidden="true"></canvas><span class="rk-txt"><b id="rkName">Старт</b><small id="rkLvl">Уровень 1</small><span class="rk-bar" aria-hidden="true"><i id="rkFill"></i></span></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
       <div class="seg" id="modeSeg"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
       <div class="seg small warm" id="diffSeg"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Норм</button><button data-v="2">Про</button></div>
       <div class="seg small" id="lenSeg"><span class="seg-lbl">Сет до</span><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
@@ -641,7 +651,10 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 <!-- RACKETS -->
 <section class="screen hidden" id="locker" style="background:radial-gradient(120% 60% at 50% 0%,#1b1440,var(--bg) 70%)">
   <div class="screen-inner locker">
-    <div class="head"><button class="iconbtn glass" id="lockerBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">РАКЕТКИ</div></div>
+    <div class="head"><button class="iconbtn glass" id="lockerBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">РАЗДЕВАЛКА</div></div>
+    <h2 class="lk-h">Герой</h2>
+    <div class="hero-grid" id="heroGrid" role="radiogroup" aria-label="Герой"></div>
+    <h2 class="lk-h">Ракетки</h2>
     <div class="lvlbox glass"><div class="xp-head"><b id="lkLvl">Уровень 1</b><span id="lkXp">0 / 100 XP</span></div><div class="xp-bar"><i id="lkFill"></i></div>
       <p class="note">Опыт дают матчи: очки, виннеры, PERFECT, эйсы, бахады и победы; на «Про» и онлайн — больше. Новые ракетки открываются с уровнем.</p></div>
     <div class="rk-grid" id="rkGrid"></div>
@@ -702,6 +715,9 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       <p>Чужой мяч тоже влияет. Быстрый мяч у сетки трудно удержать на воле. Мяч с <b>верхним вращением</b> отскакивает от ракетки вверх — легко запулить в стекло; <b>резаный</b> тянет вниз — в сетку. При блоке вращение соперника переходит в твой мяч, а полный замах его перебивает.</p>
       <p>Мяч ниже ~20 см уже не отбить. Резаный и бандеха с подкруткой «умирают» у стекла — это очко. А против тебя такой мяч надо брать раньше, до отскока или сразу после него.</p>
       <p>Тап — умный авто-удар: игра смотрит, где стоят соперники, и выбирает безопасный удар туда, где их нет: свечу через сеточников, укороченный против тех, кто сзади, или драйв в свободный угол.</p></div>
+
+    <h2>Герои</h2>
+    <div class="glass card tip"><p>В раздевалке (кнопка с ракеткой в меню) можно выбрать одного из <b>8 героев</b>. Герой меняет только внешность: скорость, досягаемость и удары у всех одинаковые, всё решают ракетка и игра. Соперники онлайн видят твоего героя, а боты берут тех, кого никто не выбрал.</p></div>
 
     <h2>Ракетки и уровень</h2>
     <div class="glass card tip"><p>За каждый матч начисляется <b>опыт (XP)</b>: за сыгранный матч и победу, выигранные очки, виннеры, PERFECT-удары, эйсы, бахады и длинные розыгрыши. На «Про» опыта в 1,4 раза больше, онлайн — в 1,2, на «Лёгком» — 0,8. В тренировке PERFECT-удары тоже дают немного опыта.</p>

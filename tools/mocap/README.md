@@ -22,3 +22,18 @@ Any video of a player (a match broadcast, a training clip, phone footage):
    docs/decisions/0012 (ideas only; that repository has no licence and its clips are not public).
 4. `node bakerun.js seg_3_fh_c.json fh stroke_fh.json` — retargets onto the game's player skeleton (player1.glb).
 5. `node filmclip.js stroke_fh.json film.png` — filmstrip on the 3D model to check it before it goes in the game.
+
+## Generated reference video + anatomy (v3)
+1. Reference clips: one stroke per 6 s video, made with a video model from a key frame of the player (same court and
+   camera for every stroke). `python extract2.py pose_heavy.task clip.mp4 lm.json 0 100 --pick 0.5,0.55` (start/end
+   come before `--pick`, which chooses the person nearest that screen point).
+2. `python cut1.py lm.json fh cut.json [--pre 1.0] [--post 1.2] [--at s]` — the stroke kind is known, so it just finds
+   the contact (fastest wrist; highest hand for oh/bd/vi/sm) and cuts 1 s before to 1.2 s after.
+3. `python clean.py cut.json cc.json`, then `node bakerun.js cc.json fh stroke_fh.json`.
+4. bake.js v3 keeps the body inside human limits: rest bases are calibrated from the model, torso lean ≤ 38° (back
+   half that), side bend ≤ 22°, chest bend ≤ 30°, head down 28° / up 22° / yaw 65° / roll 18°, wrist ≤ 55° from the
+   forearm. The head is aimed from nose + ears tipped up 12° (the nose–ear line sits below the Frankfort plane, so
+   using it raw makes every head droop); the neck takes half of the head's turn; the clavicle follows the arm above
+   shoulder height.
+5. The clips are baked on player1; the game retargets them at load for each hero (scene.js `retargetClip`: per-bone
+   world delta plus a bind-direction alignment, so A-pose and T-pose rigs both stand right; hip height is scaled).

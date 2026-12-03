@@ -86,7 +86,13 @@ let mySlot = 0;
 let pauseAccum = 0, pauseStart = 0;
 let players = [];          // per slot runtime
 // ---- rackets & progression (saved on this device) ----
-const prog = { xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), practiceXp: 0 };
+// the playable heroes (looks only: same speed and reach for everyone); index = the model player<i+1>.glb
+const HEROES = [
+  { n: 'Пабло', d: 'Мадрид' }, { n: 'Лусия', d: 'Севилья' }, { n: 'Марта', d: 'Барселона' }, { n: 'Диего', d: 'Буэнос-Айрес' },
+  { n: 'Ана', d: 'Валенсия' }, { n: 'Самуэль', d: 'Малага' }, { n: 'Хорхе', d: 'Бильбао' }, { n: 'Ирене', d: 'Пальма' },
+];
+const heroOk = (h) => Number.isInteger(h) && h >= 0 && h < HEROES.length;
+const prog = { xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), hero: heroOk(store.get('hero', 0)) ? store.get('hero', 0) : 0, practiceXp: 0 };
 const myLevel = () => levelOf(prog.xp).level;
 if (racketById(prog.racket).lvl > myLevel()) prog.racket = 'start';
 const myRacket = () => racketById(prog.racket);
@@ -103,6 +109,22 @@ function racketOfSlot(i) {
   const s = G && G.slots[i];
   if (s && s.k === 'human' && s.r) return racketById(s.r);
   return RACKETS[(i * 3 + 1) % RACKETS.length];
+}
+// which hero each player is: mine, a remote player's own choice, bots take heroes nobody else is playing
+function heroOfSlot(i) {
+  if (i === mySlot) return prog.hero;
+  const s = G && G.slots[i];
+  if (s && s.k === 'human' && heroOk(s.h)) return s.h;
+  const used = new Set();
+  for (let k = 0; k < nSlots(); k++) {
+    if (k === mySlot) used.add(prog.hero);
+    else { const o = G.slots[k]; if (o && o.k === 'human' && heroOk(o.h)) used.add(o.h); }
+  }
+  const t = slotTeam(i), pref = t === 0 ? [0, 2][teamSlots(0).indexOf(i)] : [3, 1][teamSlots(1).indexOf(i)];
+  // bots ahead of this one claim theirs first, so every bot gets a different hero
+  for (let k = 0; k < i; k++) if (k !== mySlot && !(G.slots[k] && G.slots[k].k === 'human' && heroOk(G.slots[k].h))) used.add(heroOfSlot(k));
+  for (let n = 0; n < HEROES.length; n++) { const h = ((pref ?? i) + n * 5) % HEROES.length; if (!used.has(h)) return h; }
+  return (pref ?? i) % HEROES.length;
 }
 let pendingLocal = null;   // client-predicted shot awaiting host
 let pendingServe = null;   // my serve: swipe taken, racket winding up (drop, bounce, strike)
@@ -397,14 +419,14 @@ function buildPlayers() {
     const s = G.slots[i];
     const t = slotTeam(i);
     const label = s.k === 'bot' ? s.n + ' · бот' : s.n;
-    const variant = t === 0 ? [0, 2][teamSlots(0).indexOf(i)] : [3, 1][teamSlots(1).indexOf(i)];
-    players.push({ x: pos[i][0], z: pos[i][1], tx: pos[i][0], tz: pos[i][1], vx: 0, vz: 0, speed: 0, yaw: 0, swing: null, prep: null, lastSide: 1, key: s.k + s.peer + s.n, mesh: scene.makePlayer(t, label, i === mySlot, variant) });
+    const hero = heroOfSlot(i);
+    players.push({ x: pos[i][0], z: pos[i][1], tx: pos[i][0], tz: pos[i][1], vx: 0, vz: 0, speed: 0, yaw: 0, swing: null, prep: null, lastSide: 1, key: s.k + s.peer + s.n + '#' + hero, mesh: scene.makePlayer(t, label, i === mySlot, hero) });
   }
 }
 
 function playersNeedRebuild() {
   if (players.length !== nSlots()) return true;
-  for (let i = 0; i < nSlots(); i++) { const s = G.slots[i]; if (players[i].key !== s.k + s.peer + s.n) return true; }
+  for (let i = 0; i < nSlots(); i++) { const s = G.slots[i]; if (players[i].key !== s.k + s.peer + s.n + '#' + heroOfSlot(i)) return true; }
   return false;
 }
 
@@ -1347,15 +1369,15 @@ function hostSeats() {
     // tournament: each player has a fixed seat; arriving (even mid-match) takes it over from the bot
     for (const [peer, c] of Object.entries(Net.peerC)) {
       const k = tourSeatFor(c.tu), cur = G.slots.findIndex((s) => s.peer === peer);
-      if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; continue; }
-      if (k >= 0 && G.slots[k].k === 'bot') { G.slots[k] = { k: 'human', peer, n: cleanName(c.n), tu: G.tour.ids[k], r: typeof c.r === 'string' ? racketById(c.r).id : '' }; if (G.phase !== 'lobby') toast('', cleanName(c.n) + ' в игре', 'muted'); }
+      if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; G.slots[cur].h = heroOk(c.h) ? c.h : -1; continue; }
+      if (k >= 0 && G.slots[k].k === 'bot') { G.slots[k] = { k: 'human', peer, n: cleanName(c.n), tu: G.tour.ids[k], r: typeof c.r === 'string' ? racketById(c.r).id : '', h: heroOk(c.h) ? c.h : -1 }; if (G.phase !== 'lobby') toast('', cleanName(c.n) + ' в игре', 'muted'); }
     }
     if (G.phase === 'lobby') renderLobby();
     return;
   }
   for (const [peer, c] of Object.entries(Net.peerC)) {
     const cur = G.slots.findIndex((s) => s.peer === peer);
-    if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; }
+    if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; G.slots[cur].h = heroOk(c.h) ? c.h : -1; }
     if (G.phase !== 'lobby') continue;
     const w = c.w;
     if (Number.isInteger(w) && w >= 0 && w < nSlots() && w !== cur && G.slots[w].k === 'bot') {
@@ -1444,7 +1466,7 @@ function packHost(now) {
   const sh = G.shot;
   return {
     v: 1, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff, pts: G.pts || 0, tr: G.tour ? [G.tour.id, G.tour.r, G.tour.m] : 0,
-    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '', s.tu || '']),
+    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '', s.tu || '', i === mySlot ? prog.hero : heroOk(s.h) ? s.h : -1]),
     ph: G.phase, sc: [G.score.p[0], G.score.p[1], G.score.g[0], G.score.g[1], G.score.tb ? 1 : 0], srv: G.srv, f: G.faults, seq: G.seq, rid: G.rid, pa: r3(G.phaseAt),
     shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, sd: sh.sd, by: sh.by, kind: sh.kind, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
     m: G.msg, w: G.winner, b,
@@ -1462,7 +1484,7 @@ function applyHost(h) {
   if (!G || G.mode !== mode) G = newMatchState(mode, 4, 1);
   G.len = clamp(h.len | 0, 1, 9); G.diff = clamp(h.diff | 0, 0, 2); G.pts = clamp(h.pts | 0, 0, 64);
   if (Array.isArray(h.tr) && Net.tour && h.tr[0] === Net.tour.id) G.tour = Net.tour;
-  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '', tu: typeof s[4] === 'string' ? s[4] : '' }));
+  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '', tu: typeof s[4] === 'string' ? s[4] : '', h: heroOk(s[5]) ? s[5] : -1 }));
   const prevPhase = G.phase;
   G.phase = ['lobby', 'serve', 'rally', 'point', 'over'].includes(h.ph) ? h.ph : 'lobby';
   if (Array.isArray(h.sc)) G.score = { p: [h.sc[0] | 0, h.sc[1] | 0], g: [h.sc[2] | 0, h.sc[3] | 0], tb: !!h.sc[4] };
@@ -1512,7 +1534,7 @@ function sendClient(force) {
   if (!force && t - Net.lastSend < 0.05) return;
   Net.lastSend = t;
   const p = mySlot >= 0 && players[mySlot];
-  const c = { n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()), r: prog.racket };
+  const c = { n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()), r: prog.racket, h: prog.hero };
   if (account.user) c.tu = account.user.id;
   if (p) { c.x = r2(p.x); c.z = r2(p.z); }
   if (Net.myHit && G && Net.myHit.s > G.seq - 1) {
@@ -2033,10 +2055,11 @@ let xpDoneFor = null;
 function paintInto(cv, r, locked) { const k = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height; cv.width = Math.round(w * k); cv.height = Math.round(h * k); paintRacketCard(cv.getContext('2d'), cv.width, cv.height, r, locked); }
 function renderRkChip() {
   const L = levelOf(prog.xp);
-  $('rkName').textContent = 'Ракетка ' + myRacket().name;
+  $('rkName').textContent = HEROES[prog.hero].n + ' · ' + myRacket().name;
   $('rkLvl').textContent = 'Уровень ' + L.level + ' · ' + L.into + ' / ' + L.need + ' XP';
   $('rkFill').style.width = (100 * L.into / L.need).toFixed(1) + '%';
   paintInto($('rkMini'), myRacket(), false);
+  $('heroMini').src = 'assets/heroes/h' + (prog.hero + 1) + '.webp';
 }
 function pips(v) {
   const wrap = document.createElement('span'); wrap.className = 'pips';
@@ -2048,6 +2071,18 @@ function renderLocker() {
   $('lkLvl').textContent = 'Уровень ' + L.level;
   $('lkXp').textContent = L.into + ' / ' + L.need + ' XP';
   $('lkFill').style.width = (100 * L.into / L.need).toFixed(1) + '%';
+  const hg = $('heroGrid'); hg.textContent = '';
+  HEROES.forEach((h, i) => {
+    const on = i === prog.hero;
+    const b = document.createElement('button'); b.className = 'hero-card' + (on ? ' on' : '');
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', on ? 'true' : 'false');
+    const im = document.createElement('img'); im.src = 'assets/heroes/h' + (i + 1) + '.webp'; im.alt = ''; im.loading = 'lazy';
+    const nm = document.createElement('span'); nm.className = 'hn'; nm.textContent = h.n;
+    const d = document.createElement('small'); d.textContent = h.d; nm.appendChild(d);
+    b.append(im, nm);
+    b.addEventListener('click', () => { if (prog.hero === i) return; prog.hero = i; store.set('hero', i); buzz(12); renderLocker(); renderRkChip(); });
+    hg.appendChild(b);
+  });
   const grid = $('rkGrid'); grid.textContent = '';
   for (const r of RACKETS) {
     const locked = r.lvl > L.level, on = r.id === prog.racket;
