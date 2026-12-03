@@ -41,6 +41,14 @@ function buildManifest() {
   const version = crypto.createHash('sha1').update(Object.keys(files).sort().map((k) => k + ':' + files[k].h).join('|')).digest('hex').slice(0, 10);
   return { version, salt: SALT, files };
 }
+// CPU check (shown in /api/status): a fixed amount of hashing, timed once after start — tells the plan's CPU share apart
+let CPU_BENCH_MS = null;
+setTimeout(() => {
+  const t = process.hrtime.bigint();
+  let h = 'pf';
+  for (let i = 0; i < 60000; i++) h = crypto.createHash('sha1').update(h).digest('hex');
+  CPU_BENCH_MS = Math.round(Number(process.hrtime.bigint() - t) / 1e6);
+}, 8000).unref();
 const MANIFEST = buildManifest();
 const MANIFEST_JSON = JSON.stringify(MANIFEST);
 console.log('release', MANIFEST.version, Object.keys(MANIFEST.files).length, 'files');
@@ -177,5 +185,5 @@ server.listen(PORT, () => console.log('Padel Fuego on :' + PORT));
 if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== '0') {
   setInterval(() => { fetch(process.env.RENDER_EXTERNAL_URL + '/healthz').catch(() => {}); }, 10 * 60 * 1000).unref();
 }
-store.init().then(() => { api = createApi(store); }, (e) => { console.error('store init failed', e); api = createApi(store); });
+store.init().then(() => { api = createApi(store); api.bench = () => CPU_BENCH_MS; }, (e) => { console.error('store init failed', e); api = createApi(store); });
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { store.close().finally(() => process.exit(0)); setTimeout(() => process.exit(0), 4000).unref(); });
