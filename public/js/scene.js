@@ -1167,19 +1167,19 @@ export function createScene(canvas, opts = {}) {
     let wsum = 0;
     for (const n in assets.strokes) {
       const tw = plan && plan.n === n ? plan.w : 0;
-      pm.sws[n] = (pm.sws[n] || 0) + (tw - (pm.sws[n] || 0)) * Math.min(1, dt * (tw > (pm.sws[n] || 0) ? 10 : 7));
+      pm.sws[n] = (pm.sws[n] || 0) + (tw - (pm.sws[n] || 0)) * damp((tw > (pm.sws[n] || 0) ? 10 : 7), dt);
       wsum += pm.sws[n];
     }
     pm.strokeW = Math.min(1, wsum);
     target *= 1 - pm.strokeW;
-    let d = target - pm.yaw; pm.yaw += d * Math.min(1, dt * 9);
+    let d = target - pm.yaw; pm.yaw += d * damp(9, dt);
     pm.g.position.set(st.x, 0, st.z);
     // lean into acceleration (start, stop, cut) from the ankles; eased off while striking
     if (dt > 1e-4) {
       const vx = pm.px === undefined ? 0 : (st.x - pm.px) / dt, vz = pm.px === undefined ? 0 : (st.z - pm.pz) / dt;
       const okV = Math.abs(vx) < 12 && Math.abs(vz) < 12;
       if (okV && pm.pvx !== undefined) {
-        const ax = (vx - pm.pvx) / dt, az = (vz - pm.pvz) / dt, k = Math.min(1, dt * 6);
+        const ax = (vx - pm.pvx) / dt, az = (vz - pm.pvz) / dt, k = damp(6, dt);
         pm.ax = (pm.ax || 0) + (Math.max(-25, Math.min(25, ax)) - (pm.ax || 0)) * k;
         pm.az = (pm.az || 0) + (Math.max(-25, Math.min(25, az)) - (pm.az || 0)) * k;
       }
@@ -1193,8 +1193,8 @@ export function createScene(canvas, opts = {}) {
       let lz = (pm.az || 0) * 0.006 + (sp2 > 0.5 ? (pm.pvz / sp2) * Math.min(0.05, sp2 * 0.01) : 0);
       const lm = Math.hypot(lx, lz), cap = 0.11 * (1 - (pm.strokeW || 0) * 0.7) * (1 - (pm.celeW || 0));
       if (lm > cap) { lx *= cap / lm; lz *= cap / lm; }
-      pm.lx = (pm.lx || 0) + (lx - (pm.lx || 0)) * Math.min(1, dt * 5);
-      pm.lz = (pm.lz || 0) + (lz - (pm.lz || 0)) * Math.min(1, dt * 5);
+      pm.lx = (pm.lx || 0) + (lx - (pm.lx || 0)) * damp(5, dt);
+      pm.lz = (pm.lz || 0) + (lz - (pm.lz || 0)) * damp(5, dt);
       const ang = Math.hypot(pm.lx, pm.lz);
       _leanAx.set(pm.lz, 0, -pm.lx); if (ang > 1e-4) _leanAx.normalize(); else _leanAx.set(1, 0, 0);
       _leanQ.setFromAxisAngle(_leanAx, ang);
@@ -1223,7 +1223,7 @@ export function createScene(canvas, opts = {}) {
     const dir = back ? -1 : 1;
     for (const k in pm.acts) {
       const a = pm.acts[k];
-      pm.w[k] += ((W[k] || 0) / sum - pm.w[k]) * Math.min(1, dt * 10);
+      pm.w[k] += ((W[k] || 0) / sum - pm.w[k]) * damp(10, dt);
       const ewk = pm.w[k] * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
       a.enabled = ewk > 1e-4;   // a clip at zero weight is not evaluated at all (it stays bound: no pop when it returns)
       a.setEffectiveWeight(ewk);
@@ -1234,7 +1234,7 @@ export function createScene(canvas, opts = {}) {
     if (celeOn && !pm.celeOn) pm.celeT = 0;
     pm.celeOn = celeOn;
     if (celeOn) pm.celeT += dt;
-    pm.celeW = (pm.celeW || 0) + ((celeOn ? 1 : 0) - (pm.celeW || 0)) * Math.min(1, dt * 6);
+    pm.celeW = (pm.celeW || 0) + ((celeOn ? 1 : 0) - (pm.celeW || 0)) * damp(6, dt);
     if (assets.cele && (pm.celeAct || pm.celeW > 0.001)) {
       let a = pm.celeAct;
       if (!a) { a = pm.celeAct = pm.mixer.clipAction(rtClip(pm.hero, assets.cele.clip)); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
@@ -1245,7 +1245,7 @@ export function createScene(canvas, opts = {}) {
     let mocapLocoW = 0;
     for (const k in LC) {
       const tw = (LW[k] || 0) / sum;
-      pm.lw[k] = (pm.lw[k] || 0) + (tw - (pm.lw[k] || 0)) * Math.min(1, dt * 10);
+      pm.lw[k] = (pm.lw[k] || 0) + (tw - (pm.lw[k] || 0)) * damp(10, dt);
       let a = pm.lacts[k];
       if (!a && pm.lw[k] < 0.001) continue;
       if (!a) { a = pm.lacts[k] = pm.mixer.clipAction(rtClip(pm.hero, LC[k].clip)); a.setLoop(THREE.LoopRepeat); a.play(); a.time = Math.random() * LC[k].clip.duration; }
@@ -1281,8 +1281,8 @@ export function createScene(canvas, opts = {}) {
     let rx = 0, rz = 0;
     if (sw && sw.reach) { const k = smooth(0.4, 0, sw.t); rx = sw.reach[0] * k; rz = sw.reach[1] * k; }
     else if (prep && prep.reach) { const k = smooth(0, 1, prep.w); rx = prep.reach[0] * k; rz = prep.reach[1] * k; }
-    pm.reachX = (pm.reachX || 0) + (rx - (pm.reachX || 0)) * Math.min(1, dt * 18);
-    pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * Math.min(1, dt * 18);
+    pm.reachX = (pm.reachX || 0) + (rx - (pm.reachX || 0)) * damp(18, dt);
+    pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * damp(18, dt);
     pm.body.position.x = pm.reachX; pm.body.position.z = pm.reachZ;
     pm.model.updateMatrixWorld(true);
 
@@ -1294,7 +1294,7 @@ export function createScene(canvas, opts = {}) {
       else if (prep && prep.w > 0 && !prep.over) cr = lowK(prep.h) * prep.w;
       if (prep && prep.kind === 'serve') cr = Math.max(cr, 0.35 * prep.w);
       cr = Math.max(cr, (st.split > 0 && st.split < 1 ? Math.sin(st.split * Math.PI) * 0.25 : 0)); // split-step landing
-      pm.crouch = (pm.crouch || 0) + (cr * 0.16 - (pm.crouch || 0)) * Math.min(1, dt * 10);
+      pm.crouch = (pm.crouch || 0) + (cr * 0.16 - (pm.crouch || 0)) * damp(10, dt);
       const bb = pm.bones;
       if (pm.crouch > 0.004 && bb.Hips && bb.LeftUpLeg && bb.LeftLeg && bb.LeftFoot && bb.RightUpLeg && bb.RightLeg && bb.RightFoot) {
         if (!pm.legBones) { pm.legBones = [bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, bb.RightUpLeg, bb.RightLeg, bb.RightFoot]; pm.legPre = pm.legBones.map(() => new THREE.Quaternion()); pm.hipsPre = new THREE.Vector3(); }
@@ -1901,7 +1901,7 @@ export function createScene(canvas, opts = {}) {
     adOff += dt * 0.04; boards.forEach((t) => (t.offset.x = adOff)); ribbonTex.offset.x -= dt * 0.02;
     const cine = dbgCam ? (tmpV.copy(dbgCam[0]), camLook.copy(dbgCam[1]), true) : cinematic(dt, tmpV, camLook);
     if (!cine) camTargets(tmpV, camLook);
-    if (!camReady || cine) { camPos.copy(tmpV); camReady = true; } else camPos.lerp(tmpV, Math.min(1, dt * 3.5));
+    if (!camReady || cine) { camPos.copy(tmpV); camReady = true; } else camPos.lerp(tmpV, damp(3.5, dt));
     shakeAmp *= Math.exp(-dt * 9); punch *= Math.exp(-dt * 6);
     camera.position.copy(camPos);
     if (punch > 0.001) camera.position.lerp(camLook, punch * 0.1);
@@ -1967,6 +1967,8 @@ export function createScene(canvas, opts = {}) {
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function tri(x, a, b, c) { return x <= a || x >= c ? 0 : x < b ? (x - a) / (b - a) : (c - x) / (c - b); }
 function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+// exponential smoothing factor: the same feel at any frame rate and no snap on a long frame
+function damp(k, dt) { return 1 - Math.exp(-k * dt); }
 function lerp(a, b, t) { return a + (b - a) * t; }
 function easeIO(t) { t = Math.min(1, Math.max(0, t)); return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
 function ease(t) { return 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3); }

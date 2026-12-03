@@ -12,6 +12,8 @@ const PFNames = account.N;
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// exponential smoothing factor: the same feel at 30, 60 or 120 fps and no snap on a long frame
+const damp = (k, dt) => 1 - Math.exp(-k * dt);
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -874,8 +876,8 @@ function updatePlayers(dt, now) {
     else {
       const ox = p.x, oz = p.z;
       if (online && sampleRemote(p, now - Net.delay, _rs)) { p.x = _rs[0]; p.z = _rs[1]; }
-      else { const k = Math.min(1, dt * 14); p.x += (p.tx - p.x) * k; p.z += (p.tz - p.z) * k; }
-      const kv = Math.min(1, dt * 12);
+      else { const k = damp(14, dt); p.x += (p.tx - p.x) * k; p.z += (p.tz - p.z) * k; }
+      const kv = damp(12, dt);
       p.vx += ((p.x - ox) / Math.max(dt, 1e-3) - p.vx) * kv; p.vz += ((p.z - oz) / Math.max(dt, 1e-3) - p.vz) * kv;
     }
   }
