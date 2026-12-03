@@ -66,6 +66,10 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 .gate{max-width:460px;margin:12vh auto 0;text-align:center}
 .gate p{color:var(--muted)}
 .gate a{color:var(--cyan)}
+.brand{display:flex;align-items:flex-end;gap:14px}
+.back{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);color:var(--text);text-decoration:none;font-weight:500;white-space:nowrap}
+.back:hover{border-color:var(--cyan)}
+.back:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .hidden{display:none}
 .scroll{max-height:440px;overflow:auto}
 </style>
@@ -73,7 +77,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 <body>
 <div class="wrap">
   <header>
-    <div><h1 class="disp">Padel Fuego</h1><div class="sub">Бэк-офис</div></div>
+    <div class="brand"><a class="back" href="/" aria-label="Вернуться в игру">← В игру</a><div><h1 class="disp">Padel Fuego</h1><div class="sub">Бэк-офис</div></div></div>
     <div class="upd"><span class="dot" id="dot"></span><span id="upd">загружаю…</span></div>
   </header>
 
