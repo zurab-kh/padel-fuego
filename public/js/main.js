@@ -255,6 +255,7 @@ function hostUpdate(now) {
     const end = traj.t0 + traj.outcome.t;
     if (now > end + (online ? 0.35 : 0.12)) resolvePoint(traj.outcome, now);
   } else if ((G.phase === 'point') && now > G.nextAt) {
+    if (G.winner < 0 && now < G.nextAt + 2.5 && playersAway()) return;   // still walking back from outside the court
     if (G.winner >= 0) { G.phase = 'over'; G.phaseAt = now; }
     else newRally();
   }
@@ -443,6 +444,11 @@ function rebuildKeep() {
   scene.setView(myTeam());
 }
 
+function playersAway() {
+  const pos = servePositions();
+  return players.some((p, i) => pos[i] && Math.hypot(p.x - pos[i][0], p.z - pos[i][1]) > 0.25);
+}
+
 function onNewRally() {
   const pos = servePositions();
   // players have walked there during the pause; snap only the remaining error
@@ -524,40 +530,79 @@ function ballComing(t, now) {
 // on the other side of the fence routes via it.
 const FENCE_IN = 4.75, FENCE_OUT = 5.35, DOOR_LO = 0.45, DOOR_HI = COURT.doorZ[1] - 0.2, DOOR_Z = (DOOR_LO + DOOR_HI) / 2;
 const isInside = (x, z) => Math.abs(x) < (FENCE_IN + FENCE_OUT) / 2 && Math.abs(z) < 10.05;
+// walkable areas: the court (IN), the opening at the net (DOOR) and around the enclosure (OUT); IN and OUT touch
+// only through DOOR, the rest of the fence line is solid
+const R_IN = 0, R_DOOR = 1, R_OUT = 2;
+function regionOf(x, z) {
+  const ax = Math.abs(x), az = Math.abs(z);
+  if (ax <= FENCE_IN + 1e-6 && az <= 9.75 + 1e-6) return R_IN;
+  if (ax >= FENCE_OUT - 1e-6 || az >= 10.35 - 1e-6) return R_OUT;
+  if (az >= DOOR_LO - 1e-6 && az <= DOOR_HI + 1e-6 && az <= 9.75) return R_DOOR;
+  return -1;
+}
+const stepOk = (r0, r1) => r1 >= 0 && Math.abs(r1 - r0) <= 1;
+// the walk toward (tx, tz): through the near half of the opening at the net when the fence is in the way.
+// Returns [x, z, final] — `final` is false for a waypoint, which the player runs through without braking.
+const routeOut = [0, 0, true];
 function routeTo(p, tx, tz) {
   const pin = isInside(p.x, p.z), tin = isInside(tx, tz);
-  if (pin === tin) return [tx, tz];
+  routeOut[2] = pin === tin;
+  if (pin === tin) { routeOut[0] = tx; routeOut[1] = tz; return routeOut; }
   const sx = Math.sign(pin ? tx : p.x) || 1, dz = (Math.sign(p.z) || 1) * DOOR_Z;
-  const atDoorZ = Math.abs(Math.abs(p.z) - DOOR_Z) < 0.25;
-  if (pin) return Math.abs(p.x) < FENCE_IN - 0.2 && !atDoorZ ? [sx * (FENCE_IN - 0.15), dz] : [sx * (FENCE_OUT + 0.3), dz];
-  return Math.abs(p.x) > FENCE_OUT + 0.15 && !atDoorZ ? [sx * (FENCE_OUT + 0.25), dz] : [sx * (FENCE_IN - 0.3), dz];
+  const inBand = Math.abs(Math.abs(p.z) - DOOR_Z) < 0.17, ax = Math.abs(p.x);
+  if (pin) { routeOut[0] = sx * (inBand && ax > FENCE_IN - 0.7 ? FENCE_OUT + 0.4 : FENCE_IN - 0.1); routeOut[1] = dz; }
+  else if (Math.abs(p.z) > 10.05 && ax < FENCE_OUT + 0.1) { routeOut[0] = sx * (FENCE_OUT + 0.35); routeOut[1] = Math.sign(p.z) * 10.2; }   // behind the back wall: round the corner first
+  else { routeOut[0] = sx * (inBand && ax < FENCE_OUT + 0.7 ? FENCE_IN - 0.4 : FENCE_OUT + 0.1); routeOut[1] = dz; }
+  return routeOut;
+}
+// walking distance to (tx, tz), through the opening when the fence is in the way
+function pathLen(p, tx, tz) {
+  if (isInside(p.x, p.z) === isInside(tx, tz)) return Math.hypot(tx - p.x, tz - p.z);
+  const dx = Math.sign(isInside(p.x, p.z) ? tx : p.x) * C.W, dz = (Math.sign(p.z) || 1) * DOOR_Z;
+  return Math.hypot(dx - p.x, dz - p.z) + Math.hypot(tx - dx, tz - dz);
 }
 
 function moveToward(p, tx, tz, speed, dt, accel = 12) {
-  [tx, tz] = routeTo(p, tx, tz);
-  const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+  const [wx0, wz0, fin] = routeTo(p, tx, tz);
+  const dx = wx0 - p.x, dz = wz0 - p.z, d = Math.hypot(dx, dz);
   let wx = 0, wz = 0;
-  if (d > 0.05) { const sp = Math.min(speed, d * 6); wx = (dx / d) * sp; wz = (dz / d) * sp; }
+  if (d > 0.05) { const sp = fin ? Math.min(speed, d * 6) : speed; wx = (dx / d) * sp; wz = (dz / d) * sp; }
   const k = damp(accel, dt);
   p.vx += (wx - p.vx) * k; p.vz += (wz - p.vz) * k;
 }
+// between points everyone walks back to their serve spot; someone far away (out through the opening) jogs, so
+// nobody has to be snapped into place when the next rally starts
+function walkBack(p, s, now, dt, accel) {
+  const sp = servePositions()[s], left = pathLen(p, sp[0], sp[1]);
+  const rem = Math.max(0.35, (G.nextAt || 0) - now - 0.1);
+  moveToward(p, sp[0], sp[1], clamp(left / rem, 2.3, 6.2), dt, accel);
+}
+const walkBackFrom = (p) => (isInside(p.x, p.z) ? 0.9 : 0.45);
 
+// keep a player on their half and out of the fence: they slide along it, never jump through or across it
 function clampHalf(p, t, ox = p.x, oz = p.z) {
   const ts = teamSign(t);
-  p.x = clamp(p.x, -7.1, 7.1);
-  p.z = ts * clamp(ts * p.z, 0.45, 11.8);
-  const az = Math.abs(p.z), door = az > DOOR_LO && az < DOOR_HI;
-  if (isInside(ox, oz)) {
-    // inside the glass box: walls at the court edge, open only at the door
-    if (!door) p.x = clamp(p.x, -FENCE_IN, FENCE_IN);
-    if (Math.abs(p.x) > FENCE_IN) p.z = Math.sign(p.z) * clamp(az, DOOR_LO, DOOR_HI);   // in the doorway
-    p.z = ts * clamp(ts * p.z, 0.45, 9.75);
-  } else if (Math.abs(p.x) < FENCE_OUT && Math.abs(p.z) < 10.35) {
-    // outside, touching the fence: only the door opening lets you in
-    if (door && Math.abs(ox) >= FENCE_IN) p.z = Math.sign(p.z) * clamp(az, DOOR_LO, DOOR_HI);
-    else if (Math.abs(ox) >= FENCE_OUT - 0.02) p.x = Math.sign(ox) * FENCE_OUT;
-    else p.z = Math.sign(oz) * 10.35;
+  let nx = clamp(p.x, -7.1, 7.1), nz = ts * clamp(ts * p.z, 0.45, 11.8);
+  let r = regionOf(ox, oz);
+  if (r < 0) {
+    // off the walkable area (an old or network position): settle on the nearest side of the fence
+    if (isInside(ox, oz)) { ox = clamp(ox, -FENCE_IN, FENCE_IN); oz = ts * clamp(ts * oz, 0.45, 9.75); }
+    else if (Math.abs(oz) < 10.05) ox = Math.sign(ox) * FENCE_OUT;
+    else oz = Math.sign(oz) * 10.35;
+    r = regionOf(ox, oz);
   }
+  if (stepOk(r, regionOf(nx, nz))) { p.x = nx; p.z = nz; return; }
+  // x first, then z, each as far as the fence lets it go
+  let x = ox;
+  if (stepOk(r, regionOf(nx, oz))) x = nx;
+  else { let a = 0, b = 1; for (let k = 0; k < 8; k++) { const m = (a + b) / 2; if (stepOk(r, regionOf(ox + (nx - ox) * m, oz))) a = m; else b = m; } x = ox + (nx - ox) * a; }
+  const rx = regionOf(x, oz) < 0 ? r : regionOf(x, oz);
+  let z = oz;
+  if (stepOk(rx, regionOf(x, nz))) z = nz;
+  else { let a = 0, b = 1; for (let k = 0; k < 8; k++) { const m = (a + b) / 2; if (stepOk(rx, regionOf(x, oz + (nz - oz) * m))) a = m; else b = m; } z = oz + (nz - oz) * a; }
+  if (Math.abs(x - p.x) > 1e-4) p.vx *= 0.3;   // ran into the fence: lose that speed instead of pushing on
+  if (Math.abs(z - p.z) > 1e-4) p.vz *= 0.3;
+  p.x = x; p.z = z;
 }
 
 const tmpB = [0, 0, 0];
@@ -633,10 +678,9 @@ function botThink(s, dt, now) {
     }
     mem.target = target;
   }
-  if (G.phase === 'point' && now - G.phaseAt > 0.9) { const sp = servePositions()[s]; target = sp; }
-  if (G.phase === 'point' && now - G.phaseAt <= 0.9) target = [p.x, p.z];
   // a real first step: a bot needs a moment to get up to speed (a sprint takes ~0.3–0.5 s), so pace and angles beat it
-  if (G.phase !== 'serve') moveToward(p, target[0], target[1], G.phase === 'point' ? 2.3 : d.speed, dt, BOT_ACCEL[G.diff]);
+  if (G.phase === 'point') { if (now - G.phaseAt > walkBackFrom(p)) walkBack(p, s, now, dt, BOT_ACCEL[G.diff]); else moveToward(p, p.x, p.z, 0, dt, BOT_ACCEL[G.diff]); }
+  else if (G.phase !== 'serve') moveToward(p, target[0], target[1], d.speed, dt, BOT_ACCEL[G.diff]);
   else { const f = Math.pow(0.8, dt * 60); p.vx *= f; p.vz *= f; }   // the same slow-down at 30, 60 or 120 fps
   // hit
   if (G.phase === 'rally') {
@@ -689,8 +733,8 @@ function updateMe(dt, now) {
     const wx = (jx / mag) * m * rs * 5.6, wz = (jy / mag) * m * ts * 5.6;
     const k = damp(14, dt);
     p.vx += (wx - p.vx) * k; p.vz += (wz - p.vz) * k;
-  } else if (G.phase === 'point' && now - G.phaseAt > 0.9) {
-    const sp = servePositions()[mySlot]; moveToward(p, sp[0], sp[1], 2.3, dt);
+  } else if (G.phase === 'point' && now - G.phaseAt > walkBackFrom(p)) {
+    walkBack(p, mySlot, now, dt);
   } else {
     // no auto-run. Only a light magnet: with the joystick released, if the ideal hitting spot is within ~30 cm and
     // the ball arrives within 0.6 s, the player takes that last small step; otherwise they stand still.
