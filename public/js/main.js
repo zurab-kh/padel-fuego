@@ -1569,6 +1569,7 @@ function show(id) {
   $('hud').classList.toggle('hidden', !inGame);
   $('touch').classList.toggle('hidden', !inGame || id !== null);
   sound.setMode(inGame && (id === null || id === 'pause' || id === 'settings') ? 'game' : 'menu');
+  if (id === 'settings') $('adminLink').classList.toggle('hidden', !account.owner || !account.hasServer);   // the owner's back office
   if (id === 'online') { renderRoomList(); if (!roomBusy && !Net.game) setStatus('online', ''); }
   if (opening) { $(id).scrollTop = 0; const inner = $(id).querySelector('.screen-inner'); if (inner) inner.scrollTop = 0; }   // a screen opens at its top (not where it was left)
   if (id === 'menu') { renderRkChip(); renderNameChip(); }
@@ -1839,6 +1840,14 @@ function hostStart() {
   sendHost(hostNow(), true);
 }
 
+// what this player is doing, for the owner's back office (no names or scores: just the activity)
+function reportStatus() {
+  if (!Net.room || !Net.room.status) return;
+  const s = document.hidden ? 'away' : inGame && G ? (online ? (G.tour ? 'tour' : 'online') : G.practice ? 'practice' : 'bots') : online || Net.game ? 'lobby' : 'menu';
+  Net.room.status(s, account.tok || '');
+}
+setInterval(reportStatus, 1000);
+document.addEventListener('visibilitychange', reportStatus);
 function exitToMenu() {
   inGame = false; paused = false; G = null; traj = null; coach = null; coachHide();
   players.forEach((p) => scene.removePlayer(p.mesh)); players = [];

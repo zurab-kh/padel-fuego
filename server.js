@@ -68,6 +68,14 @@ const server = http.createServer((req, res) => {
     api.handle(req, res, url, new URLSearchParams((req.url || '').split('?')[1] || ''));
     return;
   }
+  // the owner's back office: a page outside the game's files (not shipped to players); its data needs the owner token
+  if (url === '/admin' || url === '/admin/') {
+    return fs.readFile(path.join(__dirname, 'admin', 'index.html'), (e, buf) => {
+      if (e) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' });
+      res.end(buf);
+    });
+  }
   if (url === '/asset-manifest.json') {
     const body = zlib.gzipSync(MANIFEST_JSON);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Encoding': 'gzip', 'Content-Length': body.length });
@@ -124,6 +132,24 @@ const live = new Map();             // resume key -> the socket that holds it no
 const LOBBY = 'lobby', LOBBY_MAX = 400, ROOM_MAX = 16;
 
 const ROOM_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
+// what each connected player is doing right now (the game reports it when it changes): for the back office only
+const STATES = new Set(['menu', 'lobby', 'bots', 'practice', 'online', 'tour', 'away']);
+const STARTED = Date.now();
+let peak = { n: 0, at: Date.now() };
+function liveStats() {
+  const by = {}, players = [];
+  for (const ws of wss.clients) {
+    if (ws.readyState !== 1 || ws.replaced) continue;
+    const st = ws.st || 'menu';
+    by[st] = (by[st] || 0) + 1;
+    const u = ws.uid && api ? api.acc.get(ws.uid) : null;
+    players.push({ n: u ? u.name : '', st, since: ws.stAt || ws.at, con: ws.at });
+  }
+  const games = [];
+  for (const [name, m] of rooms) if (name !== LOBBY) games.push({ room: name.replace(/^pf-/, '').toUpperCase(), n: m.size });
+  return { conns: players.length, by, players, games, peak, started: STARTED, release: MANIFEST.version };
+}
+setInterval(() => { const n = [...wss.clients].filter((w) => w.readyState === 1 && !w.replaced).length; if (n > peak.n) peak = { n, at: Date.now() }; }, 5000).unref();
 
 // Test-only network simulation (NETSIM_DELAY_MS / NETSIM_JITTER_MS): delays every frame the server sends,
 // keeping per-socket order, so a slow or VPN'd connection can be reproduced locally. Off in production.
@@ -153,7 +179,7 @@ wss.on('connection', (ws) => {
   ws.peer = 'p' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
   ws.key = crypto.randomBytes(12).toString('base64url');   // secret: only this client can resume this peer id
   ws.rooms = new Map();             // room -> presence
-  ws.alive = true;
+  ws.alive = true; ws.at = Date.now();
   ws.on('pong', () => { ws.alive = true; });
   live.set(ws.key, ws);
   send(ws, { t: 'hello', peer: ws.peer, key: ws.key });
@@ -165,6 +191,12 @@ wss.on('connection', (ws) => {
     let msg; try { msg = JSON.parse(raw); } catch { return; }
     // clock sync: echo the client's stamp with the server's clock (NTP-style, the client keeps the fastest round trip)
     if (msg && msg.t === 'time' && Number.isFinite(msg.c)) return send(ws, { t: 'time', c: msg.c, s: Date.now() });
+    // what the player is doing (menu, a bot match, online…) and, once, which account: shown only in the back office
+    if (msg && msg.t === 'st') {
+      if (STATES.has(msg.s) && msg.s !== ws.st) { ws.st = msg.s; ws.stAt = Date.now(); }
+      if (typeof msg.tok === 'string' && api) { const u = api.acc.byToken(msg.tok); if (u) ws.uid = u.id; }
+      return;
+    }
     // back after a drop: take over the old peer id and its seats, before any join (the client sends this first)
     if (msg && msg.t === 'resume' && typeof msg.key === 'string' && !ws.rooms.size) {
       let old = null;
@@ -178,7 +210,7 @@ wss.on('connection', (ws) => {
         o.replaced = true; old = o; try { o.terminate(); } catch {}
       }
       live.delete(ws.key);
-      ws.peer = old.peer; ws.key = msg.key; ws.uid = old.uid; ws.rooms = old.rooms; old.rooms = new Map();
+      ws.peer = old.peer; ws.key = msg.key; ws.uid = ws.uid || old.uid; ws.at = old.at || ws.at; ws.rooms = old.rooms; old.rooms = new Map();
       live.set(ws.key, ws);
       for (const room of ws.rooms.keys()) { const m = rooms.get(room); if (m) m.set(ws.peer, ws); }
       return send(ws, { t: 'hello', peer: ws.peer, key: ws.key, resumed: true });
@@ -222,5 +254,5 @@ server.listen(PORT, () => console.log('Padel Fuego on :' + PORT));
 if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== '0') {
   setInterval(() => { fetch(process.env.RENDER_EXTERNAL_URL + '/healthz').catch(() => {}); }, 10 * 60 * 1000).unref();
 }
-store.init().then(() => { api = createApi(store); api.bench = () => CPU_BENCH_MS; }, (e) => { console.error('store init failed', e); api = createApi(store); });
+store.init().then(() => { api = createApi(store); api.bench = () => CPU_BENCH_MS; api.live = liveStats; }, (e) => { console.error('store init failed', e); api = createApi(store); api.live = liveStats; });
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { store.close().finally(() => process.exit(0)); setTimeout(() => process.exit(0), 4000).unref(); });

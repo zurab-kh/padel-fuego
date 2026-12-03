@@ -1,6 +1,7 @@
 // WebSocket rooms with the same shape as the Claude artifact `room` capability
 // (presence + onPeers + named rooms), backed by our own server (server.js).
 export function createRoomClient(url) {
+  let myState = '', myTok = '';   // what this player is doing (for the owner's back office), resent after a reconnect
   let ws = null, myPeer = null, myKey = null, isOpen = false, retry = 800, lastArrival = 0, dropTimer = 0, pingAt = 0;
   // ---- clock sync with the server (NTP-style): keep the samples with the fastest round trips ----
   const clk = { off: 0, rtt: 0, min: 0, ok: false, samples: [], timer: 0, jit: 0 };
@@ -55,6 +56,7 @@ export function createRoomClient(url) {
       // back after a drop: ask for our old peer id first (the server keeps our seats ~15 s), then rejoin the rooms
       if (myPeer && myKey) raw({ t: 'resume', peer: myPeer, key: myKey });
       for (const s of rooms.values()) if (s.want) raw(joinMsg(s));
+      if (myState) raw(myTok ? { t: 'st', s: myState, tok: myTok } : { t: 'st', s: myState });
       connL.forEach((f) => f(true));
     };
     ws.onclose = onClose;
@@ -140,6 +142,12 @@ export function createRoomClient(url) {
     rtt() { return clk.rtt; },
     rttMin() { return clk.min || clk.rtt; },
     jitter() { return clk.jit; },
+    // 'menu' | 'lobby' | 'bots' | 'practice' | 'online' | 'tour' | 'away'; sent only when it changes
+    status(s, tok) {
+      if (s === myState && (tok || '') === myTok) return;
+      const withTok = tok && tok !== myTok; myState = s; myTok = tok || '';
+      raw(withTok ? { t: 'st', s, tok } : { t: 'st', s });
+    },
     // tok (optional): the account token, so the server can tell the others which account this peer really is
     join(name, tok) {
       const s = st(name); s.want = true; if (typeof tok === 'string') s.tok = tok;
