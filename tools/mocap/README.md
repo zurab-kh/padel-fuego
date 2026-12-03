@@ -17,5 +17,8 @@ Any video of a player (a match broadcast, a training clip, phone footage):
    (position 0..1 in the first frame) when several are in view.
 2. `python segment.py lm.json seg [--hand L]` — finds every stroke (wrist-speed peaks), classifies it
    (oh / fh / bh / vo) and cuts one clip per stroke with its contact time.
-3. `node bakerun.js seg_3_fh.json fh stroke_fh.json` — retargets onto the game's player skeleton (player1.glb).
-4. `node filmclip.js stroke_fh.json film.png` — filmstrip on the 3D model to check it before it goes in the game.
+3. `python clean.py seg_3_fh.json seg_3_fh_c.json` — per-region low-pass (torso 3 Hz, legs 6 Hz, arms 11 Hz),
+   floor pinning and foot plants (no skating). Method after the WHAM footwork notes in caioebueno/padel's
+   docs/decisions/0012 (ideas only; that repository has no licence and its clips are not public).
+4. `node bakerun.js seg_3_fh_c.json fh stroke_fh.json` — retargets onto the game's player skeleton (player1.glb).
+5. `node filmclip.js stroke_fh.json film.png` — filmstrip on the 3D model to check it before it goes in the game.
