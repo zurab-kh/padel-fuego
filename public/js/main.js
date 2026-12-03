@@ -1,5 +1,5 @@
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import { C, COURT, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import { chooseShot } from './tactics.js';
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
@@ -71,7 +71,7 @@ function shotKindFor(cls, over, nearNet, noBounce) {
   return cls === 'uphold' ? 'lob' : cls === 'down' ? 'slice' : cls === 'short' ? 'drop' : 'drive';
 }
 const REASONS = {
-  doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через дверь!',
+  doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через выход!',
   propia: 'мяч в свою сетку', enganchada: 'мяч застрял в сетке', fuera: 'аут', net: 'не перелетел сетку', pared: 'в стенку соперника без отскока',
   vuelve: 'мяч вернулся через сетку', tiempo: 'розыгрыш', saque: 'подача мимо квадрата', malla: 'подача в сетку-рабицу',
 };
@@ -407,7 +407,7 @@ function processEvents(now) {
     else if (e.type === 'post') { sound.play('post', clamp(e.speed / 14, 0.35, 1), 0.95 + Math.random() * 0.1); scene.fenceHit(e.p, e.n, (e.speed || 8) * 0.6); scene.sparks(e.p, 0xdfe6ff, 6, 2, 0.5); }
     else if (e.type === 'exit') {
       const o = traj.outcome;
-      if (o && (o.reason === 'puerta' || o.reason === 'por3') && o.t > e.t + 0.15 && traj.shot.team !== myTeam() && mySlot >= 0) showChip('МЯЧ ЗА КОРТОМ — БЕГИ ЧЕРЕЗ ДВЕРЬ');
+      if (o && (o.reason === 'puerta' || o.reason === 'por3') && o.t > e.t + 0.15 && traj.shot.team !== myTeam() && mySlot >= 0) showChip('МЯЧ ЗА КОРТОМ — БЕГИ В ВЫХОД У СЕТКИ');
       scene.sparks(e.p, 0xff2d8a, 40, 6, 2);
     }
     else if (e.type === 'stuck') { sound.play('mesh', 0.8, 0.8); toast('', 'мяч застрял в сетке!', 'cyan'); }
@@ -519,9 +519,10 @@ function ballComing(t, now) {
   return traj && G.phase === 'rally' && traj.shot.team !== t && traj.LIVE[idxAt(traj, now)];
 }
 
-// The enclosure is solid for players except the access doors (|z| 1.9–2.9 m on each side of each half):
-// inside ↔ outside goes through the door, so a target on the other side of the fence routes via it.
-const FENCE_IN = 4.75, FENCE_OUT = 5.35, DOOR_LO = 1.9 + 0.22, DOOR_HI = 2.9 - 0.22, DOOR_Z = 2.4;
+// The enclosure is solid for players except the access at the net on each side: each team uses its own half of it
+// (from the 45 cm a player keeps off the net to the opening's edge). Inside ↔ outside goes through it, so a target
+// on the other side of the fence routes via it.
+const FENCE_IN = 4.75, FENCE_OUT = 5.35, DOOR_LO = 0.45, DOOR_HI = COURT.doorZ[1] - 0.2, DOOR_Z = (DOOR_LO + DOOR_HI) / 2;
 const isInside = (x, z) => Math.abs(x) < (FENCE_IN + FENCE_OUT) / 2 && Math.abs(z) < 10.05;
 function routeTo(p, tx, tz) {
   const pin = isInside(p.x, p.z), tin = isInside(tx, tz);

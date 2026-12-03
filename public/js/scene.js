@@ -230,16 +230,15 @@ export function createScene(canvas, opts = {}) {
       const side = { axis: 'x', at: xs * C.W };
       const Z = (a) => zs * a;                       // |z| → signed z on this half
       const span = (a, b) => (zs > 0 ? [a, b] : [-b, -a]);
-      // glass returns at the corner
+      // panoramic glass returns at the corner: 4 m of 3 m glass, mesh to 4 m over the first 2 m
       glassPanel2(side, ...span(8, 10), 3, ends[zs]); meshPanel2(side, ...span(8, 10), 3, 4, ends[zs]);
-      glassPanel2(side, ...span(6, 8), 2, ends[zs]); meshPanel2(side, ...span(6, 8), 2, 3, ends[zs]);
-      // welded mesh with an access door
+      glassPanel2(side, ...span(6, 8), 3, ends[zs]);
+      // welded mesh; the open access at the net (the net post stands in its middle), mesh above it
       meshPanel2(side, ...span(D1, 6), 0, 3, court);
-      meshPanel2(side, ...span(D0, D1), DH, 3, court);
-      meshPanel2(side, ...span(0, D0), 0, 3, court);
-      for (const a of [0, 2, 4, 6, 8, 10]) post2(side, Z(a), a >= 8 ? 4 : 3, a >= 6 ? ends[zs] : court);
-      for (const a of [D0, D1]) post2(side, Z(a), 3, court);
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, D1 - D0), steelF); lintel.position.set(xs * C.W, DH, Z((D0 + D1) / 2)); court.add(lintel);
+      meshPanel2(side, ...span(0, D1), DH, 3, court);
+      for (const a of [2, 4, 6, 8, 10]) post2(side, Z(a), a >= 8 ? 4 : 3, a >= 6 ? ends[zs] : court);
+      post2(side, Z(D1), 3, court);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, D1), steelF); lintel.position.set(xs * C.W, DH, Z(D1 / 2)); court.add(lintel);
     }
   }
   // floodlight masts: 4 per court on the side fences, LED heads tilted into the court
@@ -262,7 +261,7 @@ export function createScene(canvas, opts = {}) {
   const bottleMat = new THREE.MeshPhysicalMaterial({ color: 0xbfe8ff, roughness: 0.1, transparent: true, opacity: 0.6 });
   const benchesG = new THREE.Group(); scene.add(benchesG);
   for (const xs of [1, -1]) {
-    const bench = new THREE.Group(); bench.position.set(xs * 6.4, 0, 0);
+    const bench = new THREE.Group(); bench.position.set(xs * 6.4, 0, xs * 4.2);   // beside the fence, clear of the access at the net
     const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 2.2), benchMat); seat.position.y = 0.45; seat.castShadow = true; bench.add(seat);
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.45, 2.2), benchMat); back.position.set(xs * 0.2, 0.72, 0); bench.add(back);
     for (const zz of [-0.95, 0.95]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 0.05), benchMat); leg.position.set(0, 0.225, zz); bench.add(leg); }

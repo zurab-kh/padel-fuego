@@ -70,18 +70,20 @@ function hr(a, b) {
   return x - Math.floor(x);
 }
 
-// Court enclosure (FIP stepped variant): back walls 3 m glass + 1 m mesh; each side has
-// 2 m of 3 m glass and 2 m of 2 m glass at both ends, the middle 12 m is 3 m welded mesh
-// with an access door (1 m wide, 2 m high) in each half. Posts every 2 m.
-export const COURT = { doorZ: [1.9, 2.9], doorH: 2.0, postEvery: 2 };
+// Court enclosure, the panoramic court of today's clubs and pro tour: back walls 3 m glass + 1 m mesh; each side
+// has 4 m of 3 m glass at both ends (the mesh above the first 2 m takes the corner to 4 m), the middle 12 m is 3 m
+// welded mesh. One open access per side, at the net and symmetric to it (FIP: one access per side, 1.05–2.20 m
+// wide, up to 2.20 m high): 2.2 m wide with the net post in its middle, so each team has its own half of the opening.
+export const COURT = { doorZ: [0.07, 1.1], doorH: 2.2, postEvery: 2 };
 export function sideWall(az) {
   if (az >= 8) return [3, 4];
-  if (az >= 6) return [2, 3];
+  if (az >= 6) return [3, 3];
   return [0, 3];
 }
 // padel glass: a fast ball loses much of its pace on it (≈0.6 at a gentle 5 m/s, ≈0.4 at 18 m/s)
 const glassE = (vn) => clamp(0.68 - 0.014 * vn, 0.36, 0.64);
-const inDoor = (az, y) => az >= COURT.doorZ[0] && az <= COURT.doorZ[1] && y < COURT.doorH;
+// open below the lintel, except the net post standing in the middle of the opening (1 m high)
+const inDoor = (az, y) => az <= COURT.doorZ[1] && y < COURT.doorH && (az >= COURT.doorZ[0] || y > 1.02);
 const nearPost = (u) => Math.abs(u - Math.round(u / COURT.postEvery) * COURT.postEvery) < 0.07;
 
 /**
@@ -536,10 +538,10 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     const sz = ts * clamp(ts * (bz + ts * 0.35), 0.5, out ? 11.5 : 9.75);
     const t = traj.t0 + i * C.DT;
     const avail = t - now - reaction;
-    // inside ↔ outside only through the door on that side of your half
+    // inside ↔ outside only through your half of the opening at the net, on that side
     const fromIn = Math.abs(from[0]) < C.W + 0.05, toIn = Math.abs(sx) < C.W + 0.05;
     let dist = Math.hypot(sx - from[0], sz - from[1]);
-    if (fromIn !== toIn) { const dx = Math.sign(toIn ? from[0] : sx) * C.W, dz = ts * 2.4; dist = Math.hypot(dx - from[0], dz - from[1]) + Math.hypot(sx - dx, sz - dz); }
+    if (fromIn !== toIn) { const dx = Math.sign(toIn ? from[0] : sx) * C.W, dz = ts * 0.66; dist = Math.hypot(dx - from[0], dz - from[1]) + Math.hypot(sx - dx, sz - dz); }
     if (dist / speed > avail + 0.05) continue;
     let score;
     if (by > 1.85) score = 0.75 - Math.abs(by - 2.3) * 0.5;            // overhead
