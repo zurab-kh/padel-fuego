@@ -165,7 +165,7 @@ export function createScene(canvas, opts = {}) {
   })();
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 20), new THREE.MeshStandardMaterial({ map: floorTex, normalMap: turfN.tn, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: turfN.tr, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.6 }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; court.add(floor);
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(15, 25.5), new THREE.MeshStandardMaterial({ color: 0x0d2560, roughness: 0.85 }));
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(23.4, 29.6), new THREE.MeshStandardMaterial({ color: 0x0d2560, roughness: 0.85 }));
   apron.rotation.x = -Math.PI / 2; apron.position.y = -0.012; apron.receiveShadow = true; court.add(apron);
 
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x151b2e, roughness: 0.35, metalness: 0.85 });
@@ -261,7 +261,7 @@ export function createScene(canvas, opts = {}) {
   const bottleMat = new THREE.MeshPhysicalMaterial({ color: 0xbfe8ff, roughness: 0.1, transparent: true, opacity: 0.6 });
   const benchesG = new THREE.Group(); scene.add(benchesG);
   for (const xs of [1, -1]) {
-    const bench = new THREE.Group(); bench.position.set(xs * 6.4, 0, xs * 4.2);   // beside the fence, clear of the access at the net
+    const bench = new THREE.Group(); bench.position.set(xs * 11.05, 0, xs * 4.2);   // against the ad boards, clear of the run-off
     const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 2.2), benchMat); seat.position.y = 0.45; seat.castShadow = true; bench.add(seat);
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.45, 2.2), benchMat); back.position.set(xs * 0.2, 0.72, 0); bench.add(back);
     for (const zz of [-0.95, 0.95]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 0.05), benchMat); leg.position.set(0, 0.225, zz); bench.add(leg); }
@@ -310,7 +310,7 @@ export function createScene(canvas, opts = {}) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.9), new THREE.MeshBasicMaterial({ map: t, toneMapped: false, color: 0xbbbbbb }));
     m.position.set(x, 0.45, z); m.rotation.y = rotY; scene.add(m); boards.push(t);
   }
-  adBoard(14, 0, -12.6, 0); adBoard(14, 0, 12.6, Math.PI); adBoard(25, -7.4, 0, Math.PI / 2); adBoard(25, 7.4, 0, -Math.PI / 2);
+  adBoard(23, 0, -14.6, 0); adBoard(23, 0, 14.6, Math.PI); adBoard(29.2, -11.5, 0, Math.PI / 2); adBoard(29.2, 11.5, 0, -Math.PI / 2);
   void adMat;
 
   // Net — a living cloth: 4.5 cm mesh of real strings, simulated as a damped 2D wave field
@@ -1830,6 +1830,13 @@ export function createScene(canvas, opts = {}) {
       const wide = clamp01((camera.aspect - 1.5) / 0.7);
       out.set(fx * 0.35, 5.6 - wide * CAMW.dy, s * (16.5 - (1 - depthK) * 1.5 - wide * CAMW.dz));
       look.set(fx * 0.25, 0.6, s * (-1.2 + wide * CAMW.lz));
+    }
+    // out in the run-off beside the court: the camera swings out with the player so they stay in the picture
+    // (a portrait screen is narrow, so it follows them almost all the way)
+    const outK = clamp01((Math.abs(follow) - 5.2) / 2.5);
+    if (outK > 0) {
+      out.x += (follow * (portrait ? 0.78 : 0.5) - out.x) * outK;
+      look.x += (follow * (portrait ? 0.9 : 0.62) - look.x) * outK;
     }
   }
   function setView(team) { viewTeam = team; camReady = false; const s = teamSign(team); ends[s].visible = false; ends[-s].visible = true; }

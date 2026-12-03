@@ -75,6 +75,9 @@ function hr(a, b) {
 // welded mesh. One open access per side, at the net and symmetric to it (FIP: one access per side, 1.05–2.20 m
 // wide, up to 2.20 m high): 2.2 m wide with the net post in its middle, so each team has its own half of the opening.
 export const COURT = { doorZ: [0.07, 1.1], doorH: 2.2, postEvery: 2 };
+// the free run-off around the enclosure where a ball that left the court can still be played (pro-event size):
+// players reach |x| ≤ OUT_X beside the court and |z| ≤ OUT_Z behind it
+export const OUT_X = 10.4, OUT_Z = 13.6;
 export function sideWall(az) {
   if (az >= 8) return [3, 4];
   if (az >= 6) return [3, 3];
@@ -534,8 +537,8 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     const bx = traj.P[i * 3], by = traj.P[i * 3 + 1], bz = traj.P[i * 3 + 2];
     const b = traj.B[i];
     const out = Math.abs(bx) > C.W + 0.05;   // a ball still touching the side glass is played from inside, not via the door
-    const sx = clamp(bx - rs * 0.45, out ? -7 : -4.7, out ? 7 : 4.7);
-    const sz = ts * clamp(ts * (bz + ts * 0.35), 0.5, out ? 11.5 : 9.75);
+    const sx = clamp(bx - rs * 0.45, out ? -OUT_X : -4.7, out ? OUT_X : 4.7);
+    const sz = ts * clamp(ts * (bz + ts * 0.35), 0.5, out ? OUT_Z : 9.75);
     const t = traj.t0 + i * C.DT;
     const avail = t - now - reaction;
     // inside ↔ outside only through your half of the opening at the net, on that side

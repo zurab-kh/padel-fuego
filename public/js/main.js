@@ -1,5 +1,5 @@
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, COURT, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import { C, COURT, OUT_X, OUT_Z, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import { chooseShot } from './tactics.js';
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
@@ -582,7 +582,7 @@ const walkBackFrom = (p) => (isInside(p.x, p.z) ? 0.9 : 0.45);
 // keep a player on their half and out of the fence: they slide along it, never jump through or across it
 function clampHalf(p, t, ox = p.x, oz = p.z) {
   const ts = teamSign(t);
-  let nx = clamp(p.x, -7.1, 7.1), nz = ts * clamp(ts * p.z, 0.45, 11.8);
+  let nx = clamp(p.x, -OUT_X - 0.2, OUT_X + 0.2), nz = ts * clamp(ts * p.z, 0.45, OUT_Z + 0.3);
   let r = regionOf(ox, oz);
   if (r < 0) {
     // off the walkable area (an old or network position): settle on the nearest side of the fence
