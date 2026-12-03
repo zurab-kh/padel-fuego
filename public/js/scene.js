@@ -1838,10 +1838,9 @@ export function createScene(canvas, opts = {}) {
     else fpsT = 1.5;
   }
 
-  // cinematic cameras: match intro fly-over and replay angle
-  let introT = -1, introDur = 0, replayOn = false, dbgCam = null;
+  // cinematic camera: match intro fly-over
+  let introT = -1, introDur = 0, dbgCam = null;
   function debugCam(pos, look) { dbgCam = pos ? [new THREE.Vector3(...pos), new THREE.Vector3(...look)] : null; }
-  const replayFocus = new THREE.Vector3();
   function intro(dur) { introT = 0; introDur = dur; }
   function skipIntro() { if (introT >= 0 && introT < introDur) introT = introDur; }
   // First match without a hitch: build one of each player model behind the loading screen and draw it once with
@@ -1861,16 +1860,7 @@ export function createScene(canvas, opts = {}) {
     setBall([0, 0, 0], false);
     return performance.now() - t0;
   }
-  function setReplay(on, focus) { replayOn = on; if (focus) replayFocus.set(focus[0], 0.8, focus[2]); camReady = false; }
   function cinematic(dt, out, look) {
-    if (replayOn) {
-      // low courtside angle near the net post, looking at the action
-      const sx = replayFocus.x >= 0 ? -1 : 1;
-      const fz = Number.isFinite(replayFocus.z) ? replayFocus.z : 0;
-      out.set(sx * 4.5, 2.5, Math.max(-3, Math.min(3, -fz * 0.2)));
-      look.set(replayFocus.x * 0.5, 1.0, fz);
-      return true;
-    }
     if (introT >= 0) {
       introT += dt;
       const k = Math.min(1, introT / introDur), a = (1 - k) * Math.PI * 1.1 + 0.15;
@@ -1961,7 +1951,7 @@ export function createScene(canvas, opts = {}) {
     }
     pm.rkDecals.mat.map = pm.rkDecals.mat.emissiveMap = racketTexture(r); pm.rkDecals.mat.needsUpdate = true;
   }
-  return { setRacket, leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, setReplay, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  return { setRacket, leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

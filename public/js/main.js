@@ -317,10 +317,6 @@ function resolvePoint(o, now) {
   }
   postMsg(kind === 'match' ? 'МАТЧ!' : kind === 'game' ? 'ГЕЙМ!' : o.reason === 'por3' ? 'POR 3!' : 'ОЧКО', sub, winner, kind);
   G.phase = 'point'; G.nextAt = now + (kind === 'match' ? 2.6 : kind === 'game' ? 2.4 : 1.9);
-  // highlight replay (offline): por 3 / door winners, smash winners, long rallies
-  const sh = G.shot;
-  const highlight = o.reason === 'por3' || o.reason === 'puerta' || (sh && (sh.kind === 'smash' || sh.kind === 'por3') && sh.team === winner) || (stats && stats.curRally >= 8);
-  if (!online && highlight && recBuf.length > 20) { startReplay(now + 0.7, traj ? traj.t0 + o.t : now); G.nextAt += 3.4; }
 }
 
 // ---------------------------------------------------------------- trajectory & fx
@@ -846,34 +842,6 @@ function timingInfo(now) {
 }
 
 // ---------------------------------------------------------------- per-frame
-// ---------------------------------------------------------------- replay
-const recBuf = [];
-let replay = null;
-function record(now) {
-  if (online) return;
-  const b = ballPos(now);
-  recBuf.push({ t: now, ball: [b[0], b[1], b[2]], fx: traj ? traj.shot.fx : '', spin: traj ? Array.from(spinAt(traj, now, [0, 0, 0])) : null, pl: players.map((p) => p.lastSt) });
-  while (recBuf.length && now - recBuf[0].t > 4.5) recBuf.shift();
-}
-function startReplay(at, endT) {
-  const frames = recBuf.filter((f) => f.t >= endT - 3.0 && f.t <= endT + 0.4);
-  if (frames.length < 4) return;
-  replay = { at, frames, t0: frames[0].t, t1: frames[frames.length - 1].t, i: 0, lastRt: frames[0].t };
-}
-function playReplay(now, dt) {
-  if (!replay || now < replay.at) return false;
-  const rt = replay.t0 + (now - replay.at) * 0.45;
-  if (rt > replay.t1) { replay = null; scene.setReplay(false); $('replayTag').classList.add('hidden'); return false; }
-  while (replay.i < replay.frames.length - 1 && replay.frames[replay.i + 1].t <= rt) replay.i++;
-  const f = replay.frames[replay.i];
-  scene.setReplay(true, f.ball);
-  $('replayTag').classList.remove('hidden');
-  const rdt = Math.max(0, rt - replay.lastRt); replay.lastRt = rt;
-  f.pl.forEach((st, i) => { if (st && players[i]) scene.posePlayer(players[i].mesh, st, rdt); });
-  scene.setBall(f.ball, true, f.fx, f.spin);
-  return true;
-}
-
 function updatePlayers(dt, now) {
   // interpolation delay follows the measured network jitter: tight on good links, more cushion on bad ones
   if (online) Net.delay += (clamp(0.07 + Net.jit * 2.5 + (Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.08, 0.3) - Net.delay) * Math.min(1, dt * 0.8);
@@ -908,7 +876,6 @@ function updatePlayers(dt, now) {
     if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil && t === moodTeam) mood = 0.8 * clamp((moodUntil - now) / 0.4, 0, 1);
     const rk = racketOfSlot(i); if (p.mesh && p.mesh.rkId !== rk.id) scene.setRacket(p.mesh, rk);
     const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
-    p.lastSt = st;
     scene.posePlayer(p.mesh, st, dt);
   }
 }
@@ -2356,14 +2323,6 @@ function frame() {
   const frozen = paused && !online;
   let rdt = dt;
   if (!online && performance.now() < warpUntil) { pauseAccum += dt * (1 - warpScale); rdt = dt * warpScale; }
-  if (!frozen && replay && playReplay(hostNow(), dt)) {
-    const now = hostNow();
-    if (isHost) hostUpdate(now);
-    if (G.rid !== lastRid) { lastRid = G.rid; onNewRally(); replay = null; scene.setReplay(false); $('replayTag').classList.add('hidden'); }
-    hud(now);
-    scene.render(dt);
-    return;
-  }
   if (!frozen) {
     const now = hostNow();
     if (players.length && playersNeedRebuild()) rebuildKeep();
@@ -2378,7 +2337,6 @@ function frame() {
     updateBallDebt(realDt, now);
     processEvents(now - ballDebt);
     renderBall(now);
-    record(now);
     coachTick(now);
     phaseWatch();
     hud(now);
@@ -2490,7 +2448,7 @@ function boot() {
   $('newsOk').addEventListener('click', () => show(newsFrom));
   $('newsBack').addEventListener('click', () => show(newsFrom));
   $('setVer').textContent = updater.version ? 'Версия ' + updater.version : '';
-  if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, replay: (a, e) => startReplay(a, e), localNow: () => localNow(), get replaying() { return !!replay; }, get recN() { return recBuf.length; }, get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
+  if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); updater.ready(); startAccount(); };
   const warm = () => { if (lt) lt.textContent = 'Готовлю корт…'; return new Promise((res) => requestAnimationFrame(() => { try { scene.prewarm(); } catch (e) { console.warn('prewarm', e); } res(); })); };
