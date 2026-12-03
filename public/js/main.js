@@ -936,10 +936,12 @@ function updatePlayers(dt, now, poseDt) {
 function prepFor(i, now) {
   const p = players[i], t = slotTeam(i);
   if (G.phase === 'serve' && G.srv === i) {
-    const at = serveAt(i);
-    if (at === null) return null;
-    const dt = at - now;
-    return dt < SERVE_WINDUP ? { w: 1, side: 1, kind: 'serve', over: false, dt: Math.max(0, dt), h: 0.85, cp: serveHandPos(i) } : null;
+    // waiting: the server's stance (sk eases it in after the point); the windup: the take-back while the dropped
+    // ball falls (w, ~0.3 s), then the forward pendulum meets it on the rise
+    const at = serveAt(i), sk = clamp((now - G.phaseAt) / 0.45, 0, 1);
+    const dt = at === null ? 1e9 : at - now;
+    if (dt >= SERVE_WINDUP) return { w: 0, sk, side: 1, kind: 'serve', over: false, h: 0.85 };
+    return { w: clamp((SERVE_WINDUP - dt) / 0.3, 0, 1), sk, side: 1, kind: 'serve', over: false, dt: Math.max(0, dt), h: 0.85, cp: serveHandPos(i) };
   }
   if (!ballComing(t, now)) return null;
   let dt, bx, by;

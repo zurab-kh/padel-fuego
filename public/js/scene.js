@@ -759,12 +759,16 @@ export function createScene(canvas, opts = {}) {
       { hand: V(0.22, 0.25, 2.12), rd: V(0.05, 0.4, 0.92), lhand: V(-0.35, 0.1, 1.3), pole: V(0.8, 0, 0.3), tw: 0 },
       { hand: V(-0.25, 0.38, 0.95), rd: V(-0.35, 0.45, -0.8), lhand: V(-0.4, -0.1, 0.95), pole: V(0.3, -0.4, -0.6), tw: -0.6 },
     ],
-    // underhand serve: take-back beside the right hip (never across the back), contact in front at hip height,
-    // short follow-through forward to chest height
+    // underhand serve (FIP: struck at or below the waist): a compact pendulum on the right side of the body.
+    // Take-back: hand beside and just behind the right hip, racket pointing BACK (wrist cocked, head level with the
+    // hand) — never down along the forearm, which the wrist limit would fold across the lower back. Contact in
+    // front of the right hip, racket pointing at the target. Follow-through forward and up toward the target to
+    // chest height, arm long, racket head up-forward, out to the right of the face. The free arm stays in front
+    // (it has just dropped the ball) and only then relaxes to the left side — never behind the back.
     sv: [
-      { hand: V(0.5, -0.04, 0.7), rd: V(0.3, -0.75, -0.6), lhand: V(0.02, 0.42, 1.0), pole: V(0.7, -0.2, -0.7), tw: 0.16 },
-      { hand: V(0.3, 0.3, 0.78), rd: V(0.3, 0.85, -0.2), lhand: V(-0.3, 0.1, 1.0), pole: V(0.4, -0.3, -0.8), tw: 0 },
-      { hand: V(0.14, 0.52, 1.18), rd: V(0.1, 0.55, 0.83), lhand: V(-0.3, 0.15, 1.0), pole: V(0.5, -0.4, -0.75), tw: -0.22 },
+      { hand: V(0.5, -0.16, 0.8), rd: V(0.62, -0.76, -0.16), lhand: V(-0.02, 0.44, 1.02), pole: V(0.55, -0.3, -0.78), tw: 0.2 },
+      { hand: V(0.32, 0.34, 0.8), rd: V(0.22, 0.95, -0.2), lhand: V(-0.3, 0.36, 1.08), pole: V(0.45, -0.25, -0.85), tw: 0 },
+      { hand: V(0.3, 0.6, 1.14), rd: V(0.28, 0.78, 0.56), lhand: V(-0.38, 0.28, 1.04), pole: V(0.65, -0.2, -0.73), tw: -0.18 },
     ],
     lb: [
       { hand: V(0.52, -0.3, 0.82), rd: V(0.3, -0.55, -0.45), lhand: V(-0.2, 0.45, 1.1), pole: V(0.6, -0.4, -0.6), tw: 0.7 },
@@ -783,13 +787,17 @@ export function createScene(canvas, opts = {}) {
     { hand: V(-0.34, 0.45, 0.95), rd: V(-0.5, 0.82, 0.12), lhand: V(-0.62, -0.1, 1.05), pole: V(-0.1, -0.4, -0.85), tw: -0.05 },
     { hand: V(0.2, 0.62, 0.88), rd: V(-0.1, 0.98, 0.02), lhand: V(-0.62, -0.25, 1.0), pole: V(0.3, -0.5, -0.7), tw: 0.45 },
   ];
+  // the server's stance while bouncing the ball: racket hanging relaxed beside the right leg, so the take-back is a
+  // pendulum swinging back below the hip (from the ready pose the racket head would swing up past the shoulder)
+  STROKES.svR = { hand: V(0.34, 0.2, 0.9), rd: V(0.3, 0.45, -0.84), lhand: V(-0.02, 0.44, 1.02), pole: V(0.5, -0.2, -0.84), tw: 0.05 };
   STROKES.win = { hand: V(0.28, 0.12, 2.05), rd: V(0.05, 0.15, 0.98), lhand: V(-0.3, 0.2, 1.25), pole: V(0.9, -0.1, 0.1), tw: -0.2 };
   STROKES.lose = { hand: V(0.24, 0.12, 0.78), rd: V(0.1, 0.25, -0.95), lhand: V(-0.22, 0.1, 0.82), pole: V(0.3, -0.3, -0.9), tw: 0 };
   const _key = { hand: V(0, 0, 0), rd: V(0, 0, 0), lhand: V(0, 0, 0), pole: V(0, 0, 0), tw: 0, active: false };
-  function lerpKey(a, b, t) {
-    for (const k of ['hand', 'rd', 'lhand', 'pole']) _key[k].copy(a[k]).lerp(b[k], t);
-    _key.rd.normalize(); _key.tw = a.tw + (b.tw - a.tw) * t;
-    return _key;
+  const _key2 = { hand: V(0, 0, 0), rd: V(0, 0, 0), lhand: V(0, 0, 0), pole: V(0, 0, 0), tw: 0 };
+  function lerpKey(a, b, t, out = _key) {
+    for (const k of ['hand', 'rd', 'lhand', 'pole']) out[k].copy(a[k]).lerp(b[k], t);
+    out.rd.normalize(); out.tw = a.tw + (b.tw - a.tw) * t;
+    return out;
   }
   function strokeOf(kind, side) {
     if (kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return STROKES.oh;
@@ -807,6 +815,15 @@ export function createScene(canvas, opts = {}) {
       const [, Cc, F] = strokeOf(sw.kind, sw.side), p = sw.p;
       const k = p < 0.42 ? lerpKey(Cc, F, 1 - Math.pow(1 - p / 0.42, 2)) : lerpKey(F, R, easeIO((p - 0.42) / 0.58));
       k.active = true; k.act = 1 - smooth(0.85, 1, p); return k;
+    }
+    if (prep && prep.kind === 'serve' && !prep.over) {
+      // the serve: stance (racket hanging by the right leg) → take-back as the ball drops → pendulum to contact
+      const [B, Cc] = STROKES.sv;
+      const stance = (prep.sk ?? 1) < 1 ? lerpKey(R, STROKES.svR, easeIO(prep.sk), _key2) : STROKES.svR;
+      let k;
+      if (prep.dt !== undefined && prep.dt < 0.22) k = lerpKey(B, Cc, Math.pow(1 - Math.max(0, prep.dt) / 0.22, 1.5));
+      else k = lerpKey(stance, B, easeIO(prep.w));
+      k.active = true; k.act = 0.55 + 0.45 * prep.w; return k;
     }
     if (prep && prep.w > 0) {
       // before contact: ready → take-back, then the forward swing lands on the contact pose as the ball arrives
