@@ -1338,7 +1338,7 @@ async function playTourMatch(t, r, mi) {
   setStatus('lobby', 'Подключаюсь к матчу…');
   let gr;
   try { gr = await Net.room.join('pf-' + code.toLowerCase(), account.tok || ''); } catch (e) { Net.tour = null; openTour(t.id); alertLike('Не удалось подключиться к матчу. Попробуй ещё раз'); return; }
-  Net.game = gr; Net.code = code; online = true; Net.peerC = {}; Net.peerU = {}; Net.seenHit = {}; Net.myHit = null; Net.wantSeat = -1; Net.autoAt = 0;
+  Net.game = gr; Net.code = code; online = true; Net.peerC = {}; Net.peerU = {}; Net.seenHit = {}; Net.myHit = null; Net.wantSeat = -1; Net.autoAt = 0; Net.hostSeenAt = 0; Net.hostStale = false;
   clock.samples = []; fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
   if (!gr.peers().some((p) => !p.isMe)) becomeTourHost();
   else {
@@ -1438,7 +1438,7 @@ function onGamePeers(ch) {
     const hp = Net.hostPeer ? ch.peers.find((p) => p.peer === Net.hostPeer && isH(p)) : ch.peers.find(isH);
     if (hp) {
       if (!Net.hostPeer) { Net.hostPeer = hp.peer; clearTimeout(Net.joinTimer); }
-      if (hp.presence !== Net.lastHostPres) { Net.lastHostPres = hp.presence; applyHost(hp.presence.h); }
+      if (hp.presence !== Net.lastHostPres) { Net.lastHostPres = hp.presence; Net.hostSeenAt = localNow(); applyHost(hp.presence.h); }
     } else if (Net.hostPeer && ch.left.some((p) => p.peer === Net.hostPeer)) {
       if (Net.tour && (!G || G.phase === 'lobby')) { Net.hostPeer = null; clearTimeout(Net.joinTimer); Net.joinTimer = setTimeout(tourElect, 600); return; }
       if (Net.tour) { leaveTour(G && G.phase === 'over' ? '' : 'Хост вышел — зайди в матч ещё раз'); return; }
@@ -1771,7 +1771,7 @@ function hud(now) {
 let lastLobbyRender = '';
 function renderLobby() {
   if (!G) return;
-  const key = JSON.stringify([G.slots, mySlot, isHost, G.len, Net.code, G.mode, !!G.tour]);
+  const key = JSON.stringify([G.slots, mySlot, isHost, G.len, Net.code, G.mode, !!G.tour, !!Net.hostStale]);
   if (key === lastLobbyRender) return;
   lastLobbyRender = key;
   const T = G.tour;
@@ -1822,8 +1822,17 @@ function renderLobby() {
   $('startBtn').classList.toggle('hidden', !isHost);
   $('shareBtn').classList.toggle('hidden', !Net.code);
   $('lobbyLen').classList.toggle('hidden', !isHost);
-  setStatus('lobby', isHost ? 'Пустые места займут боты' : (mySlot >= 0 ? 'Ты в составе. До ' + G.len + ' геймов' : 'Выбери место'));
+  if (!isHost && Net.hostStale) setStatus('lobby', HOST_AWAY, true);
+  else setStatus('lobby', isHost ? 'Пустые места займут боты' : (mySlot >= 0 ? 'Ты в составе. До ' + G.len + ' геймов' : 'Выбери место'));
 }
+
+// The host's phone runs the room: while its game is in the background (a phone puts the page to sleep) nothing in
+// the lobby moves. Its state arrives several times a second, so a few quiet seconds mean exactly that — say so.
+function guestLobbyWatch() {
+  const stale = !!Net.hostSeenAt && localNow() - Net.hostSeenAt > 4;
+  if (stale !== !!Net.hostStale) { Net.hostStale = stale; lastLobbyRender = ''; renderLobby(); }
+}
+const HOST_AWAY = 'Хост не на связи — похоже, у него свёрнута игра. Попроси открыть её: место займётся само';
 
 function sitAt(s) {
   if (isHost) {
@@ -1832,7 +1841,7 @@ function sitAt(s) {
     G.slots[s] = { k: 'human', peer: Net.myPeer || 'host', n: myName() };
     if (cur >= 0 && cur !== s) G.slots[cur] = { k: 'bot', peer: '', n: BOT_NAMES[(cur * 2 + 5) % 8] };
     mySlot = s; renderLobby(); hostLobbyPresence(false);
-  } else { Net.wantSeat = s; sendClient(true); }
+  } else { Net.wantSeat = s; sendClient(true); if (Net.hostStale) toast('', HOST_AWAY, 'muted'); }
 }
 
 function renderRoomList() {
@@ -2476,7 +2485,7 @@ function frame() {
   if (!online && inGame && !paused && hitch) { pauseAccum += (gap - frameEma) / 1000; lastSimT = t - frameEma; }
   lastT = t;
   if (online && isHost && G && G.phase === 'lobby') { processLobbyHost(); }
-  if (online && !isHost && G && G.phase === 'lobby') sendClient(false);
+  if (online && !isHost && G && G.phase === 'lobby') { sendClient(false); guestLobbyWatch(); }
   if (!inGame || !G || G.phase === 'lobby') return;
   const frozen = paused && !online;
   let rdt = dt;
