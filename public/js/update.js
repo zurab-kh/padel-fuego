@@ -41,7 +41,8 @@ const ui = {
   // the release(s) being installed: title + up to five headline items, revealed one by one
   notes(entries) {
     if (!entries.length) return;
-    $('updKicker').textContent = entries.length > 1 ? 'Новых версий: ' + entries.length : 'Новая версия';
+    const num = entries.find((e) => e.v);
+    $('updKicker').textContent = num ? 'Версия ' + num.v : entries.length > 1 ? 'Новых версий: ' + entries.length : 'Новая версия';
     $('updTitle').textContent = String(entries[0].title || 'Обновляем Padel Fuego');
     const items = [];
     for (const e of entries) for (const k of ['added', 'improved', 'fixed']) for (const it of (Array.isArray(e[k]) ? e[k] : [])) items.push([k, String(it)]);
@@ -127,7 +128,8 @@ const ui = {
 // ---------------------------------------------------------------- engine
 function createUpdater() {
   const swOK = 'serviceWorker' in navigator && 'caches' in window && (location.protocol === 'https:' || /[#&]sw\b/.test(location.hash));
-  let updating = false, running = false, deferred = null, reg = null, busy = () => false, onDeferred = null, onNews = null, justUpdated = false, polling = false;
+  let updating = false, running = false, deferred = null, reg = null, busy = () => false, inMatch = () => false, onDeferred = null, onNews = null, justUpdated = false, polling = false;
+  let lastMove = 0;
   let gateResolve; const gate = new Promise((r) => { gateResolve = r; });
 
   async function manifest(timeout = 3000) {
@@ -150,6 +152,10 @@ function createUpdater() {
     const i = list.findIndex((e) => e.id === seen);
     return i < 0 ? list.slice(0, 1) : list.slice(0, Math.min(i, 3));
   }
+
+  // what the player sees as the version, and the forced-update epoch this copy already went through
+  function remember(m) { ls.set('label', typeof m.label === 'string' ? m.label : ''); ls.set('force', String(m.force | 0)); }
+  const forced = (m) => (m.force | 0) > (Number(ls.get('force')) || 0);
 
   async function point(version) {
     const meta = await caches.open('pf-meta');
@@ -175,7 +181,7 @@ function createUpdater() {
       if (attempt) await wait(1500 * attempt);
       try {
         let counted = 0;
-        const res = await fetchOnce(path, f, (n) => { counted += n; onBytes(n); }, reuse && attempt === 0);
+        const res = await fetchOnce(path, f, (n) => { counted += n; lastMove = performance.now(); onBytes(n); }, reuse && attempt === 0);
         const h = await hashOf(salt, res.buf);
         if (h === null || h === f.h) return new Response(res.buf, { headers: { 'Content-Type': typeOf(path), ETag: '"' + f.h + '"' } });
         onBytes(-counted);
@@ -229,7 +235,7 @@ function createUpdater() {
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
     await point(m.version);
-    ls.set('ver', m.version); ls.set('manifest', JSON.stringify(m));
+    ls.set('ver', m.version); ls.set('manifest', JSON.stringify(m)); remember(m);
     for (const k of await caches.keys()) if (/^pf-[0-9a-f]{10}$/.test(k) && k !== 'pf-' + m.version) await caches.delete(k);
     return { changed: todo.length, bytes: total };
   }
@@ -238,20 +244,71 @@ function createUpdater() {
     updating = true;
     ui.open();
     changelog().then((list) => ui.notes(unseen(list)));
-    const safety = setTimeout(() => { ui.fail(); updating = false; gateResolve('failed'); }, 60000);   // a stalled network never traps the player
+    // a stalled network never traps the player: give up only when nothing has arrived for 25 s (a slow phone
+    // connection that keeps moving is let finish, however long the download takes)
+    let gaveUp = false;
+    lastMove = performance.now();
+    const safety = setInterval(() => {
+      if (performance.now() - lastMove < 25000) return;
+      clearInterval(safety); gaveUp = true; ui.fail(); updating = false; gateResolve('failed');
+    }, 1000);
     try {
       await install(m, false);
-      clearTimeout(safety);
+      clearInterval(safety);
       ls.set('whatsnew', '1');
+      if (gaveUp) { if (!busy()) location.reload(); return; }   // installed after all: now, or on the next start
       await ui.finish(true);
       location.reload();
     } catch (e) {
-      clearTimeout(safety);
+      clearInterval(safety);
+      if (gaveUp) return;
       console.warn('update failed', e);
       await ui.fail();
       updating = false;
       gateResolve('failed');
     }
+  }
+
+  // no service worker: replace the browser's own cached copies of these files (cache: 'reload' goes to the server
+  // and stores the answer), with the update screen up so the old ones are never used for this start
+  async function refreshHttp(list) {
+    updating = true;
+    ui.open();
+    changelog().then((l) => ui.notes(unseen(l)));
+    const total = list.reduce((a, [, f]) => a + f.s, 0);
+    let got = 0, next = 0, stalled = false;
+    ui.start(total, list.length);
+    lastMove = performance.now();
+    const guard = setInterval(() => { if (performance.now() - lastMove > 20000) stalled = true; }, 1000);
+    const worker = async () => {
+      while (next < list.length && !stalled) {
+        const [path] = list[next++];
+        try {
+          const r = await fetch(path, { cache: 'reload' });
+          if (r.body && r.body.getReader) {
+            const rd = r.body.getReader();
+            for (;;) { const { done, value } = await rd.read(); if (done) break; got += value.length; lastMove = performance.now(); ui.progress(total ? Math.min(1, got / total) : 1, got, total); }
+          } else { got += (await r.arrayBuffer()).byteLength; lastMove = performance.now(); }
+        } catch (e) { /* that file is fetched again by the game itself */ }
+      }
+    };
+    try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { clearInterval(guard); }
+    await ui.finish(false);
+    updating = false;
+    const el = $('upd'); if (el) el.classList.add('hidden');
+  }
+  // keep a copy of the release this page is running, in the background once the game has loaded
+  function quietInstall(m) {
+    const later = () => setTimeout(() => { if (!running) { running = true; install(m, true).catch((e) => console.warn('cache', e)).finally(() => { running = false; }); } }, 6000);
+    if (document.readyState === 'complete') later(); else addEventListener('load', later, { once: true });
+  }
+  // forced update: forget every kept release, so the service worker serves from the server until the new copy is in
+  async function dropAll() {
+    const meta = await caches.open('pf-meta');
+    await meta.delete('/__current');
+    const sw = (reg && reg.active) || (navigator.serviceWorker && navigator.serviceWorker.controller);
+    if (sw) sw.postMessage({ t: 'reset' });
+    for (const k of await caches.keys()) if (/^pf-[0-9a-f]{10}$/.test(k)) await caches.delete(k);
   }
 
   // runs before the game: decides whether the page may boot or is about to update (idempotent)
@@ -279,17 +336,32 @@ function createUpdater() {
     }
     const installed = ls.get('ver');
     if (!swOK) {
-      // no service worker (old browser / plain http): the page is always fresh — only greet a new version
+      // no service worker (old browser / in-app browser such as Telegram's / plain http): scripts and pages are
+      // always revalidated, but a returning player's browser may still keep sounds, models and pictures from an
+      // older release (they used to be cached for a week) — fetch those again past the browser cache, then boot
       if (installed && installed !== m.version) justUpdated = true;
-      ls.set('ver', m.version);
+      const prev = (() => { try { return JSON.parse(ls.get('manifest') || 'null'); } catch (e) { return null; } })();
+      const stale = !installed ? [] : Object.entries(m.files).filter(([p, f]) => !/\.(html|js|json)$/.test(p) && (forced(m) || !prev || !prev.files || !prev.files[p] || prev.files[p].h !== f.h));
+      if (stale.length) { try { await refreshHttp(stale); } catch (e) { console.warn('refresh', e); } }
+      ls.set('ver', m.version); ls.set('manifest', JSON.stringify(m)); remember(m);
       gateResolve('none'); return;
     }
-    if (installed === m.version && await caches.has('pf-' + m.version)) { point(m.version); gateResolve('none'); return; }
+    if (installed === m.version && await caches.has('pf-' + m.version)) { point(m.version); remember(m); gateResolve('none'); return; }
+    // the kept copy is gone (a forced update dropped it, or the browser cleared storage): this page came straight
+    // from the server, so it already is the current release — keep a copy quietly, no download screen
+    const kept = installed ? await caches.has('pf-' + installed) : false;
+    if (installed && (!kept || forced(m))) {
+      if (installed !== m.version) justUpdated = true;
+      if (kept) await dropAll();
+      ls.set('ver', ''); ls.set('manifest', ''); ls.set('label', typeof m.label === 'string' ? m.label : '');
+      gateResolve('none');
+      quietInstall(m);
+      return;
+    }
     if (!installed) {
       // first visit: let the game load first, then quietly keep a copy for instant, offline starts
       gateResolve('none');
-      const later = () => setTimeout(() => { if (!running) { running = true; install(m, true).catch((e) => console.warn('cache', e)).finally(() => { running = false; }); } }, 6000);
-      if (document.readyState === 'complete') later(); else addEventListener('load', later, { once: true });
+      quietInstall(m);
       return;
     }
     // an older version is installed: update now, before the old game starts
@@ -305,8 +377,8 @@ function createUpdater() {
     try {
       const m = await manifest();
       const installed = ls.get('ver');
-      if (!installed || installed === m.version) return;
-      if (busy()) { if (deferred !== m.version) { deferred = m.version; onDeferred && onDeferred(); } return; }
+      if (!installed || installed === m.version) { if (installed && forced(m)) remember(m); return; }
+      if (forced(m) ? inMatch() : busy()) { if (deferred !== m.version) { deferred = m.version; onDeferred && onDeferred(); } return; }
       await runUpdate(m);
     } catch (e) { console.warn('update check failed', reason, e); }
     finally { running = false; }
@@ -317,7 +389,7 @@ function createUpdater() {
     early,
     // called by the game once it can take over: callbacks, and the open-app checks
     start(opts = {}) {
-      busy = opts.busy || busy; onDeferred = opts.onDeferred || null; onNews = opts.onNews || null;
+      busy = opts.busy || busy; inMatch = opts.inMatch || busy; onDeferred = opts.onDeferred || null; onNews = opts.onNews || null;
       if (polling) return; polling = true;
       setInterval(() => { if (!document.hidden) check('poll'); }, 60000);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) check('visible'); });
@@ -336,6 +408,8 @@ function createUpdater() {
     resume() { if (deferred && !busy()) { deferred = null; check('resume'); } },
     check,
     get version() { return ls.get('ver'); },
+    // "1.1" — the release number players see; the build hash stays available for bug reports
+    get label() { return ls.get('label') || ''; },
     get updating() { return updating; },
   };
 }

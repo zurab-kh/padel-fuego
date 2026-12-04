@@ -2134,6 +2134,11 @@ async function startAccount() {
 
 // ---------------------------------------------------------------- release updates & what's new
 let newsPending = false, newsFrom = 'menu';
+// "Версия 1.1 · сборка 3f9a2c" — the number players talk about, and the exact build for bug reports
+const verText = () => {
+  const n = updater.label, b = (updater.version || '').slice(0, 6);
+  return n ? 'Версия ' + n + (b ? ' · сборка ' + b : '') : b ? 'Сборка ' + b : '';
+};
 async function openNews(fresh) {
   let list = [];
   try { list = await (await fetch('changelog.json', { cache: 'no-cache' })).json(); } catch (e) { return; }
@@ -2144,7 +2149,7 @@ async function openNews(fresh) {
   const box = $('newsList'); box.textContent = '';
   for (const e of show3) {
     const card = document.createElement('div'); card.className = 'news glass' + (fresh ? ' fresh' : '');
-    const when = document.createElement('div'); when.className = 'when'; when.textContent = String(e.date || '');
+    const when = document.createElement('div'); when.className = 'when'; when.textContent = (e.v ? 'Версия ' + e.v + ' · ' : '') + String(e.date || '');
     const h = document.createElement('h3'); h.textContent = String(e.title || '');
     card.append(when, h);
     for (const [key, label, cls] of [['added', 'Новое', 'g-add'], ['improved', 'Улучшено', 'g-imp'], ['fixed', 'Исправлено', 'g-fix']]) {
@@ -2158,11 +2163,12 @@ async function openNews(fresh) {
   }
   store.set('seenNews', list[0].id);
   newsPending = false;
-  $('newsVer').textContent = updater.version ? 'Версия ' + updater.version : '';
+  $('newsVer').textContent = verText();
   newsFrom = inGame ? 'pause' : $('settings').classList.contains('hidden') ? 'menu' : 'settings';
   show('news');
 }
 updater.start({
+  inMatch: () => inGame || !!Net.game,
   busy: () => inGame || online || !!Net.game || !$('nameGate').classList.contains('hidden') || !$('tcreate').classList.contains('hidden'),
   onDeferred: () => toast('', 'Новая версия установится после матча', 'cyan'),
   onNews: () => openNews(true),
@@ -2554,7 +2560,7 @@ function boot() {
   seg('leftySeg', S.lefty ? 1 : 0, (v) => { S.lefty = v === '1'; store.set('lefty', S.lefty); });
   seg('sensSeg', S.sens, (v) => { S.sens = +v; store.set('sens', +v); });
   seg('hapticSeg', S.haptic ? 1 : 0, (v) => { S.haptic = v === '1'; store.set('haptic', S.haptic); if (S.haptic) buzz(20); });
-  const openSettings = (from) => { settingsFrom = from; show('settings'); };
+  const openSettings = (from) => { settingsFrom = from; $('setVer').textContent = verText(); show('settings'); };
   const closeSettings = () => show(settingsFrom);
   $('menuSettings').addEventListener('click', () => openSettings('menu'));
   $('pauseSettings').addEventListener('click', () => openSettings('pause'));
@@ -2607,7 +2613,7 @@ function boot() {
   $('newsBtn').addEventListener('click', () => openNews(false));
   $('newsOk').addEventListener('click', () => show(newsFrom));
   $('newsBack').addEventListener('click', () => show(newsFrom));
-  $('setVer').textContent = updater.version ? 'Версия ' + updater.version : '';
+  $('setVer').textContent = verText();
   if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, get botMem() { return botMem; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); updater.ready(); startAccount(); };

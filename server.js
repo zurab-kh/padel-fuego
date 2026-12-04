@@ -24,6 +24,13 @@ const MTIME = new Map();   // file → mtime at startup: a file edited later (lo
 // Hashes are salted with a release epoch: bumping it changes every file's identity, so every installed copy is
 // downloaded again once (repairs a copy that was stored from the wrong server during a deploy).
 const SALT = 'pf2';
+// Forced update: bumping FORCE (here and in public/sw.js) makes every client drop the copy it keeps and take the
+// current release now, whatever state its own updater is in — a stale or half-installed copy included.
+const FORCE = 1;
+// The player-facing version ("1.1"): the newest release in the changelog that carries a number.
+function releaseLabel() {
+  try { const e = JSON.parse(fs.readFileSync(path.join(ROOT, 'changelog.json'), 'utf8')).find((x) => x && x.v); return e ? String(e.v) : ''; } catch { return ''; }
+}
 function buildManifest() {
   const files = {};
   const walk = (dir) => {
@@ -39,7 +46,7 @@ function buildManifest() {
   };
   walk(ROOT);
   const version = crypto.createHash('sha1').update(Object.keys(files).sort().map((k) => k + ':' + files[k].h).join('|')).digest('hex').slice(0, 10);
-  return { version, salt: SALT, files };
+  return { version, label: releaseLabel(), force: FORCE, salt: SALT, files };
 }
 // CPU check (shown in /api/status): a fixed amount of hashing, timed once after start — tells the plan's CPU share apart
 let CPU_BENCH_MS = null;
@@ -51,7 +58,7 @@ setTimeout(() => {
 }, 8000).unref();
 const MANIFEST = buildManifest();
 const MANIFEST_JSON = JSON.stringify(MANIFEST);
-console.log('release', MANIFEST.version, Object.keys(MANIFEST.files).length, 'files');
+console.log('release', MANIFEST.label, MANIFEST.version, Object.keys(MANIFEST.files).length, 'files');
 
 const GZIP = new Set(['.html', '.js', '.json', '.css', '.svg', '.webmanifest']);
 const gzCache = new Map();
@@ -90,7 +97,9 @@ const server = http.createServer((req, res) => {
     const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Vary': 'Accept-Encoding' };
     // content-hash ETag: a redeploy that leaves a file unchanged keeps its ETag, so browsers revalidate with 304
     const rel = '/' + path.relative(ROOT, file).split(path.sep).join('/');
-    headers['Cache-Control'] = ext === '.html' || ext === '.js' || ext === '.json' ? 'no-cache' : 'public, max-age=604800';
+    // every file is revalidated on each use (a 304 costs a few bytes): a browser without the service worker
+    // (some in-app browsers) must never keep playing an old sound, model or picture for days after a release
+    headers['Cache-Control'] = 'no-cache';
     if (rel === '/sw.js') headers['Service-Worker-Allowed'] = '/';
     const known = MANIFEST.files[rel];
     const fresh = known && MTIME.get(rel) === st.mtimeMs;

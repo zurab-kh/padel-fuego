@@ -15,10 +15,38 @@ async function readCurrent() {
   return current;
 }
 
+// Forced update (keep equal to FORCE in server.js): a device whose kept copy is older than this epoch drops it —
+// every release cache and the pointer — and its open windows reload straight from the server into the current
+// release. Reaches every installed copy, even one whose own page-side updater is stuck: the browser checks this
+// file on each visit by itself.
+const FORCE = 1;
+
+async function forceRefresh() {
+  const meta = await caches.open(META);
+  const r = await meta.match('/__force');
+  const had = r ? Number(await r.text()) || 0 : 0;
+  if (had >= FORCE) return false;
+  let dropped = false;
+  for (const k of await caches.keys()) if (/^pf-[0-9a-f]{10}$/.test(k)) { await caches.delete(k); dropped = true; }
+  await meta.delete('/__current');
+  current = null;
+  await meta.put('/__force', new Response(String(FORCE)));
+  return dropped;
+}
+
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  await self.clients.claim();
+  let reload = false;
+  try { reload = await forceRefresh(); } catch (err) { /* keep serving: the page-side updater still works */ }
+  if (!reload) return;   // a first install has nothing old to drop and nothing to reload
+  for (const c of await self.clients.matchAll({ type: 'window' })) {
+    try { await c.navigate(c.url); } catch (err) { /* a window that cannot be steered loads fresh next time */ }
+  }
+})()));
 self.addEventListener('message', (e) => {
   if (e.data && e.data.t === 'use' && typeof e.data.v === 'string') current = e.data.v;
+  if (e.data && e.data.t === 'reset') current = null;
 });
 
 self.addEventListener('fetch', (e) => {
