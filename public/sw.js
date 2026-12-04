@@ -35,15 +35,21 @@ async function forceRefresh() {
 }
 
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil((async () => {
-  await self.clients.claim();
-  let reload = false;
-  try { reload = await forceRefresh(); } catch (err) { /* keep serving: the page-side updater still works */ }
-  if (!reload) return;   // a first install has nothing old to drop and nothing to reload
-  for (const c of await self.clients.matchAll({ type: 'window' })) {
-    try { await c.navigate(c.url); } catch (err) { /* a window that cannot be steered loads fresh next time */ }
-  }
-})()));
+self.addEventListener('activate', (e) => {
+  const done = (async () => {
+    await self.clients.claim();
+    try { return await forceRefresh(); } catch (err) { return false; }   // keep serving: the page-side updater still works
+  })();
+  e.waitUntil(done.then(() => {}));
+  // Reload the open windows only once activation is over, and never wait for it: a window's reload is a request
+  // to this worker, which the browser holds until activation ends — waiting on it here would hang both (Safari).
+  done.then((reload) => {
+    if (!reload) return;   // a first install has nothing old to drop and nothing to reload
+    setTimeout(async () => {
+      for (const c of await self.clients.matchAll({ type: 'window' })) c.navigate(c.url).catch(() => {});
+    }, 50);
+  });
+});
 self.addEventListener('message', (e) => {
   if (e.data && e.data.t === 'use' && typeof e.data.v === 'string') current = e.data.v;
   if (e.data && e.data.t === 'reset') current = null;

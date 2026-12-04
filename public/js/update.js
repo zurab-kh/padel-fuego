@@ -60,14 +60,16 @@ const ui = {
   set(f) {
     this.target = Math.max(0, Math.min(1, f));
     if (f === 0) { this.shown = 0; this.paint(0); }
-    if (!this.raf) { let last = performance.now(); const step = (t) => { const dt = Math.min(0.1, (t - last) / 1000); last = t; this.shown = Math.min(this.target, this.shown + dt / 1.1); this.paint(this.shown); this.raf = this.shown < this.target ? requestAnimationFrame(step) : 0; }; this.raf = requestAnimationFrame(step); }
+    // timers, not animation frames: a browser may stop painting frames (a page in the background, a reload under
+    // way) and the bar — and the update waiting on it — must keep going regardless
+    if (!this.raf) { let last = performance.now(); const step = () => { const t = performance.now(), dt = Math.min(0.1, (t - last) / 1000); last = t; this.shown = Math.min(this.target, this.shown + dt / 1.1); this.paint(this.shown); this.raf = this.shown < this.target ? setTimeout(step, 16) : 0; }; this.raf = setTimeout(step, 16); }
   },
   paint(f) {
     const pc = Math.round(f * 100);
     $('updPct').textContent = pc; $('updBar').style.width = pc + '%';
     const ball = $('updBall'); ball.style.left = pc + '%'; ball.style.setProperty('--spin', Math.round(f * 900) + 'deg');
   },
-  settled() { return new Promise((r) => { const tick = () => (this.shown >= this.target - 1e-3 ? r() : setTimeout(tick, 30)); tick(); }); },
+  settled() { const t0 = performance.now(); return new Promise((r) => { const tick = () => (this.shown >= this.target - 1e-3 || performance.now() - t0 > 2500 ? r() : setTimeout(tick, 30)); tick(); }); },
   // finish: hold long enough to read (min ~2.2 s on screen), flash the done state. Before a reload the screen stays
   // up in its done state (the new page picks it up and keeps it until the game is on screen); otherwise it blurs out.
   async finish(reloading) {
