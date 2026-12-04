@@ -11,13 +11,18 @@ export class Sound {
     this.ctx = new AC();
     this.master = this.ctx.createGain();
     this.master.gain.value = this.enabled ? 1 : 0;
-    this.master.connect(this.ctx.destination);
+    // a gentle bus compressor: a smash over the crowd and a glass knock at once never clip, quiet touches stay audible
+    if (this.ctx.createDynamicsCompressor) {
+      const k = this.ctx.createDynamicsCompressor();
+      k.threshold.value = -14; k.knee.value = 10; k.ratio.value = 4; k.attack.value = 0.002; k.release.value = 0.18;
+      this.master.connect(k).connect(this.ctx.destination);
+    } else this.master.connect(this.ctx.destination);
     // a notification sound or a call interrupts Web Audio on phones: pick it back up as soon as we are allowed to
     const wake = () => { if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed' && !document.hidden) this.ctx.resume().catch(() => {}); };
     this.ctx.onstatechange = () => setTimeout(wake, 300);
     document.addEventListener('visibilitychange', wake);
     addEventListener('focus', wake);
-    const names = ['hit', 'smash', 'glass', 'bounce', 'cheer', 'crowd', 'music', 'mesh', 'post'];
+    const names = ['hit', 'hit2', 'smash', 'glass', 'bounce', 'cheer', 'crowd', 'music', 'mesh', 'post'];
     names.forEach(async (n) => {
       try {
         const r = await fetch('assets/' + n + '.mp3');
@@ -54,11 +59,24 @@ export class Sound {
     if (m) m.g.gain.setTargetAtTime(mv, t, 0.4);
     if (c) c.g.gain.setTargetAtTime(cv, t, 0.6);
   }
-  play(name, vol = 1, rate = 1) {
-    if (!this.ctx || !this.buf[name] || !this.enabled) return;
+  // pos: { pan -1…1 (left…right on screen), far 0…1 (our end … the far end) } — a far sound is quieter and duller
+  play(name, vol = 1, rate = 1, pos = null) {
+    if (!this.ctx || !this.buf[name] || !this.enabled || this.ctx.state !== 'running') return;
     const s = this.ctx.createBufferSource(); s.buffer = this.buf[name];
     s.playbackRate.value = rate;
-    const g = this.ctx.createGain(); g.gain.value = vol;
-    s.connect(g).connect(this.master); s.start();
+    const g = this.ctx.createGain(); g.gain.value = vol * (pos ? 1 - 0.4 * pos.far : 1);
+    let out = s.connect(g);
+    if (pos) {
+      if (pos.far > 0.05) {
+        const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass';
+        lp.frequency.value = 16000 - 11000 * pos.far; lp.Q.value = 0.5;
+        out = out.connect(lp);
+      }
+      if (this.ctx.createStereoPanner && pos.pan) {
+        const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-0.75, Math.min(0.75, pos.pan));
+        out = out.connect(p);
+      }
+    }
+    out.connect(this.master); s.start();
   }
 }

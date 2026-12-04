@@ -149,6 +149,7 @@ const slotTeam = (i) => (G.mode === '2v2' ? (i < 2 ? 0 : 1) : i);
 const teamSlots = (t) => (G.mode === '2v2' ? [t * 2, t * 2 + 1] : [t]);
 const laneOf = (i) => (G.mode === '2v2' ? (i % 2 === 0 ? 1 : -1) : 0);
 const myTeam = () => (mySlot >= 0 ? slotTeam(mySlot) : 0);
+const sndAt = (p) => ({ pan: p[0] * rightSign(myTeam()) / 7, far: clamp((10 - p[2] * teamSign(myTeam())) / 20, 0, 1) });
 
 // ---------------------------------------------------------------- match (host)
 function newMatchState(mode, len, diff) {
@@ -238,7 +239,7 @@ function machineFeed(now) {
   sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = 1; sh.team = 1;
   G.seq = sh.s; G.shot = sh; G.phase = 'rally'; G.rally = 0;
   setTraj(sh, false);
-  sound.play('hit', 0.5, 0.8);
+  sound.play('hit', 0.35, 0.95, sndAt(p));
 }
 
 function hostUpdate(now) {
@@ -364,7 +365,10 @@ function shotFx(shot) {
   }
   const spd = Math.hypot(shot.v[0], shot.v[1], shot.v[2]);
   const big = shot.kind === 'smash' || shot.kind === 'por3' || shot.kind === 'vibora' || shot.fx === 'fire';
-  sound.play(big ? 'smash' : 'hit', clamp(0.35 + spd / 40, 0.4, 1), clamp(0.86 + spd / 120, 0.9, 1.15) + Math.random() * 0.05);
+  // a full swing «pops»; a block, a touch or a slow ball is the short dull «tok» of a still racket
+  const soft = !big && !shot.sv && (shot.kind === 'volley' || shot.kind === 'drop' || shot.kind === 'chiquita' || spd < 13);
+  sound.play(big ? 'smash' : soft ? 'hit2' : 'hit', big ? clamp(0.6 + spd / 80, 0.7, 1) : clamp(0.3 + spd / 45, 0.4, 0.85) * (soft ? 0.6 : 1),
+    (big ? 0.97 : clamp(0.9 + spd / 140, 0.92, 1.12)) + Math.random() * 0.06, sndAt(shot.p));
   const dir = [shot.v[0] / (spd || 1), shot.v[1] / (spd || 1), shot.v[2] / (spd || 1)];
   scene.ballImpact(dir, spd * 1.1);
   scene.ripple(shot.p, dir, shot.fx ? 0xff7a1a : 0xffffff, 0.5 + spd / 35);
@@ -394,26 +398,26 @@ function processEvents(now) {
   while (fxCursor < ev.length && traj.t0 + ev[fxCursor].t <= now) {
     const e = ev[fxCursor++];
     if (e.type === 'floor') {
-      sound.play('bounce', clamp(e.speed / 9, 0.15, 0.8), 0.95 + Math.random() * 0.1);
+      sound.play('bounce', clamp(e.speed / 16, 0.08, 0.5), 0.94 + Math.random() * 0.12, sndAt(e.p));
       if (e.speed > 4) scene.sparks(e.p, 0xbfd8ff, 5, 1.2, 0.5);
       scene.ballImpact([0, 1, 0], e.speed);
       if (e.speed > 2.5) { const i = clamp(Math.round(e.t / C.DT), 2, traj.n - 2), P = traj.P; scene.bounceMark(e.p, P[(i + 2) * 3] - P[(i - 2) * 3], P[(i + 2) * 3 + 2] - P[(i - 2) * 3 + 2], e.speed); }
     }
     else if (e.type === 'glass') {
       scene.ballImpact(e.n, e.speed);
-      sound.play('glass', clamp(e.speed / 18, 0.25, 1), 0.9 + Math.random() * 0.15);
+      sound.play('glass', clamp(e.speed / 24, 0.2, 0.75), 0.92 + Math.random() * 0.12, sndAt(e.p));
       scene.ripple(e.p, e.n, 0x7fe9ff, 1 + e.speed / 20);
       if (e.speed > 13) scene.shake(0.12);
-    } else if (e.type === 'mesh') { scene.ballImpact(e.n, (e.speed || 8) * 0.6); sound.play('mesh', clamp(e.speed / 16, 0.3, 1), 0.92 + Math.random() * 0.16); scene.fenceHit(e.p, e.n, e.speed || 8); }
-    else if (e.type === 'post') { sound.play('post', clamp(e.speed / 14, 0.35, 1), 0.95 + Math.random() * 0.1); scene.fenceHit(e.p, e.n, (e.speed || 8) * 0.6); scene.sparks(e.p, 0xdfe6ff, 6, 2, 0.5); }
+    } else if (e.type === 'mesh') { scene.ballImpact(e.n, (e.speed || 8) * 0.6); sound.play('mesh', clamp(e.speed / 16, 0.3, 1), 0.92 + Math.random() * 0.16, sndAt(e.p)); scene.fenceHit(e.p, e.n, e.speed || 8); }
+    else if (e.type === 'post') { sound.play('post', clamp(e.speed / 20, 0.2, 0.6), 0.95 + Math.random() * 0.1, sndAt(e.p)); scene.fenceHit(e.p, e.n, (e.speed || 8) * 0.6); scene.sparks(e.p, 0xdfe6ff, 6, 2, 0.5); }
     else if (e.type === 'exit') {
       const o = traj.outcome;
       if (o && (o.reason === 'puerta' || o.reason === 'por3') && o.t > e.t + 0.15 && traj.shot.team !== myTeam() && mySlot >= 0) showChip('МЯЧ ЗА КОРТОМ — БЕГИ В ВЫХОД У СЕТКИ');
       scene.sparks(e.p, 0xff2d8a, 40, 6, 2);
     }
-    else if (e.type === 'stuck') { sound.play('mesh', 0.8, 0.8); toast('', 'мяч застрял в сетке!', 'cyan'); }
-    else if (e.type === 'tape') { sound.play('bounce', 0.5, 1.3); scene.netHit(e.p[0], C.NET_H - 0.05, e.vz || 1, 3); }
-    else if (e.type === 'net') { sound.play('bounce', 0.55, 0.62); scene.netHit(e.p[0], e.p[1], e.vz || 1, e.speed || 8); }
+    else if (e.type === 'stuck') { sound.play('mesh', 0.8, 0.8, sndAt(e.p)); toast('', 'мяч застрял в сетке!', 'cyan'); }
+    else if (e.type === 'tape') { sound.play('hit2', 0.25, 1.35, sndAt(e.p)); scene.netHit(e.p[0], C.NET_H - 0.05, e.vz || 1, 3); }
+    else if (e.type === 'net') { sound.play('bounce', 0.45, 0.7, sndAt(e.p)); scene.netHit(e.p[0], e.p[1], e.vz || 1, e.speed || 8); }
   }
 }
 
