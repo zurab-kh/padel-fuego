@@ -46,7 +46,7 @@ function classify() {
 // Shrink a non-scrolling screen until its content fits the visible area. Content size is the union of the
 // children's boxes (in screen pixels, zoom included), minus any entrance-animation offset still in flight.
 function contentBox(inner, z) {
-  let t = Infinity, b = -Infinity, l = Infinity, r = -Infinity;
+  let t = Infinity, b = -Infinity, w = 0;
   const kids = [];
   const collect = (el) => { for (const c of el.children) { const d = getComputedStyle(c).display; if (d === 'contents') collect(c); else if (d !== 'none') kids.push(c); } };
   collect(inner);   // wrappers with display:contents have no box of their own: measure what is inside them
@@ -55,9 +55,12 @@ function contentBox(inner, z) {
     const q = c.getBoundingClientRect();
     if (!q.width && !q.height) continue;
     const ty = (parseFloat((cs.translate || '').split(' ')[1]) || 0) * z;
-    t = Math.min(t, q.top - ty); b = Math.max(b, q.bottom - ty); l = Math.min(l, q.left); r = Math.max(r, q.right);
+    t = Math.min(t, q.top - ty); b = Math.max(b, q.bottom - ty);
+    // width from layout, not the painted box: a skewed full-width logo pokes out a few px at every zoom, and
+    // measuring that made the menu shrink on every pass (~78 % on a normal phone)
+    w = Math.max(w, c.offsetWidth, c.scrollWidth);
   }
-  return t === Infinity ? { h: 0, w: 0 } : { h: b - t, w: r - l };
+  return t === Infinity ? { h: 0, w: 0 } : { h: b - t, w: Math.max(w, inner.scrollWidth) * z };
 }
 function fitScreen(el) {
   const inner = el.querySelector('.screen-inner');

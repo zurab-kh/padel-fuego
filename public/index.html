@@ -15,7 +15,7 @@
 <title>Padel Fuego</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Oswald:wght@600&family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#070B1A; --bg2:#0E1530; --panel:rgba(18,28,60,.62); --line:rgba(140,200,255,.18);
@@ -28,7 +28,7 @@ html,body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;t
 #c{position:fixed;inset:0;width:100%;height:100%;display:block}
 /* vignette as a free CSS overlay (was a full-screen shader pass) */
 #vig{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(120% 90% at 50% 45%,transparent 58%,rgba(2,4,12,.38) 100%)}
-.disp{font-family:'Bebas Neue',Impact,sans-serif;letter-spacing:.01em}
+.disp{font-family:'Bebas Neue','Oswald',Impact,sans-serif;letter-spacing:.01em;text-transform:uppercase}   /* Bebas has no Cyrillic: Oswald draws those letters in the same condensed caps */
 .skew{transform:skewX(-8deg)}
 .fuego-text{background:var(--fuego);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
 .glass{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
@@ -104,7 +104,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .room .s{font-size:12px;color:var(--muted)}
 .room button{min-height:40px;background:rgba(34,211,255,.18);color:var(--cyan);padding:8px 14px;border-radius:10px;font-size:12px;font-weight:700;text-transform:uppercase}
 .joinrow{display:flex;gap:8px}
-.joinrow input{flex:1;text-transform:uppercase;letter-spacing:.3em;text-align:center;font-family:'Bebas Neue',sans-serif;font-size:26px;padding:8px}
+.joinrow input{flex:1;text-transform:uppercase;letter-spacing:.3em;text-align:center;font-family:'Bebas Neue','Oswald',sans-serif;font-size:26px;padding:8px}
 .joinrow .btn{width:auto;padding:0 18px;height:52px;font-size:15px}
 .status{font-size:13px;color:var(--muted);text-align:center;min-height:18px}
 .status.err{color:var(--bad)}
@@ -112,7 +112,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 /* How to */
 .how{display:flex;flex-direction:column;gap:10px}
 .how .it{border-radius:16px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
-.how .g{font-family:'Bebas Neue';font-size:26px;line-height:1;width:44px;flex:none;text-align:center}
+.how .g{font-family:'Bebas Neue','Oswald';font-size:26px;line-height:1;width:44px;flex:none;text-align:center}
 .how p{margin:0;font-size:13.5px;line-height:1.45;color:#cfd8f3}
 .how p b{color:var(--text)}
 
@@ -122,6 +122,8 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .res-score .dash{color:var(--muted);font-size:64px;margin:0 10px}
 .stat{display:flex;justify-content:space-between;align-items:center;padding:12px 2px;border-bottom:1px solid rgba(255,255,255,.08)}
 .stat:last-child{border:0}
+/* the stats list is long: «Реванш» / «В меню» stay pinned to the bottom while it scrolls */
+.res-actions{position:sticky;bottom:calc(-22px - var(--sab));z-index:2;display:flex;flex-direction:column;gap:12px;margin:0 -20px;padding:14px 20px calc(var(--sab) + 22px);margin-bottom:calc(-22px - var(--sab));background:linear-gradient(rgba(7,11,26,0),var(--bg) 16px)}
 .stat span:first-child{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:500}
 .stat span:last-child{font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}
 
@@ -134,9 +136,9 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .board{font-variant-numeric:tabular-nums;border-radius:18px;padding:7px 12px;min-width:176px;display:flex;flex-direction:column;gap:2px}
 .board .tr{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}
 .board .dot{width:8px;height:8px;border-radius:50%;flex:none}
-.board .tn{flex:1;text-transform:uppercase;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board .tn{flex:1;text-transform:uppercase;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .board .gm{color:var(--muted);width:14px;text-align:right}
-.board .pt{font-family:'Bebas Neue';font-size:20px;width:30px;text-align:right;line-height:1}
+.board .pt{font-family:'Bebas Neue','Oswald';font-size:20px;width:30px;text-align:right;line-height:1}
 .board .srv{width:7px;height:7px;border-radius:50%;background:var(--ball);box-shadow:0 0 8px var(--ball);visibility:hidden}
 .board .srv.on{visibility:visible}
 .oro{margin-top:3px;font-size:9px;font-weight:700;letter-spacing:.12em;text-align:center;border-radius:99px;padding:2px 0;background:rgba(255,210,63,.18);color:var(--gold)}
@@ -149,11 +151,11 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
 @keyframes capIn{from{opacity:0;translate:0 6px}to{opacity:1;translate:0 0}}
 @keyframes pop{0%{transform:scale(1.6) skewX(-8deg);opacity:0}100%{transform:scale(1) skewX(-8deg);opacity:1}}
-#feedback{position:absolute;left:50%;top:calc(var(--sat) + 104px);transform:translate(-50%,-6px) skewX(-8deg);font-family:'Bebas Neue',sans-serif;font-size:24px;white-space:nowrap;letter-spacing:.04em;opacity:0;transition:opacity .15s,transform .15s;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.6)}
+#feedback{position:absolute;left:50%;top:calc(var(--sat) + 104px);transform:translate(-50%,-6px) skewX(-8deg);font-family:'Bebas Neue','Oswald',sans-serif;font-size:24px;white-space:nowrap;letter-spacing:.04em;opacity:0;transition:opacity .15s,transform .15s;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.6)}
 #feedback.show{opacity:1;transform:translate(-50%,0) skewX(-8deg)}
 #feedback.gold{color:var(--gold)}#feedback.ok{color:#fff}#feedback.bad{color:#ff8a8a}
 #shotchip{font-variant-numeric:tabular-nums;position:absolute;left:50%;top:calc(var(--sat) + 74px);transform:translateX(-50%);white-space:nowrap;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);padding:5px 12px;border-radius:99px;opacity:0;transition:opacity .25s}
-#hint{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 14px);text-align:center;font-size:13px;font-weight:500;color:rgba(242,246,255,.8);text-shadow:0 1px 6px #000}
+#hint{position:absolute;left:0;right:0;padding:0 calc(var(--sar) + 12px) 0 calc(var(--sal) + 12px);bottom:calc(var(--sab) + 14px);text-align:center;font-size:13px;font-weight:500;color:rgba(242,246,255,.8);text-shadow:0 1px 6px #000}
 #meter{position:absolute;right:16px;bottom:calc(var(--sab) + 44px);width:66px;height:66px;border-radius:50%;background:radial-gradient(circle at 50% 40%,rgba(40,48,80,.55),rgba(8,11,24,.72));box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.35)}
 #meter .fl svg{transition:transform .3s cubic-bezier(.2,.8,.2,1),filter .3s;transform:scale(calc(.86 + var(--fz,0) * .2));filter:saturate(calc(.45 + var(--fz,0) * .55)) brightness(calc(.75 + var(--fz,0) * .3))}
 #meter svg{width:100%;height:100%;transform:rotate(-90deg)}
@@ -168,7 +170,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #joy{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);opacity:0;transition:opacity .15s}
 #joy.on{opacity:1}
 #knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.25);backdrop-filter:blur(6px)}
-#swipehelp{position:absolute;right:12px;bottom:calc(var(--sab) + 140px);font-size:10px;line-height:1.5;text-align:right;color:rgba(242,246,255,.55);font-weight:500}
+#swipehelp{position:absolute;right:calc(var(--sar) + 10px);bottom:calc(var(--sab) + 140px);font-size:11px;line-height:1.5;text-align:right;color:rgba(242,246,255,.8);font-weight:500;padding:7px 10px;border-radius:12px;background:rgba(7,11,26,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);pointer-events:none}
 #swipehelp b{color:var(--cyan)}
 #swipehelp{transition:opacity .6s ease-out,translate .6s ease-out}
 #swipehelp.gone{opacity:0;translate:6px 0}
@@ -232,12 +234,18 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 [data-lay=land] #pause .screen-inner>.h1,[data-lay=land] #pause #pauseNote{grid-column:1 / -1;text-align:center}
 [data-lay=land] #pause .h1{font-size:44px!important}
 [data-lay=land] #pause .btn{height:52px}
+[data-lay=land] #pause #fsBtn.hidden + #quitBtn{grid-column:1 / -1}
 [data-lay=land] #settings .screen-inner{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
 [data-lay=land] #settings .screen-inner>*{grid-column:1 / -1}
 [data-lay=land] #settings .set-group{grid-column:auto}
 [data-lay=land] #settings .spacer{display:none}
 [data-lay=land] .res-title{font-size:52px;margin-top:0}
 [data-lay=land] .res-score{font-size:68px}
+[data-lay=land] #resStats{display:grid;grid-template-columns:1fr 1fr;column-gap:28px;row-gap:0}
+[data-lay=land] #resStats .stat:nth-last-child(2):nth-child(odd){border:0}
+[data-lay=land] .res-actions{flex-direction:row;flex-wrap:wrap;gap:10px;margin:0;padding:10px 0 calc(var(--sab) + 12px);bottom:calc(-12px - var(--sab));margin-bottom:calc(-12px - var(--sab))}
+[data-lay=land] .res-actions .status{flex-basis:100%}
+[data-lay=land] .res-actions .btn{flex:1 1 0}
 /* tablets in portrait: a little more air between blocks */
 [data-lay=port][data-form=tablet] #menu .logo{margin-top:6vh}
 
@@ -268,7 +276,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 /* centred by auto margins: a card taller than a short landscape screen scrolls instead of being cut off */
 .pf-sheet>*,#fsHint>.fs-card{margin-block:auto}
 #fsHint .fs-card{max-width:420px;border-radius:24px;padding:18px 20px;background:rgba(18,28,60,.92);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
-#fsHint b{font-family:'Bebas Neue',Impact,sans-serif;font-size:34px;letter-spacing:.02em;line-height:1}
+#fsHint b{font-family:'Bebas Neue','Oswald',Impact,sans-serif;font-size:34px;letter-spacing:.02em;line-height:1}
 #fsHint p{margin:0;font-size:14px;line-height:1.45;color:#d3dcf5;text-wrap:pretty}
 #fsHint .fs-tip{font-size:12.5px;color:var(--muted)}
 #fsHint .fs-tip span{color:var(--text);font-weight:700;white-space:nowrap}
@@ -297,7 +305,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tg-txt small{font-size:12.5px;color:var(--muted);line-height:1.35}
 .tg-code{display:flex;flex-direction:column;gap:8px}
 .tg-code .btn{height:48px;font-size:15px;text-decoration:none;color:#7fd3ff;box-shadow:inset 0 0 0 1px rgba(42,171,238,.6)}
-.tg-num{font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:.12em;color:var(--text)}
+.tg-num{font-family:'Bebas Neue','Oswald',sans-serif;font-size:22px;letter-spacing:.12em;color:var(--text)}
 .name-chip{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:6px 14px 6px 12px;border-radius:12px;background:rgba(14,21,48,.85);box-shadow:inset 0 0 0 1px rgba(140,155,196,.3);text-align:left}
 .name-chip>svg.i{width:20px;height:20px;color:var(--muted);flex:none}
 .name-chip .nc-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
@@ -332,7 +340,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .mymatch{box-shadow:0 0 0 1px rgba(255,122,26,.5),0 10px 40px rgba(255,45,138,.14)}
 .mymatch .vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;font-weight:700;font-size:15px}
 .mymatch .vs span{overflow:hidden;text-overflow:ellipsis}
-.mymatch .vs .x{font-family:'Bebas Neue',sans-serif;font-size:22px;color:var(--muted)}
+.mymatch .vs .x{font-family:'Bebas Neue','Oswald',sans-serif;font-size:22px;color:var(--muted)}
 .mymatch .vs .r{text-align:right}
 .tbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .tbtns .btn{height:48px;font-size:14px}
@@ -340,7 +348,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .ttable td,.ttable th{padding:9px 4px;border-bottom:1px solid rgba(255,255,255,.07)}
 .ttable th{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:700;text-align:right;padding-top:2px}
 .ttable th.l{text-align:left}
-.ttable .rk{width:30px;font-family:'Bebas Neue',sans-serif;font-size:21px;color:var(--muted);text-align:center}
+.ttable .rk{width:30px;font-family:'Bebas Neue','Oswald',sans-serif;font-size:21px;color:var(--muted);text-align:center}
 .ttable tr.p1 .rk{color:var(--gold)}
 .ttable tr.p2 .rk{color:#d7e0f7}
 .ttable tr.p3 .rk{color:#e3965c}
@@ -356,7 +364,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tmatch .ta,.tmatch .tb{line-height:1.3;overflow:hidden}
 .tmatch .ta div,.tmatch .tb div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tmatch .me{color:var(--cyan);font-weight:700}
-.tmatch .sc{font-family:'Bebas Neue',sans-serif;font-size:24px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text)}
+.tmatch .sc{font-family:'Bebas Neue','Oswald',sans-serif;font-size:24px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text)}
 .tmatch .sc.wait{font-size:13px;font-family:inherit;color:var(--muted)}
 .tmatch .sc.live{color:var(--bad);font-size:22px}
 .tmatch .sc.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin:0 5px 3px 0;vertical-align:middle;animation:pulse .9s infinite alternate}
@@ -366,7 +374,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tmatch.mine{box-shadow:inset 0 0 0 1px rgba(34,211,255,.4)}
 .tmatch .edit{grid-column:1 / -1;display:flex;gap:8px;justify-content:center;align-items:center;margin-top:4px}
 .tmatch .edit input{width:64px;text-align:center;padding:8px;font-size:18px}
-.tmatch .edit button,.mini{min-height:38px;padding:6px 12px;border-radius:10px;font-size:12px;font-weight:700;text-transform:uppercase;background:rgba(34,211,255,.16);color:var(--cyan)}
+.tmatch .edit button,.mini{min-height:44px;padding:6px 12px;border-radius:10px;font-size:12px;font-weight:700;text-transform:uppercase;background:rgba(34,211,255,.16);color:var(--cyan)}
 .mini.warn{background:rgba(255,77,94,.14);color:var(--bad)}
 .mini.gold{background:rgba(255,210,63,.14);color:var(--gold)}
 .tbye{font-size:12px;color:var(--muted);padding:0 4px}
@@ -393,10 +401,10 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .lcourt .ln.s2{left:0;right:0;bottom:15.25%;height:2px}
 .lcourt .ln.c{left:50%;width:2px;margin-left:-1px;top:15.25%;bottom:15.25%}
 .lcourt .net{position:absolute;left:-6px;right:-6px;top:50%;height:4px;margin-top:-2px;background:repeating-linear-gradient(90deg,#fff 0 3px,rgba(255,255,255,.55) 3px 6px);box-shadow:0 0 12px rgba(255,255,255,.45);border-radius:2px}
-.lcourt .tlab{position:absolute;left:0;right:0;text-align:center;font-family:'Bebas Neue',sans-serif;font-size:19px;letter-spacing:.14em;transform:skewX(-8deg);opacity:.9;text-shadow:0 2px 8px rgba(0,0,0,.35)}
+.lcourt .tlab{position:absolute;left:0;right:0;text-align:center;font-family:'Bebas Neue','Oswald',sans-serif;font-size:19px;letter-spacing:.14em;transform:skewX(-8deg);opacity:.9;text-shadow:0 2px 8px rgba(0,0,0,.35)}
 .lcourt .tlab.t0{top:4%;color:#FFB070}
 .lcourt .tlab.t1{bottom:4%;color:#8BE8FF}
-.seatpos{position:absolute;left:calc(var(--v) * 100%);top:calc(var(--u) * 100%);transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:6px;width:46%;pointer-events:none}
+.seatpos{position:absolute;left:calc(var(--v) * 100%);top:calc(var(--u) * 100%);transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:11px;width:46%;pointer-events:none}
 .tok{pointer-events:auto;width:62px;height:62px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;background:color-mix(in srgb,var(--tc) 88%,#000);color:#fff;
   box-shadow:0 0 0 3px rgba(7,11,26,.85),0 0 0 5px var(--tc),0 8px 20px rgba(0,0,0,.35)}
 .tok svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -425,7 +433,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 [data-lay=land] .lcourt .tlab{top:auto;bottom:5%;width:50%;right:auto}
 [data-lay=land] .lcourt .tlab.t0{left:0}
 [data-lay=land] .lcourt .tlab.t1{left:50%}
-[data-lay=land] .seatpos{left:calc(var(--u) * 100%);top:calc((1 - var(--v)) * 100%);width:34%;gap:4px}
+[data-lay=land] .seatpos{left:calc(var(--u) * 100%);top:calc((1 - var(--v)) * 100%);width:34%;gap:9px}
 [data-lay=land] .tok{width:46px;height:46px}
 [data-lay=land] .tok svg{width:22px;height:22px}
 [data-lay=land] .tok .tag{bottom:-6px;font-size:9px}
@@ -442,7 +450,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .hero-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .hero-card{position:relative;border-radius:14px;overflow:hidden;padding:0;aspect-ratio:176/250;background:#0e1530;box-shadow:inset 0 0 0 1px rgba(140,155,196,.25)}
 .hero-card img{width:100%;height:100%;object-fit:cover;object-position:50% 0;display:block}
-.hero-card .hn{position:absolute;left:0;right:0;bottom:0;padding:16px 4px 5px;background:linear-gradient(transparent,rgba(6,10,24,.92));font-family:'Bebas Neue',Impact,sans-serif;font-size:19px;line-height:1;letter-spacing:.02em;text-align:center}
+.hero-card .hn{position:absolute;left:0;right:0;bottom:0;padding:16px 4px 5px;background:linear-gradient(transparent,rgba(6,10,24,.92));font-family:'Bebas Neue','Oswald',Impact,sans-serif;font-size:19px;line-height:1;letter-spacing:.02em;text-align:center}
 .hero-card .hn small{display:block;font-family:inherit;font-size:10px;font-family:system-ui,sans-serif;letter-spacing:0;color:#cfd8f3;margin-top:2px;font-weight:600}
 .hero-card.on{box-shadow:inset 0 0 0 2px var(--cyan),0 6px 20px rgba(34,211,255,.22)}
 .hero-card:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -465,7 +473,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .rk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .rk-card{border-radius:18px;padding:12px 10px 10px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;position:relative}
 .rk-card canvas{width:96px;height:140px}
-.rk-card .nm{font-family:'Bebas Neue',Impact,sans-serif;font-size:24px;line-height:1;letter-spacing:.02em}
+.rk-card .nm{font-family:'Bebas Neue','Oswald',Impact,sans-serif;font-size:24px;line-height:1;letter-spacing:.02em}
 .rk-card.on{box-shadow:inset 0 0 0 2px var(--cyan),0 8px 24px rgba(34,211,255,.18)}
 .rk-card.lock .nm,.rk-card.lock .stats{opacity:.55}
 .rk-card .lockt{position:absolute;top:60px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:700;padding:5px 10px;border-radius:99px;background:rgba(6,10,24,.85);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2);white-space:nowrap}
@@ -560,7 +568,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .news-list{display:flex;flex-direction:column;gap:12px}
 .news{border-radius:22px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
 .news .when{font-size:12px;color:var(--muted)}
-.news h3{margin:0;font-size:24px;line-height:1.05;font-family:'Bebas Neue',Impact,sans-serif;letter-spacing:.02em;text-wrap:balance}
+.news h3{margin:0;font-size:24px;line-height:1.05;font-family:'Bebas Neue','Oswald',Impact,sans-serif;letter-spacing:.02em;text-wrap:balance}
 .news ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
 .news li{position:relative;padding-left:18px;font-size:14px;line-height:1.4;color:#d9e2fa;text-wrap:pretty}
 .news li::before{content:"";position:absolute;left:2px;top:.55em;width:8px;height:8px;border-radius:50%}
@@ -666,21 +674,21 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 
     <h2>Управление</h2>
     <div class="glass card tip"><p><b>Левая половина экрана — бег.</b> Коснись и веди палец: джойстик остаётся там, где ты коснулся, и не уезжает за пальцем. Отпустил — игрок стоит.</p>
-      <p><b>Правая половина — удар.</b> Свайпни, когда мяч подлетает: игрок сам ударит в лучший момент. Слишком ранний свайп — «РАНО»: PERFECT не будет, а драйв или воле уйдёт в кросс (поздний — по линии). Вид удара задаёт направление свайпа, силу — его скорость и длина: короткий спокойный свайп — мягкий удар, длинный резкий — мощный. Пока ведёшь пальцем, внизу экрана видно, какой удар получится.</p>
+      <p><b>Правая половина — удар.</b> Свайпни, когда мяч подлетает: игрок сам ударит в лучший момент. Слишком ранний свайп — «РАНО»: PERFECT не будет, а драйв или воле уйдёт в кросс (поздний — по линии). Направление свайпа задаёт вид удара, а скорость и длина — силу: короткий спокойный свайп — мягкий удар, длинный резкий — мощный. Пока ведёшь пальцем, внизу экрана видно, какой удар получится.</p>
       <p><b>Кольцо у ног</b> сжимается к моменту удара. Свайп, когда оно <b class="gold">золотое</b>, — это <b>PERFECT</b>: мяч летит точно туда, куда целился, быстрее, и шкала FUEGO растёт.</p></div>
 
     <h2>Мяч ниже головы</h2>
       <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M7 9l5-5 5 5"/></svg></div><div><div class="nm"><b>Драйв · форхенд и бэкхенд</b><span>свайп снизу вверх и отпусти</span></div><p>Основной удар: быстро и низко над сеткой, с верхним вращением. Справа от тебя мяч — получится <b>форхенд</b>, слева — <b>бэкхенд</b>: встань так, чтобы мяч прошёл с нужной стороны. Сила — скорость и длина свайпа, наклон свайпа влево-вправо — куда полетит. Можно и свайпом вбок — тогда целишься направлением. У сетки с лёта это <b>воле</b>.</p><p class="when">Когда: давить и выводить соперника из позиции.</p></div></div>
-      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V7M7 12l5-5 5 5"/><circle cx="12" cy="3.6" r="1.6"/></svg></div><div><div class="nm"><b>Свеча · globo</b><span>свайп вверх и задержи палец</span></div><p>Проведи снизу вверх (не совсем коротко — хотя бы на палец) и не отпускай — держи палец на месте примерно четверть секунды: свеча сработает сама. Начинай свайп чуть раньше обычного. Мяч взлетает на 6–7 метров и опускается за спины соперников у задней стены. Наклон свайпа — угол.</p><p class="when">Когда: соперники прижались к сетке. Слишком сильно — улетит в заднее стекло без отскока.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V7M7 12l5-5 5 5"/><circle cx="12" cy="3.6" r="1.6"/></svg></div><div><div class="nm"><b>Свеча · globo</b><span>свайп вверх и задержи палец</span></div><p>Проведи снизу вверх (не совсем коротко — хотя бы на палец) и не отпускай — держи палец на месте примерно четверть секунды: свеча сработает сама. Начинай свайп чуть раньше обычного. Мяч взлетает на 6–7 метров и опускается за спины соперников у заднего стекла. Наклон свайпа — угол.</p><p class="when">Когда: соперники прижались к сетке. Слишком сильно — улетит в заднее стекло без отскока.</p></div></div>
       <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M7 15l5 5 5-5"/></svg></div><div><div class="nm"><b>Резаный · cortado</b><span>свайп вниз, сверху вниз</span></div><p>Удар с сильным обратным вращением: летит низко над сеткой, после отскока тормозит и едва поднимается, а от заднего стекла почти не отскакивает — «умирает».</p><p class="when">Когда: из обороны, чтобы соперник не смог атаковать низкий мяч.</p></div></div>
-      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16v-5M9 13.5l3-3 3 3"/><circle cx="12" cy="19" r="1.4"/></svg></div><div><div class="nm"><b>Укороченный · dejada</b><span>короткий медленный свайп вверх</span></div><p>Кладёт мяч сразу за сетку. Проведи коротко и спокойно — примерно на полпальца (не задерживая палец в конце, иначе будет свеча); быстрый или длинный свайп станет драйвом, а свайп вбок — всегда драйв. Наклон — куда у сетки упадёт мяч. Мяч мягко перелетает сетку с обратным вращением и падает в 1,3–2,3 м за ней: чем тише и короче свайп, тем ближе. После отскока почти не прыгает и тормозит. Попади в золотое кольцо (PERFECT) — ляжет точно.</p><p class="when">Когда: соперники у задней стены. Лучше всего из середины корта или ближе к сетке; дальше ~6 м от сетки тот же жест становится чикитой. С мяча у самых ног — риск попасть в сетку.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16v-5M9 13.5l3-3 3 3"/><circle cx="12" cy="19" r="1.4"/></svg></div><div><div class="nm"><b>Укороченный · dejada</b><span>короткий медленный свайп вверх</span></div><p>Кладёт мяч сразу за сетку. Проведи коротко и спокойно — примерно на полпальца (не задерживая палец в конце, иначе будет свеча); быстрый или длинный свайп станет драйвом, а свайп вбок — всегда драйв. Наклон — куда у сетки упадёт мяч. Мяч мягко перелетает сетку с обратным вращением и падает в 1,3–2,3 м за ней: чем тише и короче свайп, тем ближе. После отскока почти не прыгает и тормозит. Попади в золотое кольцо (PERFECT) — ляжет точно.</p><p class="when">Когда: соперники у заднего стекла. Лучше всего из середины корта или ближе к сетке; дальше ~6 м от сетки тот же жест становится чикитой. С мяча у самых ног — риск попасть в сетку.</p></div></div>
       <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18v-6M9 14.5l3-3 3 3"/><path d="M5 20h14" opacity=".5"/><circle cx="17" cy="9" r="1.6" class="b"/></svg></div><div><div class="nm"><b>Чикита · chiquita</b><span>короткий медленный свайп вверх с задней линии</span></div><p>Тот же жест, что у укороченного, но с задней половины корта игра сама сыграет чикиту: мягкий мяч (40–50 км/ч) низко над сеткой, который ныряет под ноги соперникам у сетки (2–3 м за ней). Им приходится играть снизу вверх — а ты успеваешь выйти к сетке.</p><p class="when">Когда: оба соперника у сетки, а ты сзади. Лучшая замена свече, когда свеча рискованна.</p></div></div>
       <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16" opacity=".55"/><path d="M8 18c3-1 5-4 6-9M11 8l3 1 1-3"/><circle cx="7" cy="11" r="1.6" class="b"/></svg></div><div><div class="nm"><b>Бахада · bajada de pared</b><span>свайп вверх по мячу, отскочившему от заднего стекла</span></div><p>Фирменный удар падела: мяч ударился о твоё заднее стекло и отскочил вверх — дождись, пока он выйдет на уровень пояса и выше, и атакуй свайпом вверх. Это самый быстрый удар с задней линии (90–100 км/ч и больше с FUEGO), с верхним вращением и высокой точностью — мяч после стекла удобно «сидит».</p><p class="when">Когда: свеча или сильный мяч соперника пролетел тебя и отскочил от стекла. Не спеши — отойди назад вместе с мячом и бей, когда он поднимется.</p></div></div>
-      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" opacity=".45"/></svg></div><div><div class="nm"><b>Автоудар</b><span>тап</span></div><p>Игрок сам выберет удар и направление: подальше от соперника.</p><p class="when">Когда: не успеваешь подумать — главное, отбить.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" opacity=".45"/></svg></div><div><div class="nm"><b>Автоудар</b><span>тап</span></div><p>Игрок сам выберет удар и направление: подальше от соперника.</p><p class="when">Когда: не успеваешь подумать — главное отбить.</p></div></div>
 
     <h2>Мяч над головой</h2>
       <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M7 9l5-5 5 5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Смэш · remate</b><span>мяч над головой → свайп вверх</span></div><p>Когда соперник сыграл свечу, а ты у сетки: подбеги под мяч так, чтобы он падал чуть впереди тебя (мяч выше головы — удар над головой). Резко проведи вверх, когда кольцо у ног золотое. Чем быстрее свайп, тем мощнее удар (у сетки — до 110 км/ч); наклон — направление. Мяч бьёт в пол и высоко отскакивает от стекла. Чем дальше от сетки, тем слабее смэш: с задней линии лучше бандеха. Полная шкала FUEGO — это <b>POR 3</b>.</p><p class="when">Когда: высокая свеча у сетки — добивай. Свеча глубоко за спиной — лучше бандеха.</p></div></div>
-      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M7 15l5 5 5-5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Бандеха</b><span>свайп вниз</span></div><p>Контролируемый резаный удар сверху: мяч летит глубоко и медленно, прижимает соперников к задней стене, а ты остаёшься у сетки.</p><p class="when">Когда: свеча неудобная для смэша, и нельзя отдать сетку.</p></div></div>
+      <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M7 15l5 5 5-5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Бандеха</b><span>свайп вниз</span></div><p>Контролируемый резаный удар сверху: мяч летит глубоко и медленно, прижимает соперников к заднему стеклу, а ты остаёшься у сетки.</p><p class="when">Когда: свеча неудобна для смэша, а сетку отдавать нельзя.</p></div></div>
       <div class="shot glass"><div class="ic"><svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M15 7l5 5-5 5M9 7l-5 5 5 5"/><circle cx="19" cy="4.5" r="2.6" class="b"/></svg></div><div><div class="nm"><b>Вибора</b><span>свайп вбок</span></div><p>Резаный удар сверху с боковым вращением: мяч уходит к боковому стеклу и отскакивает в сторону.</p><p class="when">Когда: хочешь атаковать, но без риска смэша.</p></div></div>
 
     <h2>Подача</h2>
@@ -688,11 +696,11 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       <p><b>В игре 2 на 2</b> у каждого своя половина корта на весь сет. Подающий подаёт из того квадрата, который требует счёт, а после подачи возвращается на свою половину; напарник свою половину не меняет и ждёт у сетки. Принимает всегда тот, на чью половину идёт подача.</p>
       <ul>
         <li><b>Свайп вверх — плоская (plano).</b> Самая быстрая, до 85–90 км/ч. На полной силе есть риск уйти за линию квадрата.</li>
-        <li><b>Вверх и задержи палец — крученая (liftado).</b> Верхнее вращение: мяч идёт по более высокой дуге, высоко отскакивает (до 1,5–1,8 м) и глубоко уходит к стеклу. Самая надёжная — хороша для второй подачи.</li>
+        <li><b>Вверх и задержи палец — кручёная (liftado).</b> Верхнее вращение: мяч идёт по более высокой дуге, высоко отскакивает (до 1,5–1,8 м) и глубоко уходит к стеклу. Самая надёжная — хороша для второй подачи.</li>
         <li><b>Свайп вниз — резаная (cortado).</b> Подрезка с боковым вращением: мяч медленнее после отскока, уходит в сторону и плохо выходит из стекла.</li>
         <li><b>Тап</b> — спокойная плоская подача в середину квадрата.</li>
       </ul>
-      <p>Мяч, который соперник не смог даже коснуться, — <b>эйс</b>.</p></div>
+      <p>Мяч, которого соперник не смог даже коснуться, — <b>эйс</b>.</p></div>
 
     <h2>FUEGO — огненный удар</h2>
     <div class="glass card tip fuego-tip">
@@ -724,7 +732,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
     <div class="glass card tip"><p>За каждый матч начисляется <b>опыт (XP)</b>: за сыгранный матч и победу, выигранные очки, виннеры, PERFECT-удары, эйсы, бахады и длинные розыгрыши. На «Про» опыта в 1,4 раза больше, на «Лёгком» — 0,8; онлайн — ещё ×1,2 сверху (онлайн на «Про» — ×1,7). В тренировке PERFECT-удары тоже дают немного опыта.</p>
       <p>С уровнем открываются <b>новые ракетки</b> — выбрать их можно, нажав на ракетку в меню. У каждой свой дизайн и характер:</p>
       <ul><li><b>Сила</b> — скорость ударов, подач и смэшей</li><li><b>Контроль</b> — точность неидеальных ударов, меньше аутов и мячей в сетку</li><li><b>Вращение</b> — сильнее топспин и злее подрезка</li><li><b>Сладкая зона</b> — шире окно PERFECT</li><li><b>FUEGO</b> — шкала огня наполняется быстрее</li></ul>
-      <p>Ракетки — не «просто лучше»: у быстрой меньше контроля, у точной меньше силы (кроме наградной Oro — она чуть лучше во всём). Выбирай под свой стиль. Соперники онлайн видят твою ракетку.</p></div>
+      <p>Ракетки — не «просто лучше»: у быстрой меньше контроля, у точной меньше силы (кроме наградной Oro — у неё нет минусов). Выбирай под свой стиль. Соперники онлайн видят твою ракетку.</p></div>
 
     <h2>Счёт</h2>
     <div class="glass card tip"><p>15 — 30 — 40 — гейм. При 40:40 — <b>punto de oro</b>, решающее очко. Сет — до выбранного числа геймов, но выиграть его нужно с разницей в два гейма: при 4:3 игра продолжается. При равенстве (например, 4:4) играется <b>тай-брейк</b>: очки считаются 1, 2, 3…, побеждает тот, кто первым наберёт 7 с разницей в два очка. В тай-брейке первое очко подаёт одна сторона, дальше подача переходит каждые два очка.</p></div>
@@ -741,7 +749,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 <section class="screen hidden" id="online" style="background:var(--bg)">
   <div class="screen-inner">
     <div class="head"><button class="iconbtn glass back" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">ОНЛАЙН</div><div class="sub" id="onlineSub">Подключение…</div></div></div>
-    <div class="note glass card" id="onlineNote">Создай комнату и отправь другу ссылку или код из 4 символов. Режим — <b id="onlineMode">1 на 1</b> (меняется в меню).</div>
+    <div class="note glass card" id="onlineNote" style="display:block">Создай комнату и отправь другу ссылку или код из 4 символов. Режим — <b id="onlineMode">1 на 1</b> (меняется в меню).</div>
     <button class="btn btn-primary" id="createRoom" disabled><span>Создать комнату</span></button>
     <div class="lbl">Войти по коду</div>
     <div class="joinrow"><input class="name-input" id="codeIn" maxlength="4" placeholder="КОД" autocomplete="off" aria-label="Код комнаты"><button class="btn btn-secondary" id="joinBtn" disabled><span>Войти</span></button></div>
@@ -759,7 +767,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       <button class="iconbtn glass" id="shareBtn" aria-label="Пригласить по ссылке"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg></button></div>
     <div class="lcourt-wrap"><div class="lcourt" id="teams"></div></div>
     <div class="lfoot">
-      <div class="seg small" id="lobbyLen"><button data-v="2">До 2 геймов</button><button data-v="4" class="on">До 4</button><button data-v="6">До 6</button></div>
+      <div class="seg small" id="lobbyLen"><span class="seg-lbl">Сет до</span><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
       <div class="status" id="lobbyStatus"></div>
       <button class="btn btn-primary" id="startBtn"><span>Старт матча</span></button>
     </div>
@@ -807,7 +815,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       <b>Как играются турниры</b>
       <p><b>Американо.</b> Каждый раунд — новый партнёр: в «Полном круге» ты сыграешь в паре с каждым и против каждого, при меньшем числе раундов — с несколькими партнёрами. Матч идёт до заданной суммы очков — всегда нечётной, поэтому ничьих нет (например, до 21: 13–8 или 11–10). Все очки твоей пары идут тебе в копилку.</p>
       <p><b>Мексикано.</b> Первый раунд — жеребьёвка, дальше пары собираются по таблице: 1-й и 4-й играют против 2-го и 3-го, 5-й и 8-й — против 6-го и 7-го. Сильные встречаются с сильными, матчи получаются равными.</p>
-      <p>Места — по сумме очков, при равенстве — по победам и разнице. Каждый подаёт по 2 очка подряд: игрок первой пары, игрок второй, партнёр первого, партнёр второго. Если игроков не кратно четырём, кто-то по очереди отдыхает и получает средний счёт раунда. Не пришёл на матч — за тебя сыграет бот.</p>
+      <p>Места — по сумме очков, при равенстве — по победам и разнице. Каждый подаёт по 2 очка подряд: игрок первой пары, игрок второй, партнёр первого, партнёр второго. Если число игроков не кратно четырём, кто-то по очереди отдыхает и получает средний счёт раунда. Не пришёл на матч — за тебя сыграет бот.</p>
     </div>
   </div>
 </section>
@@ -854,10 +862,12 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
     <div class="xpbox glass hidden" id="xpBox"><div class="xp-head"><b id="xpGain">+0 XP</b><span id="xpLvl">Уровень 1</span></div><div class="xp-bar"><i id="xpFill"></i></div><div class="xp-parts" id="xpParts"></div><div class="xp-unlock hidden" id="xpUnlock"></div></div>
     <div class="card glass" id="resStats"></div>
     <div class="spacer"></div>
-    <div class="status" id="resStatus"></div>
-    <button class="btn btn-primary" id="rematchBtn"><span>Реванш</span></button>
-    <button class="btn btn-primary hidden" id="toTourBtn"><span>К турниру</span></button>
-    <button class="btn btn-secondary btn-quiet" id="toMenuBtn"><span>В меню</span></button>
+    <div class="res-actions">
+      <div class="status" id="resStatus"></div>
+      <button class="btn btn-primary" id="rematchBtn"><span>Реванш</span></button>
+      <button class="btn btn-primary hidden" id="toTourBtn"><span>К турниру</span></button>
+      <button class="btn btn-secondary btn-quiet" id="toMenuBtn"><span>Выйти в меню</span></button>
+    </div>
   </div>
 </section>
 
@@ -900,7 +910,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
     <div class="head"><button class="iconbtn glass" id="newsBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">ЧТО НОВОГО</div></div>
     <div class="news-list" id="newsList"></div>
     <div class="spacer"></div>
-    <button class="btn btn-primary" id="newsOk"><span>Играть</span></button>
+    <button class="btn btn-primary" id="newsOk"><span>Понятно</span></button>
     <div class="ver" id="newsVer"></div>
   </div>
 </section>
@@ -925,7 +935,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
       <div class="seg small" id="musicSeg"><button data-v="1" class="on">Музыка</button><button data-v="0">Без музыки</button></div>
     </div>
     <button class="linkbtn" id="tutReset" style="align-self:flex-start">Показать обучение ещё раз</button>
-    <button class="linkbtn" id="guideBtn" style="align-self:flex-start">Как бить удары и что такое FUEGO</button>
+    <button class="linkbtn" id="guideBtn" style="align-self:flex-start">Как играть: удары и FUEGO</button>
     <button class="linkbtn" id="newsBtn" style="align-self:flex-start">Что нового</button>
     <a class="linkbtn hidden" id="adminLink" href="/admin" style="align-self:flex-start;text-decoration:none">Бэк-офис: регистрации и кто играет</a>
     <div class="spacer"></div>

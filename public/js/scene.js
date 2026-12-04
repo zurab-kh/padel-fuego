@@ -220,7 +220,7 @@ export function createScene(canvas, opts = {}) {
   }
   const ends = { 1: new THREE.Group(), '-1': new THREE.Group() };
   court.add(ends[1], ends[-1]);
-  const D0 = COURT.doorZ[0], D1 = COURT.doorZ[1], DH = COURT.doorH;
+  const D1 = COURT.doorZ[1], DH = COURT.doorH;
   for (const zs of [1, -1]) {
     const back = { axis: 'z', at: zs * C.L };
     for (let k = 0; k < 5; k++) glassPanel2(back, -5 + k * 2, -3 + k * 2, 3, ends[zs]);
@@ -273,7 +273,6 @@ export function createScene(canvas, opts = {}) {
   }
   mergeStatic(benchesG);   // two benches: 16 parts → one mesh per material
 
-  const _fp = new THREE.Vector3();
   function fenceHit(p, n, speed) {
     // find the mesh panel that took the ball and make it shiver
     for (const f of fencePanels) {
@@ -468,7 +467,6 @@ export function createScene(canvas, opts = {}) {
   const handleGeo = new THREE.CylinderGeometry(0.022, 0.026, 0.15, 10);
   const skinTones = [0xe0aa80, 0xc68a5e, 0x8d5a3b, 0xf0c3a0];
   const hairTones = [0x1b120c, 0x3b2414, 0x0d0d10, 0x6b4423];
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x121830, roughness: 0.75 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f6ff, roughness: 0.45 });
 
   function labelSprite(text, css) {
@@ -685,39 +683,6 @@ export function createScene(canvas, opts = {}) {
             mf.cele ? fetch('assets/anims/cele.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) assets.cele = { clip: bakedClip(j) }; }).catch(() => {}) : null,
           ]));
       });
-  }
-
-  const RFU = (r, f, u) => new THREE.Vector3(-r, u, f); // right/forward/up → model space (model faces +z)
-  const P = {
-    ready: { ua: RFU(0.35, 0.35, -0.85), fa: RFU(0.1, 0.95, 0.25), pd: RFU(-0.1, 0.55, 0.85), la: RFU(-0.35, 0.35, -0.85), lf: RFU(0.25, 0.95, 0.15), tw: 0 },
-    fhB: { ua: RFU(0.8, -0.35, -0.5), fa: RFU(0.6, -0.75, 0.2), pd: RFU(0.4, -0.6, 0.7), la: RFU(-0.2, 0.8, -0.5), lf: RFU(0.3, 0.9, 0.1), tw: 0.7 },
-    fhC: { ua: RFU(0.6, 0.55, -0.55), fa: RFU(0.4, 0.9, 0.1), pd: RFU(0.75, 0.65, 0.1), la: RFU(-0.4, 0.3, -0.85), lf: RFU(-0.3, 0.6, -0.7), tw: 0 },
-    fhF: { ua: RFU(-0.3, 0.8, 0.2), fa: RFU(-0.8, 0.5, 0.3), pd: RFU(-0.7, 0.2, 0.7), la: RFU(-0.5, -0.3, -0.8), lf: RFU(-0.4, -0.2, -0.9), tw: -0.7 },
-    bhB: { ua: RFU(-0.7, -0.2, -0.4), fa: RFU(-0.9, -0.2, 0.2), pd: RFU(-0.5, -0.4, 0.75), la: RFU(-0.6, 0.5, -0.6), lf: RFU(-0.4, 0.8, 0.3), tw: -0.8 },
-    bhC: { ua: RFU(-0.4, 0.6, -0.55), fa: RFU(-0.5, 0.85, 0), pd: RFU(-0.8, 0.55, 0.1), la: RFU(-0.6, -0.4, -0.7), lf: RFU(-0.7, -0.3, -0.6), tw: 0 },
-    bhF: { ua: RFU(0.3, 0.6, 0.1), fa: RFU(0.7, 0.4, 0.5), pd: RFU(0.6, 0.1, 0.8), la: RFU(-0.7, -0.5, -0.4), lf: RFU(-0.8, -0.5, -0.2), tw: 0.6 },
-    ohB: { ua: RFU(0.5, -0.3, 0.8), fa: RFU(0.1, -0.6, -0.7), pd: RFU(0.1, -0.5, -0.85), la: RFU(-0.2, 0.4, 0.9), lf: RFU(-0.1, 0.5, 0.85), tw: 0.5 },
-    ohC: { ua: RFU(0.3, 0.25, 0.9), fa: RFU(0.15, 0.3, 0.95), pd: RFU(0.1, 0.35, 0.95), la: RFU(-0.4, 0.1, -0.9), lf: RFU(-0.3, 0.3, -0.9), tw: 0 },
-    ohF: { ua: RFU(-0.2, 0.6, -0.5), fa: RFU(-0.5, 0.6, -0.6), pd: RFU(-0.6, 0.5, -0.6), la: RFU(-0.5, -0.2, -0.85), lf: RFU(-0.5, -0.1, -0.85), tw: -0.6 },
-    svB: { ua: RFU(0.4, -0.6, -0.7), fa: RFU(0.3, -0.8, -0.5), pd: RFU(0.3, -0.6, -0.7), la: RFU(-0.1, 0.8, -0.5), lf: RFU(0.1, 0.9, 0.3), tw: 0.4 },
-    svC: { ua: RFU(0.35, 0.4, -0.85), fa: RFU(0.25, 0.95, -0.2), pd: RFU(0.3, 0.9, -0.3), la: RFU(-0.3, 0.2, -0.9), lf: RFU(-0.2, 0.3, -0.9), tw: 0 },
-    svF: { ua: RFU(0.1, 0.8, 0.4), fa: RFU(0, 0.6, 0.8), pd: RFU(0, 0.4, 0.9), la: RFU(-0.4, -0.2, -0.85), lf: RFU(-0.4, -0.1, -0.9), tw: -0.4 },
-    lbC: { ua: RFU(0.6, 0.45, -0.65), fa: RFU(0.45, 0.85, -0.2), pd: RFU(0.7, 0.5, -0.2), la: RFU(-0.4, 0.3, -0.85), lf: RFU(-0.3, 0.6, -0.7), tw: 0 },
-    lbF: { ua: RFU(0.2, 0.6, 0.7), fa: RFU(0.1, 0.5, 0.85), pd: RFU(0.1, 0.3, 0.95), la: RFU(-0.5, -0.2, -0.8), lf: RFU(-0.4, -0.1, -0.9), tw: -0.3 },
-  };
-  for (const k in P) for (const f of ['ua', 'fa', 'pd', 'la', 'lf']) P[k][f].normalize();
-  const KEYS = ['ua', 'fa', 'pd', 'la', 'lf'];
-  function blendPose(out, a, b, t) {
-    for (const k of KEYS) out[k].copy(a[k]).lerp(b[k], t).normalize();
-    out.tw = a.tw + (b.tw - a.tw) * t;
-    return out;
-  }
-  const newPose = () => ({ ua: new THREE.Vector3(), fa: new THREE.Vector3(), pd: new THREE.Vector3(), la: new THREE.Vector3(), lf: new THREE.Vector3(), tw: 0 });
-  function strokeSet(kind, side) {
-    if (kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return [P.ohB, P.ohC, P.ohF];
-    if (kind === 'serve') return [P.svB, P.svC, P.svF];
-    if (kind === 'lob') return side < 0 ? [P.bhB, P.bhC, P.bhF] : [P.fhB, P.lbC, P.lbF];
-    return side < 0 ? [P.bhB, P.bhC, P.bhF] : [P.fhB, P.fhC, P.fhF];
   }
 
   const _QI = Object.freeze(new THREE.Quaternion());
@@ -1131,7 +1096,7 @@ export function createScene(canvas, opts = {}) {
         headUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q.invert()).normalize();   // world-up at bind, in head space
       });
     }
-    return { real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, pose: newPose(), tmpA: newPose(), tmpB: newPose(), hop: 0 };
+    return { real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
   }
 
   function strokeClipName(kind, side, over) {
@@ -1587,7 +1552,6 @@ export function createScene(canvas, opts = {}) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false }));
     sp.visible = false; scene.add(sp); trail.push(sp);
   }
-  const cFire1 = new THREE.Color(0xffd23f), cFire2 = new THREE.Color(0xff2d8a), cTmp = new THREE.Color();
   // FUEGO flame: two camera-facing tapered ribbons following the ball (a wide flame and a hot core), colour-graded
   // white-hot → amber → ember red → gone, gently flickering. Restrained intensity: only the core touches the bloom.
   const FR = 26;

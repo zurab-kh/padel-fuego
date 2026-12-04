@@ -2,7 +2,7 @@
 // (where it would land, how long it flies) and scored against where the opponents actually stand —
 // how far they must run, whether a net player can cut it off, whether it pulls them out of position — minus the
 // risk of the stroke. Better players pick the best option almost always; weaker ones choose more loosely.
-import { makeShot, C, teamSign } from './physics.js';
+import { makeShot, C } from './physics.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // how often each stroke goes wrong at a given pace (rough, from the shot audit); scaled by the risk appetite
@@ -11,7 +11,7 @@ const RISK = { drive: [0.02, 0.1], volley: [0.03, 0.12], slice: [0.02, 0.08], ba
 // ctx: { ball:[x,y,z], team, bounces, overhead, glass, opps:[{x,z}], skill (0 easy … 2 pro), fuego, maxPower, rnd }
 export function chooseShot(ctx) {
   const { ball, team, opps, skill = 1, rnd = Math.random } = ctx;
-  const ts = teamSign(team), bz = Math.abs(ball[2]), by = ball[1];
+  const bz = Math.abs(ball[2]), by = ball[1];
   const oppAtNet = opps.filter((o) => Math.abs(o.z) < 5.2), oppDeep = opps.filter((o) => Math.abs(o.z) > 7.2);
   const nearNet = bz < 4.8, volleyBall = ctx.bounces === 0 && nearNet;
   const cand = [];

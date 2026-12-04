@@ -19,6 +19,7 @@ let cur = null;          // the open tournament
 let tab = 'table';
 let pollT = 0, listT = 0;
 let editing = '';        // 'r:m' of the match whose score the owner is typing
+let draft = null;        // what they have typed so far, kept when a poll redraws the table
 
 export function initTours(c) {
   ctx = c;
@@ -283,14 +284,17 @@ function matchRow(t, r, mi, M, me) {
     if (editing === key) {
       const ia = el('input', 'name-input'), ib = el('input', 'name-input');
       for (const i of [ia, ib]) { i.type = 'number'; i.inputMode = 'numeric'; i.min = 0; i.max = t.pts; }
-      ia.value = done ? M.sa : ''; ib.value = done ? M.sb : '';
-      ia.addEventListener('input', () => { if (ia.value !== '' && ib.value === '') ib.value = Math.max(0, t.pts - (+ia.value || 0)); });
+      const keep = draft && draft.key === key ? draft : null;
+      ia.value = keep ? keep.a : done ? M.sa : ''; ib.value = keep ? keep.b : done ? M.sb : '';
+      const save = () => { draft = { key, a: ia.value, b: ib.value }; };
+      ia.addEventListener('input', () => { if (ia.value !== '' && ib.value === '') ib.value = Math.max(0, t.pts - (+ia.value || 0)); save(); });
+      ib.addEventListener('input', save);
       const ok = el('button', '', 'Сохранить');
-      ok.addEventListener('click', async () => { const r2 = await act('result', { r, m: mi, a: +ia.value || 0, b: +ib.value || 0 }); if (!r2.err) { editing = ''; render(); } });
-      const no = el('button', 'mini warn', 'Отмена'); no.addEventListener('click', () => { editing = ''; renderBody(); });
+      ok.addEventListener('click', async () => { const r2 = await act('result', { r, m: mi, a: +ia.value || 0, b: +ib.value || 0 }); if (!r2.err) { editing = ''; draft = null; render(); } });
+      const no = el('button', 'mini warn', 'Отмена'); no.addEventListener('click', () => { editing = ''; draft = null; renderBody(); });
       ed.append(ia, el('span', '', ':'), ib, ok, no);
     } else {
-      const e1 = el('button', 'mini', done ? 'Исправить' : 'Ввести счёт'); e1.addEventListener('click', () => { editing = key; renderBody(); });
+      const e1 = el('button', 'mini', done ? 'Исправить' : 'Ввести счёт'); e1.addEventListener('click', () => { editing = key; draft = null; renderBody(); });
       ed.append(e1);
       if (!done && t.st === 'live') { const e2 = el('button', 'mini gold', 'Сыграть ботами'); e2.addEventListener('click', () => act('sim', { r, m: mi })); ed.append(e2); }
     }
@@ -323,5 +327,3 @@ function renderAdmin() {
 }
 
 // After a tournament match: back to its page with fresh data
-export function backToTour(id) { openTour(id); }
-export function currentTour() { return cur; }

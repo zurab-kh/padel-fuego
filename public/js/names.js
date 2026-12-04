@@ -15,7 +15,6 @@
   // Latin letters that look like Cyrillic ones (and digits used as letters): «Зурaб» with a Latin «a» or
   // «3ураб» with a three must not count as a different name from «Зураб».
   const TO_CYR = { a: 'а', b: 'в', c: 'с', e: 'е', h: 'н', k: 'к', m: 'м', o: 'о', p: 'р', t: 'т', x: 'х', y: 'у', u: 'и', n: 'п', r: 'г', '3': 'з', '0': 'о', '6': 'б', '4': 'ч' };
-  const CYR_RE = /[а-яё]/;
   // Uniqueness key: case, ё/е, accents, spaces and punctuation are ignored; a name written mostly in Cyrillic
   // has its Latin look-alikes folded into Cyrillic.
   function key(s) {
