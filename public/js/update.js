@@ -360,6 +360,7 @@ function createUpdater() {
     }
     if (!installed) {
       // first visit: let the game load first, then quietly keep a copy for instant, offline starts
+      ls.set('label', typeof m.label === 'string' ? m.label : '');
       gateResolve('none');
       quietInstall(m);
       return;
