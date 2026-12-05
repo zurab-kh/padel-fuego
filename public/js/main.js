@@ -94,7 +94,9 @@ const HEROES = [
 const heroOk = (h) => Number.isInteger(h) && h >= 0 && h < HEROES.length;
 const prog = { xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), hero: heroOk(store.get('hero', 0)) ? store.get('hero', 0) : 0, practiceXp: 0 };
 const myLevel = () => levelOf(prog.xp).level;
-if (racketById(prog.racket).lvl > myLevel()) prog.racket = 'start';
+// a racket opens at its level; the game's owner (signed in with the owner key) has every racket open
+const rkOpen = (r) => account.owner || r.lvl <= myLevel();
+if (!rkOpen(racketById(prog.racket))) prog.racket = 'start';
 const myRacket = () => racketById(prog.racket);
 const myRk = () => myRacket().st;
 function addXP(n) {
@@ -2201,7 +2203,7 @@ function pips(v) {
 }
 function renderLocker() {
   const L = levelOf(prog.xp);
-  $('lkLvl').textContent = 'Уровень ' + L.level;
+  $('lkLvl').textContent = 'Уровень ' + L.level + (account.owner ? ' · владелец' : '');
   $('lkXp').textContent = L.into + ' / ' + L.need + ' XP';
   $('lkFill').style.width = (100 * L.into / L.need).toFixed(1) + '%';
   const hg = $('heroGrid'); hg.textContent = '';
@@ -2218,7 +2220,7 @@ function renderLocker() {
   });
   const grid = $('rkGrid'); grid.textContent = '';
   for (const r of RACKETS) {
-    const locked = r.lvl > L.level, on = r.id === prog.racket;
+    const locked = !rkOpen(r), on = r.id === prog.racket;
     const card = document.createElement('div'); card.className = 'rk-card glass' + (on ? ' on' : '') + (locked ? ' lock' : '');
     const cv = document.createElement('canvas'); card.appendChild(cv);
     const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = r.name; card.appendChild(nm);
