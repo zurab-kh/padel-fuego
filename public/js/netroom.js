@@ -47,7 +47,11 @@ export function createRoomClient(url) {
   const raw = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
   function sendPres(s, urgent) {
     if (urgent) { clearTimeout(s.timer); s.timer = 0; if (s.ok) raw({ t: 'pres', room: s.name, p: s.mine }); return; }
-    if (s.timer) return; s.timer = setTimeout(() => { s.timer = 0; if (s.ok) raw({ t: 'pres', room: s.name, p: s.mine }); }, 16);
+    if (s.timer) return;
+    // a choked uplink (weak mobile data, a VPN): presence is state, so rather than queue stale frames behind each
+    // other (every one adding delay) wait until the socket drains and send only the newest
+    const busy = ws && ws.bufferedAmount > 6000;
+    s.timer = setTimeout(() => { s.timer = 0; if (!s.ok) return; if (ws && ws.bufferedAmount > 6000) return sendPres(s); raw({ t: 'pres', room: s.name, p: s.mine }); }, busy ? 40 : 16);
   }
   function connect() {
     ws = new WebSocket(url);

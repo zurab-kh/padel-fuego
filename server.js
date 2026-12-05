@@ -176,9 +176,32 @@ function broadcast(room, msg, except) {
   const s = JSON.stringify(msg);
   for (const [id, ws] of m) if (id !== except) out(ws, s);
 }
+// presence to a peer whose downlink is choked: each frame is the sender's full state, so instead of queueing seconds of
+// stale frames (each one adding delay) keep only the newest per sender and send it once the socket drains
+const CHOKE = 32 * 1024;
+function broadcastPres(room, msg, except) {
+  const m = rooms.get(room); if (!m) return;
+  const s = JSON.stringify(msg), key = room + '|' + except;
+  for (const [id, ws] of m) {
+    if (id === except) continue;
+    if (ws.bufferedAmount > CHOKE || (ws.pend && ws.pend.size)) { (ws.pend || (ws.pend = new Map())).set(key, s); flushLater(ws); }
+    else out(ws, s);
+  }
+}
+function flushLater(ws) {
+  if (ws.pendT) return;
+  ws.pendT = setTimeout(() => {
+    ws.pendT = 0;
+    if (ws.readyState !== 1 || !ws.pend) { ws.pend = null; return; }
+    if (ws.bufferedAmount > CHOKE) return flushLater(ws);
+    for (const s of ws.pend.values()) out(ws, s);
+    ws.pend.clear();
+  }, 50);
+}
 function leave(ws, room) {
   const m = rooms.get(room); if (!m || !m.has(ws.peer)) return;
   m.delete(ws.peer); ws.rooms.delete(room);
+  for (const o of m.values()) if (o.pend) o.pend.delete(room + '|' + ws.peer);   // no stale frame after its 'left'
   if (!m.size) rooms.delete(room);
   broadcast(room, { t: 'left', room, peer: ws.peer });
 }
@@ -240,7 +263,7 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'pres') {
       if (!ws.rooms.has(room) || typeof msg.p !== 'object' || msg.p === null) return;
       ws.rooms.set(room, msg.p);
-      broadcast(room, { t: 'pres', room, peer: ws.peer, p: msg.p, ts: Date.now(), u: ws.uid || undefined }, ws.peer);
+      broadcastPres(room, { t: 'pres', room, peer: ws.peer, p: msg.p, ts: Date.now(), u: ws.uid || undefined }, ws.peer);
     } else if (msg.t === 'leave') leave(ws, room);
   });
   ws.on('close', () => {
