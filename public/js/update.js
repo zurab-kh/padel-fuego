@@ -47,6 +47,7 @@ const ui = {
     const items = [];
     for (const e of entries) for (const k of ['added', 'improved', 'fixed']) for (const it of (Array.isArray(e[k]) ? e[k] : [])) items.push([k, String(it)]);
     const ul = $('updNotes'); ul.textContent = '';
+    this.items = items.slice(0, 5).map(([k, txt]) => [k, txt.slice(0, 400)]);
     items.slice(0, 5).forEach(([k, txt], i) => {
       const li = document.createElement('li'); li.className = 'n-' + k; li.textContent = txt;
       li.style.animationDelay = (0.55 + i * 0.22) + 's';
@@ -83,22 +84,26 @@ const ui = {
     $('updTitle').textContent = 'Готово';
     $('updSub').textContent = 'Запускаем новую версию';
     await wait(reduced() ? 150 : 900);
-    if (reloading) { $('updSub').textContent = 'Запускаем игру…'; return; }
+    if (reloading) return;   // the next page opens on this same screen, word for word
     el.classList.add('out');
     await wait(reduced() ? 50 : 520);
   },
   // the new version just loaded: the same screen, already done, stays until the game itself is ready
   carry: false,
-  continueDone(entries) {
+  continueDone() {
     const el = $('upd'); if (!el) return;
     this.carry = true;
+    const pre = el.classList.contains('still');   // index.html already put it up before the first paint
     el.classList.remove('hidden', 'out');
     el.classList.add('in', 'done', 'still');
-    $('updKicker').textContent = 'Новая версия';
-    $('updTitle').textContent = 'Готово';
-    $('updSub').textContent = 'Запускаем игру…';
+    if (!pre) { $('updKicker').textContent = 'Новая версия'; $('updTitle').textContent = 'Готово'; $('updSub').textContent = 'Запускаем новую версию'; }
     this.shown = this.target = 1; this.paint(1);
-    if (entries) { this.notes(entries); $('updTitle').textContent = 'Готово'; }
+  },
+  // the notes came late (no snapshot from the previous page): they rise in instead of popping
+  lateNotes(entries) {
+    if (!this.carry || $('updNotes').children.length || !entries.length) return;
+    $('updNotes').classList.add('late');
+    this.notes(entries); $('updTitle').textContent = 'Готово';
   },
   async release() {
     if (!this.carry) return;
@@ -107,6 +112,9 @@ const ui = {
     el.classList.add('out');
     await wait(reduced() ? 50 : 520);
     el.classList.add('hidden'); el.classList.remove('still', 'done', 'out', 'in');
+    $('updNotes').classList.remove('late');
+    document.documentElement.classList.remove('pf-carry');
+    ls.set('updSnap', '');
   },
   async fail() {
     const el = $('upd'); if (!el || el.classList.contains('hidden')) return;
@@ -145,8 +153,8 @@ function createUpdater() {
       return m;
     } finally { clearTimeout(tm); }
   }
-  async function changelog() {
-    try { const r = await fetch('/changelog.json?pfu=' + Date.now(), { cache: 'no-store' }); const j = await r.json(); return Array.isArray(j) ? j : []; } catch (e) { return []; }
+  async function changelog(local) {
+    try { const r = await fetch(local ? '/changelog.json' : '/changelog.json?pfu=' + Date.now(), { cache: local ? 'default' : 'no-store' }); const j = await r.json(); return Array.isArray(j) ? j : []; } catch (e) { return []; }
   }
   // releases newer than the last one the player has seen
   function unseen(list) {
@@ -244,8 +252,11 @@ function createUpdater() {
 
   async function runUpdate(m) {
     updating = true;
+    // the notes are fetched first (briefly), so the screen comes up whole instead of the card jumping when they land
+    const cl = changelog();
+    const early = await Promise.race([cl, wait(900).then(() => null)]);
     ui.open();
-    changelog().then((list) => ui.notes(unseen(list)));
+    if (early) ui.notes(unseen(early)); else cl.then((list) => ui.notes(unseen(list)));
     // a stalled network never traps the player: give up only when nothing has arrived for 25 s (a slow phone
     // connection that keeps moving is let finish, however long the download takes)
     let gaveUp = false;
@@ -260,6 +271,8 @@ function createUpdater() {
       ls.set('whatsnew', '1');
       if (gaveUp) { if (!busy()) location.reload(); return; }   // installed after all: now, or on the next start
       await ui.finish(true);
+      // what the next page opens with, from its first frame: this very screen, done
+      ls.set('updSnap', JSON.stringify({ k: $('updKicker').textContent, n: ui.items || [] }));
       location.reload();
     } catch (e) {
       clearInterval(safety);
@@ -322,8 +335,8 @@ function createUpdater() {
     if (ls.get('whatsnew') === '1') {
       ls.set('whatsnew', '0'); justUpdated = true;
       // straight after an update: no plain loading screen — the update screen stays (done) until the game is ready
-      ui.continueDone(null);
-      changelog().then((list) => { if (ui.carry) { ui.notes(unseen(list)); $('updTitle').textContent = 'Готово'; } }).catch(() => {});
+      ui.continueDone();
+      if (!$('updNotes').children.length) changelog(true).then((list) => ui.lateNotes(unseen(list))).catch(() => {});
       setTimeout(() => ui.release(), 45000);   // never longer than this, whatever happens to the game's loading
     }
     let m;
