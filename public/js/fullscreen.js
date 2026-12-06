@@ -2,8 +2,10 @@
 //
 //  • Android (Chrome, Samsung Internet, Firefox, Edge…) and iPad: the Fullscreen API. Browsers allow it only from a
 //    tap, so it is requested when a match starts and on the first tap after the phone is turned sideways.
-//  • iPhone Safari has no Fullscreen API for pages. Its bars collapse when the page is scrolled, so in landscape the
-//    page becomes scrollable and a hint asks for one swipe up; once the bars are gone the hint disappears.
+//  • iPhone Safari has no Fullscreen API for pages. Its bars collapse when the page is scrolled, so during a match in
+//    landscape the page becomes scrollable and a hint asks for one swipe up; once the bars are gone the hint disappears.
+//    Only during play: under a scrolled page iOS hit-tests the fixed, scrollable menu screens at the wrong place, so
+//    buttons in landscape menus (Создать комнату, Реванш…) would sometimes ignore a tap.
 //    Adding the game to the home screen gives a true full screen, and the hint says how.
 const doc = document, root = doc.documentElement;
 const mm = (q) => window.matchMedia && matchMedia(q).matches;
@@ -14,7 +16,7 @@ const isFS = () => !!(doc.fullscreenElement || doc.webkitFullscreenElement);
 const land = () => innerWidth > innerHeight;
 const touchDevice = () => mm('(pointer: coarse)');
 
-let armed = false, userExited = false, hint = null, dismissed = false;
+let armed = false, userExited = false, hint = null, dismissed = false, playing = false;
 
 export function requestFullscreen() {
   if (standalone() || !canFS() || isFS()) return Promise.resolve(false);
@@ -57,12 +59,21 @@ function makeHint() {
 }
 function update() {
   if (!isIOS || canFS() || standalone()) return;
-  const need = land() && barsVisible();
-  // the page can scroll (that is what collapses the bars) only in landscape on iPhone Safari
-  root.classList.toggle('ios-scroll', land());
+  const need = playing && land() && barsVisible();
+  // the page can scroll (that is what collapses the bars) only in a match, in landscape, on iPhone Safari
+  root.classList.toggle('ios-scroll', playing && land());
+  if (!playing && hint && !hint.classList.contains('manual')) hint.classList.remove('on');
   const show = need && !dismissed;
   if (show && !hint) hint = makeHint();
   if (hint) hint.classList.toggle('on', show);
+}
+// the court is on screen (a match, or its pause menu): only then may the page scroll to hide Safari's bars
+export function setPlaying(on) {
+  on = !!on;
+  if (on === playing) return;
+  playing = on;
+  if (!on && root.classList.contains('ios-scroll')) { root.classList.remove('ios-scroll'); try { scrollTo(0, 0); } catch (e) { /* ignore */ } }
+  update();
 }
 // the hint, opened on purpose (settings button)
 export function showFullscreenHelp() {

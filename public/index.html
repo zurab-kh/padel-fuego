@@ -63,6 +63,7 @@ input{font:inherit}
 .name-field:focus-within svg.i{color:var(--cyan)}
 .seg{display:flex;background:rgba(14,21,48,.85);border-radius:12px;padding:4px;gap:4px}
 .seg button{flex:1;min-height:44px;padding:9px 4px;border-radius:8px;color:var(--muted);font-weight:700;font-size:14px;letter-spacing:.03em;transition-property:transform,background-color,color,box-shadow}
+.seg button{position:relative}.seg button::after{content:"";position:absolute;inset:-4px -2px}
 .seg button.on{background:rgba(34,211,255,.16);color:var(--cyan);box-shadow:inset 0 0 0 1px rgba(34,211,255,.38),0 2px 10px rgba(34,211,255,.12)}
 .seg.small button{font-size:12px;padding:7px 4px;min-height:44px;white-space:nowrap}
 .seg .seg-lbl{flex:none;align-self:center;padding:0 6px 0 8px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -271,7 +272,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #hud{contain:layout style}
 /* Browser full screen: iPhone Safari collapses its bars when the page scrolls, so in landscape the page may scroll
    (everything on screen is position:fixed and does not move); a hint asks for the swipe */
-html.ios-scroll,html.ios-scroll body{overflow-y:auto;height:auto;touch-action:pan-y}
+html.ios-scroll,html.ios-scroll body{overflow-x:hidden;overflow-y:auto;height:auto;touch-action:pan-y}
 html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120px)}
 .screen{overscroll-behavior:contain}
 #fsHint{position:fixed;inset:0;z-index:95;overflow-y:auto;display:none;align-items:flex-start;justify-content:center;padding:calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px) calc(var(--sal) + 16px);background:rgba(4,6,15,.78);touch-action:pan-y}
@@ -421,6 +422,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .seatpos .nm{max-width:100%;padding:3px 9px;border-radius:99px;background:rgba(7,11,26,.72);font-weight:700;font-size:13px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .seatpos .nm.muted{color:#c3cde8;font-weight:500}
 .seatpos .sitb{pointer-events:auto;min-height:40px;padding:5px 14px;border-radius:99px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#fff;background:color-mix(in srgb,var(--tc) 55%,rgba(7,11,26,.6));box-shadow:inset 0 0 0 1px var(--tc)}
+.seatpos .sitb{position:relative}.seatpos .sitb::after{content:"";position:absolute;inset:-8px -10px}
 .seatpos .wait{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#dce6ff;opacity:.85}
 .lfoot{display:flex;flex-direction:column;gap:12px}
 @media (prefers-reduced-motion: reduce){.tok.me{animation:none}}

@@ -26,11 +26,14 @@ export const fit = { k: 1, hk: 1, lay: 'port', form: 'phone' };
 let layoutKey = '', layoutAt = -1e9, downAt = -1e9;
 function classify() {
   const w = innerWidth, h = innerHeight, ins = insets();
-  const key = String(w);   // width only: a rotation or window resize; the on-screen keyboard changes just the height
-  if (layoutKey && key !== layoutKey) { layoutAt = performance.now(); window.dispatchEvent(new Event('pf-relayout')); }
-  layoutKey = key;
   const uw = Math.max(1, w - ins.l - ins.r), uh = Math.max(1, h - ins.t - ins.b);
   const land = w > h * 1.12;
+  // only a real turn of the phone counts (portrait ↔ landscape). iOS reports late or in-between sizes for a while
+  // after a rotation and while Safari's bars move; treating every width change as a new layout swallowed taps on
+  // buttons in landscape. The on-screen keyboard changes only the height and never counts.
+  const key = land ? 'land' : 'port';
+  if (layoutKey && key !== layoutKey) { layoutAt = performance.now(); window.dispatchEvent(new Event('pf-relayout')); }
+  layoutKey = key;
   const short = Math.min(w, h);
   const form = short < 520 ? 'phone' : (matchMedia('(pointer: fine)').matches && short >= 700 ? 'desk' : 'tablet');
   // reference layouts: a 400×820 phone in portrait, an 860×400 phone in landscape
@@ -97,7 +100,7 @@ function guardInput() {
   addEventListener('pointerdown', () => { downAt = performance.now(); }, { capture: true });
   addEventListener('click', (e) => {
     const now = performance.now();
-    if (downAt < layoutAt || now - layoutAt < 450) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (downAt < layoutAt || now - layoutAt < 300) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, { capture: true });
   // no pinch / double-tap zoom anywhere in the game (iOS ignores the viewport tag and touch-action for pinch)
   const stop = (e) => e.preventDefault();

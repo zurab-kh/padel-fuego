@@ -7,7 +7,7 @@ import { updater } from './update.js';
 import { RACKETS, racketById, levelOf, matchXP, STAT_NAMES, paintRacketCard } from './rackets.js';
 import { account } from './account.js';
 import { initTours, openTour } from './tours.js';
-import { initFullscreen, wantFullscreen, requestFullscreen, exitFullscreen, fullscreenState, showFullscreenHelp } from './fullscreen.js';
+import { initFullscreen, wantFullscreen, requestFullscreen, exitFullscreen, fullscreenState, showFullscreenHelp, setPlaying } from './fullscreen.js';
 const PFNames = account.N;
 
 const $ = (id) => document.getElementById(id);
@@ -1223,7 +1223,11 @@ function initRoom() {
       for (const p of ch.peers) if (p.sameTab) Net.myPeer = p.peer;
       renderRoomList();
     }, () => setOnlineAvail(false));
-    room.onConnection((c) => { $('onlineSub').textContent = c ? 'Подключено' : 'Подключение…'; if (c) autoJoin(); });
+    room.onConnection((c) => {
+      // back after a long outage that switched online off: «Создать комнату» and «Войти» work again
+      if (c && !Net.available) setOnlineAvail(true);
+      $('onlineSub').textContent = c ? 'Подключено' : 'Подключение…'; if (c) autoJoin();
+    });
   }).catch(() => setOnlineAvail(false));
 }
 
@@ -1325,10 +1329,13 @@ function setupInvites() {
 }
 function inviteLink() { return location.origin + location.pathname + '?room=' + Net.code; }
 
+let onlineNoteHtml = '';
 function setOnlineAvail(ok) {
   Net.available = ok;
   $('createRoom').disabled = !ok; $('joinBtn').disabled = !ok;
+  if (ok && onlineNoteHtml) { $('onlineNote').innerHTML = onlineNoteHtml; onlineNoteHtml = ''; $('onlineSub').textContent = 'Подключено'; }   // our own static markup, kept from before
   if (!ok) {
+    if (!onlineNoteHtml) onlineNoteHtml = $('onlineNote').innerHTML;
     $('onlineSub').textContent = 'Недоступно здесь';
     $('onlineNote').innerHTML = '';
     const n = $('onlineNote');
@@ -1793,6 +1800,7 @@ function show(id) {
   const game = id === null || id === 'pause' || (id === 'settings' && inGame);
   $('hud').classList.toggle('hidden', !inGame);
   $('touch').classList.toggle('hidden', !inGame || id !== null);
+  setPlaying(inGame && (id === null || id === 'pause'));
   sound.setMode(inGame && (id === null || id === 'pause' || id === 'settings') ? 'game' : 'menu');
   if (id === 'settings') $('adminLink').classList.toggle('hidden', !account.owner || !account.hasServer);   // the owner's back office
   if (id === 'online') { renderRoomList(); if (!roomBusy && !Net.game) setStatus('online', ''); }
@@ -2459,6 +2467,9 @@ function setupInput() {
   resize(); addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 300));
   const sw = {};
   let trail = [];
+  // iPhone Safari: a drag on the court must never scroll the page (that brings Safari's bars back and cancels the
+  // finger, so the stick or the swipe would die mid-move); pointer events alone cannot stop iOS from scrolling
+  touch.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   touch.addEventListener('pointerdown', (e) => {
     sound.unlock();
     e.preventDefault();
