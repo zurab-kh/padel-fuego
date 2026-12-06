@@ -163,6 +163,7 @@ setInterval(() => { const n = [...wss.clients].filter((w) => w.readyState === 1 
 // Test-only network simulation (NETSIM_DELAY_MS / NETSIM_JITTER_MS): delays every frame the server sends,
 // keeping per-socket order, so a slow or VPN'd connection can be reproduced locally. Off in production.
 const SIM_D = +process.env.NETSIM_DELAY_MS || 0, SIM_J = +process.env.NETSIM_JITTER_MS || 0;
+const SIM_U = +process.env.NETSIM_UP_MS || 0, SIM_UJ = +process.env.NETSIM_UP_JITTER_MS || 0;
 function out(ws, data) {
   if (ws.readyState !== 1) return;
   if (!SIM_D && !SIM_J) return ws.send(data);
@@ -216,7 +217,14 @@ wss.on('connection', (ws) => {
   live.set(ws.key, ws);
   send(ws, { t: 'hello', peer: ws.peer, key: ws.key });
   let budget = 60, last = Date.now();
-  ws.on('message', (raw) => {
+  // test-only uplink delay (NETSIM_UP_MS / NETSIM_UP_JITTER_MS): incoming frames are handled late, in order
+  if (SIM_U || SIM_UJ) {
+    ws.on('message', (raw) => {
+      const at = Math.max(ws.simInLast || 0, Date.now() + SIM_U + Math.random() * SIM_UJ); ws.simInLast = at;
+      setTimeout(() => ws.emit('simmsg', raw), at - Date.now());
+    });
+  }
+  ws.on(SIM_U || SIM_UJ ? 'simmsg' : 'message', (raw) => {
     // simple rate limit: ~60 msgs/s sustained
     const now = Date.now(); budget = Math.min(120, budget + (now - last) * 0.06); last = now;
     if (budget < 1) return; budget -= 1;

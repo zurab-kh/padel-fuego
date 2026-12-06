@@ -982,7 +982,22 @@ function updatePlayers(dt, now, poseDt) {
     if (isHost && s.k === 'bot') { botThink(i, dt, now); const ox = p.x, oz = p.z; p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, slotTeam(i), ox, oz); }
     else {
       const ox = p.x, oz = p.z;
-      if (online && sampleRemote(p, now - Net.delay, _rs)) { p.x = _rs[0]; p.z = _rs[1]; }
+      // each remote player is drawn just far enough in the past that their next snapshot is already here
+      if (online) { const want = clamp(Math.max(Net.delay, (p.ageHi || 0) - 0.02), 0.08, 0.45); p.dly = p.dly == null ? want : p.dly + (want - p.dly) * damp(1.2, dt); }
+      if (online && sampleRemote(p, (p.lastRt = now - (p.dly || Net.delay)), _rs)) {
+        // the offset left by curve changes (see pushSample) settles like a critically damped spring (~0.1 s), so
+        // position and speed stay continuous; a reset across the court snaps
+        const jd = Math.hypot(_rs[0] - (p.ltx ?? _rs[0]), _rs[1] - (p.ltz ?? _rs[1]));
+        if (jd > 2.5) { p.rx = p.rz = p.rvx = p.rvz = 0; }
+        const w = 16, h = Math.min(dt, 1 / 60);
+        for (let n = Math.max(1, Math.ceil(dt / h)), q = 0; q < n; q++) {
+          const st = dt / n;
+          p.rvx = (p.rvx || 0) + (-w * w * (p.rx || 0) - 2 * w * (p.rvx || 0)) * st; p.rx = (p.rx || 0) + p.rvx * st;
+          p.rvz = (p.rvz || 0) + (-w * w * (p.rz || 0) - 2 * w * (p.rvz || 0)) * st; p.rz = (p.rz || 0) + p.rvz * st;
+        }
+        p.ltx = _rs[0]; p.ltz = _rs[1];
+        p.x = _rs[0] + p.rx; p.z = _rs[1] + p.rz;
+      }
       else { const k = damp(14, dt); p.x += (p.tx - p.x) * k; p.z += (p.tz - p.z) * k; }
       const kv = damp(12, dt);
       p.vx += ((p.x - ox) / Math.max(dt, 1e-3) - p.vx) * kv; p.vz += ((p.z - oz) / Math.max(dt, 1e-3) - p.vz) * kv;
@@ -1102,7 +1117,7 @@ function updateBallDebt(dt, now) {
   if (!online || !traj || !G || G.phase !== 'rally') { ballDebt = Math.max(0, ballDebt - dt * 1.2); return; }
   const td = now - ballDebt;
   // whose reply is remote? On the host: other humans. On a client: everyone but me (the host runs the bots).
-  let rate = 0;
+  let rate = 0, need = 0;
   // the ball is mine to play: show it in true time, so what I see is what my swing is judged against
   if (mySlot >= 0 && slotTeam(mySlot) !== traj.shot.team && designated(slotTeam(mySlot), td) === mySlot) { ballDebt = Math.max(0, ballDebt - dt * 0.7); return; }
   for (let i = 0; i < players.length; i++) {
@@ -1111,12 +1126,14 @@ function updateBallDebt(dt, now) {
     const ii = idxAt(traj, td);
     if (!traj.LIVE[ii]) continue;
     rate = Math.max(rate, 0.18);                                  // incoming to them: the ball runs at ~82 % speed
+    need = Math.max(need, players[i].dly || 0);                   // they are drawn this far in the past
     const ci = contactInfo(i, td);
     if (ci && ci.d < 1.7) { rate = Math.max(rate, ci.d < 1.0 ? 0.9 : 0.6); }   // at their racket: slow right down
   }
   // a remote hit reaches us about one round trip after contact (their uplink + our downlink)
   const rtt = Net.room && Net.room.rttMin ? Net.room.rttMin() / 1000 : 0.1;
-  const cap = clamp(rtt + 0.03 + Math.min(0.04, Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.03, 0.35);
+  // the ball should meet their racket where they are drawn: hold it back as far as they are drawn in the past
+  const cap = need > 0 ? clamp(need, 0.03, 0.45) : clamp(rtt + 0.03 + Math.min(0.04, Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.03, 0.35);
   if (rate > 0 && ballDebt < cap) ballDebt = Math.min(cap, ballDebt + dt * rate);
   else if (rate === 0) ballDebt = Math.max(0, ballDebt - dt * 0.7);
 }
@@ -1584,15 +1601,42 @@ function pushSample(p, t, x, z) {
   const pn = performance.now(), stalled = pn - (window.__pfLastFrame || pn) > (window.__pfHitchMs || 90) || pn - (window.__pfStallAt || -1e9) < 250;
   if (p.lastArr && !stalled) { const ia = nowS - p.lastArr; Net.jit = Net.jit * 0.92 + Math.min(0.12, Math.abs(ia - 0.05)) * 0.08; }
   p.lastArr = nowS;
+  // how old this player's snapshots are when they reach us (their uplink + our downlink, on the shared clock):
+  // the cushion must cover the slow ones, or the buffer runs dry and the player is guessed, then snapped back
+  if (netClock() && !stalled) {
+    const age = clamp(hostNow() - t, 0, 1);
+    p.ageHi = p.ageHi == null ? age : p.ageHi + (age - p.ageHi) * (age > p.ageHi ? 0.25 : 0.012);
+  }
+  // the new snapshot changes the curve near the point being drawn (a guess past the last snapshot, or the last
+  // segment's end tangent): measure the step in position and speed it makes there and keep it as an offset that
+  // eases out, so the drawn player never jumps or changes pace in a single frame
+  const rt = p.lastRt, has = rt != null && b.length && sampleRemote(p, rt, _ra) && sampleRemote(p, rt - 0.02, _rb);
   b.push({ t, x, z }); if (b.length > 40) b.shift();
+  if (has && sampleRemote(p, rt, _rc) && sampleRemote(p, rt - 0.02, _rd)) {
+    const dx = _ra[0] - _rc[0], dz = _ra[1] - _rc[1];
+    if (dx * dx + dz * dz < 2.25) {
+      p.rx = (p.rx || 0) + dx; p.rz = (p.rz || 0) + dz;
+      p.rvx = clamp((p.rvx || 0) + ((_ra[0] - _rb[0]) - (_rc[0] - _rd[0])) / 0.02, -8, 8); p.rvz = clamp((p.rvz || 0) + ((_ra[1] - _rb[1]) - (_rc[1] - _rd[1])) / 0.02, -8, 8);
+    }
+  }
 }
+const _ra = [0, 0], _rb = [0, 0], _rc = [0, 0], _rd = [0, 0];
 function sampleRemote(p, rt, out) {
   const b = p.nb; if (!b || !b.length) return false;
   if (rt <= b[0].t) { out[0] = b[0].x; out[1] = b[0].z; return true; }
   for (let i = b.length - 1; i >= 0; i--) {
     if (b[i].t > rt) continue;
     const a = b[i], c = b[i + 1];
-    if (c) { const k = (rt - a.t) / Math.max(1e-4, c.t - a.t); out[0] = a.x + (c.x - a.x) * k; out[1] = a.z + (c.z - a.z) * k; return true; }
+    if (c) {
+      // a smooth curve through the snapshots (cubic Hermite, tangents from the neighbours): straight segments
+      // would change the player's speed abruptly at every snapshot, a visible stutter 20 times a second
+      const h = Math.max(1e-4, c.t - a.t), k = (rt - a.t) / h, pr = b[i - 1], nx = b[i + 2];
+      const max = pr ? (c.x - pr.x) / (c.t - pr.t) * h : c.x - a.x, maz = pr ? (c.z - pr.z) / (c.t - pr.t) * h : c.z - a.z;
+      const mcx = nx ? (nx.x - a.x) / (nx.t - a.t) * h : c.x - a.x, mcz = nx ? (nx.z - a.z) / (nx.t - a.t) * h : c.z - a.z;
+      const k2 = k * k, k3 = k2 * k, h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+      out[0] = h00 * a.x + h10 * max + h01 * c.x + h11 * mcx; out[1] = h00 * a.z + h10 * maz + h01 * c.z + h11 * mcz;
+      return true;
+    }
     // ran out of snapshots (loss / a late packet): coast on the last velocity for a moment, easing off
     const pr = b[i - 1], dt = Math.min(0.25, rt - a.t), ease = dt * (1 - dt / 0.5);
     if (pr && a.t > pr.t) { out[0] = a.x + ((a.x - pr.x) / (a.t - pr.t)) * ease; out[1] = a.z + ((a.z - pr.z) / (a.t - pr.t)) * ease; }
