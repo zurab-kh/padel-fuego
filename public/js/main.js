@@ -1910,7 +1910,7 @@ function renderLobby() {
   lastLobbyRender = key;
   const T = G.tour;
   $('lobbyCode').textContent = T ? 'ТУРНИР' : Net.code || '----';
-  // the court: team 1 on the far half, team 2 on the near half; in landscape the court lies sideways
+  // the court: team 1 on the far half, team 2 on the near half, the same in portrait and landscape
   const court = $('teams'); court.textContent = '';
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   court.append(mk('i', 'ln s1'), mk('i', 'ln s2'), mk('i', 'ln c'), mk('i', 'net'), mk('div', 'tlab t0', TEAM_NAMES[0]), mk('div', 'tlab t1', TEAM_NAMES[1]));
