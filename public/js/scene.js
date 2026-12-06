@@ -1183,7 +1183,13 @@ export function createScene(canvas, opts = {}) {
     }
     pm.strokeW = Math.min(1, wsum);
     target *= 1 - pm.strokeW;
-    let d = target - pm.yaw; pm.yaw += d * damp(9, dt);
+    // critically damped spring, not a first-order chase: a target that steps (prep side flips, a swing starting)
+    // changes the turn's acceleration, never its speed, so the shoulders and the racket arm don't jerk
+    {
+      const W = 13, h = Math.min(dt, 0.05);
+      pm.yawV = (pm.yawV || 0) + (W * W * (target - pm.yaw) - 2 * W * (pm.yawV || 0)) * h;
+      pm.yaw += pm.yawV * h;
+    }
     pm.g.position.set(st.x, 0, st.z);
     // lean into acceleration (start, stop, cut) from the ankles; eased off while striking
     if (dt > 1e-4) {
@@ -1275,7 +1281,14 @@ export function createScene(canvas, opts = {}) {
       if (!a && w < 0.001) continue;
       if (!a) { a = pm.strokeActs[n] = pm.mixer.clipAction(rtClip(pm.hero, assets.strokes[n].clip)); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
       a.timeScale = 0; a.enabled = w > 1e-4;
-      if (plan && plan.n === n) pm.stT[n] = plan.t; else if (pm.stT[n] !== undefined) pm.stT[n] += dt;
+      if (plan && plan.n === n) {
+        // a clip already on screen never jumps in time (the prep's arrival estimate and the real swing rarely
+        // agree to the frame: a 0.15 s skip around contact threw the hand ~1 m in one frame) — it plays
+        // between 0.3x and 2.6x speed until it is back on the plan; a clip still fading in just snaps
+        const prev = pm.stT[n];
+        if (prev === undefined || w < 0.08 || dt <= 0 || dt > 0.1) pm.stT[n] = plan.t;
+        else pm.stT[n] = Math.max(prev + dt * 0.3, Math.min(prev + dt * 2.6, plan.t));
+      } else if (pm.stT[n] !== undefined) pm.stT[n] += dt;
       if (pm.stT[n] !== undefined) a.time = Math.min(assets.strokes[n].clip.duration - 0.01, Math.max(0, pm.stT[n]));
       a.setEffectiveWeight(w);
     }
@@ -1392,9 +1405,44 @@ export function createScene(canvas, opts = {}) {
     // face centre lands on the real contact point — mocap swings are recorded at one height and one stance ----
     let contactW = 0;
     {
-      let cw = 0, cx = 0, cy = 0, cz = 0;
-      if (sw && sw.cp && sw.t !== undefined && sw.t < 0.16) { cw = 1 - smooth(0.03, 0.16, sw.t); [cx, cy, cz] = sw.cp; }
-      else if (prep && prep.w > 0 && prep.cp && prep.dt !== undefined && prep.dt < 0.22) { cw = 1 - smooth(0, 0.22, prep.dt); [cx, cy, cz] = prep.cp; }   // reach for where the ball WILL be met, never for the ball still in flight
+      let cw = 0, cx = 0, cy = 0, cz = 0, tau = 0, cp = null;
+      if (sw && sw.cp && sw.t !== undefined && sw.t < 0.3) { cw = 1 - smooth(0.03, 0.3, sw.t); cp = sw.cp; tau = sw.t; }   // let go over the follow-through, not in a blink
+      else if (prep && prep.w > 0 && prep.cp && prep.dt !== undefined && prep.dt < 0.22) { cw = 1 - smooth(0, 0.22, prep.dt); cp = prep.cp; tau = -prep.dt; }   // reach for where the ball WILL be met, never for the ball still in flight
+      // the clip's own racket-face velocity (before any IK this frame), smoothed
+      if (pm.paddle.parent === b.RightHand) {
+        pm.paddle.updateMatrixWorld(true);
+        _face.set(0, FACE_Y, 0); pm.paddle.localToWorld(_face);
+        if (pm.fpx !== undefined && dt > 1e-4 && dt < 0.1) {
+          const k = damp(18, dt), lim = 14;
+          const vx = Math.max(-lim, Math.min(lim, (_face.x - pm.fpx) / dt)), vy = Math.max(-lim, Math.min(lim, (_face.y - pm.fpy) / dt)), vz = Math.max(-lim, Math.min(lim, (_face.z - pm.fpz) / dt));
+          pm.fvx = (pm.fvx || 0) + (vx - (pm.fvx || 0)) * k; pm.fvy = (pm.fvy || 0) + (vy - (pm.fvy || 0)) * k; pm.fvz = (pm.fvz || 0) + (vz - (pm.fvz || 0)) * k;
+        }
+        pm.fpx = _face.x; pm.fpy = _face.y; pm.fpz = _face.z;
+      }
+      if (cp) {
+        // the contact point is smoothed (the bots' intercept estimate is re-solved every frame and wobbles), and a
+        // new one more than half a metre away (a different ball) is taken at once
+        if (tau >= 0 || !pm.cps || Math.hypot(cp[0] - pm.cps[0], cp[1] - pm.cps[1], cp[2] - pm.cps[2]) > 0.5) pm.cps = [cp[0], cp[1], cp[2]];   // the swing's own contact is exact
+        else { const k = damp(14, dt); for (let i = 0; i < 3; i++) pm.cps[i] += (cp[i] - pm.cps[i]) * k; }
+        // a MOVING target that passes through the contact point at the swing's own speed (it was a fixed point:
+        // the racket braked to a stop on the ball and leapt back to the clip on release — a visible hitch)
+        if (tau < 0) {
+          const tc = Math.max(-0.22, tau);
+          cx = pm.cps[0] + (pm.fvx || 0) * tc; cy = pm.cps[1] + (pm.fvy || 0) * tc; cz = pm.cps[2] + (pm.fvz || 0) * tc;
+          pm.cfl = null;
+        } else {
+          // after contact: the clip's own follow-through, shifted by the offset it had at contact (latched on the
+          // swing's first frame) — the racket keeps its recorded path and the offset fades as the pull lets go
+          if (!pm.cfl || tau < pm.cflT) pm.cfl = [pm.cps[0] - _face.x, pm.cps[1] - _face.y, pm.cps[2] - _face.z];
+          pm.cflT = tau;
+          cx = _face.x + pm.cfl[0]; cy = _face.y + pm.cfl[1]; cz = _face.z + pm.cfl[2];
+        }
+      } else pm.cps = null;
+      // the pull itself eases in (a volley prepared with under 0.22 s to go used to start at full strength and
+      // snap the arm in one frame) and lets go a little softer than it arrives
+      pm.cwS = (pm.cwS || 0) + (cw - (pm.cwS || 0)) * damp(cw > (pm.cwS || 0) ? 22 : 30, dt);
+      if (cw < 0.01 && pm.cwS < 0.02) pm.cwS = 0;
+      cw = cp ? pm.cwS : 0;
       contactW = cw;
       if (cw > 0.01 && pm.paddle.parent === b.RightHand) {
         // tip the racket toward the ball (a low ball: the head drops to it), within what the wrist allows
@@ -1410,12 +1458,12 @@ export function createScene(canvas, opts = {}) {
         b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
         b.RightHand.parent.getWorldQuaternion(_qa).invert(); b.RightHand.quaternion.copy(_qa.multiply(_pq)); b.RightHand.updateMatrixWorld(true);
         }
-        for (let it = 0; it < 2; it++) {
+        for (let it = 0; it < 3; it++) {
           pm.paddle.updateMatrixWorld(true);
           _face.set(0, FACE_Y, 0); pm.paddle.localToWorld(_face);
           _cpD.set(cx - _face.x, cy - _face.y, cz - _face.z);
           const m = _cpD.length(); if (m < 0.01) break;
-          if (m > 0.6) _cpD.multiplyScalar(0.6 / m);
+          if (m > 0.8) _cpD.multiplyScalar(0.8 / m);
           b.RightArm.getWorldPosition(_S2); b.RightForeArm.getWorldPosition(_E2); b.RightHand.getWorldPosition(_H2);
           _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
           _H2.add(_cpD);

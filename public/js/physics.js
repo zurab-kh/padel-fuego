@@ -395,7 +395,10 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     (q === 'stretch' ? 0.4 : q === 'perfect' ? -0.15 : 0) + (low ? 0.2 : 0), 0, 1);
 
   // ---- control: the size of the launch errors (radians of elevation; direction and pace scale from it)
-  let ctl = q === 'perfect' ? 0.0025 : q === 'good' ? 0.008 + 0.016 * pw * pw : 0.024 + 0.016 * pw;
+  // a touch shot's error doesn't grow with "power" the way a full swing's does: a dejada or chiquita is still a
+  // caress at full swipe (it was 18% into the net at full power on a good contact)
+  const pwC = kind === 'drop' || kind === 'chiquita' ? Math.min(pw, 0.5) : pw;
+  let ctl = q === 'perfect' ? 0.0025 : q === 'good' ? 0.008 + 0.016 * pwC * pwC : 0.024 + 0.016 * pwC;
   ctl *= { smash: 1.7, vibora: 1.3, volley: 1.35, bandeja: 0.8, lob: 0.65, drop: 0.6, chiquita: 0.7, bajada: 0.85, slice: 0.85 }[kind] || 1;
   if (kind === 'serve') ctl *= stype === 'kick' ? 0.36 : stype === 'slice' ? 0.4 : 0.36;
   if (low && q !== 'perfect') ctl *= 1.35;
@@ -429,13 +432,23 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     case 'serve': {
       bx = -(Math.sign(serverX) || 1);
       const off = aim * rs * bx; // aiming "outward" from the box center
-      tx = bx * clamp(2.5 + off * 2.6, 0.15, 5.4);
+      tx = bx * clamp(2.5 + off * 2.6, 0.15, 4.5);
       const dist = Math.hypot(tx - p[0], 6 * opp - p[2]);
       // three serves: flat (pace), cortado (backspin and slice: skids low, curls away), liftado (topspin: kicks
       // high and deep toward the glass)
       if (stype === 'slice') { tp = -2.2; depth = 3.6 + pw * 2.6; T = dist / (11 + pw * 5); clear = 0.12; sp = 2.2 * bx; }
       else if (stype === 'kick') { tp = 1.7; depth = 4.6 + pw * 2.0; T = Math.hypot(tx - p[0], depth * opp - p[2]) / (12.5 + pw * 5); clear = 0.22; sp = 0; }
       else { tp = -0.3; depth = 3.8 + pw * 2.45; T = dist / (13.5 + pw * 7); clear = 0.14 - pw * 0.04; sp = 0; }   // all pace, more risk
+      // a wide serve is the side-glass serve: after the bounce it has to meet the side GLASS (6+ m from the net),
+      // not the mesh in front of it — a ball touching the mesh after the bounce is a fault. Aimed wide, it is
+      // played a little deeper so it runs into the glass (it used to bounce at the line and die in the mesh).
+      {
+        const ax = Math.abs(tx) + (stype === 'slice' ? 1.1 : 0), dirR = Math.abs(tx - p[0]) / Math.max(1, Math.abs(depth * opp - p[2]));
+        if (ax > 3.2 && dirR > 0.05) {
+          const need = Math.min(6.2, 6.35 - Math.max(0, 4.95 - ax) / dirR);
+          if (need > depth) { const d0 = Math.hypot(tx - p[0], depth * opp - p[2]); depth = need; T *= Math.hypot(tx - p[0], depth * opp - p[2]) / d0; }
+        }
+      }
       sv = 1;
       break;
     }
@@ -445,7 +458,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       const dist = Math.hypot(tx - p[0], depth * opp - p[2]);
       T = Math.max(0.42, dist / spd);
       if (kind === 'volley') clear = by < 0.8 ? 0.26 : by > 1.05 ? 0.12 : 0.18;   // above the tape it can be punched flat
-      if (feet && kind === 'volley') {
+      if (feet && kind === 'volley' && by >= 0.75) {   // only a ball met above the knee can be hit DOWN at the feet
         // a los pies: a dipping volley that reaches the net player below the knee — they can only lift it
         depth = clamp(feet, 2.6, 6.5); T = Math.max(0.36, Math.hypot(tx - p[0], depth * opp - p[2]) / (spd + 1)); clear = 0.08; tp += 0.6;
       } else if (kind === 'volley' && by > 1.15 && Math.abs(p[2]) < 4.2 && pressure < 0.4) {
@@ -517,7 +530,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     // the incoming spin pushes the ball off the face: topspin kicks it up (long), backspin drags it down (net)
     ePitch += (block ? 0.009 : kind === 'serve' ? 0 : 0.003) * inTop;
     // a rushed flat swing at a low ball sometimes closes the face: the ball dips into the tape or the net
-    if ((ground || kind === 'smash') && q !== 'perfect') {
+    if ((ground || kind === 'smash') && kind !== 'chiquita' && q !== 'perfect') {   // (a chiquita is a soft touch, not a flat swing)
       const k = rnd();
       ePitch -= k * k * k * (q === 'stretch' ? 0.06 : 0.03) * (0.3 + pw) * (low ? 1.7 : 1) * Math.max(0.5, 1 - 0.09 * rc);
     }

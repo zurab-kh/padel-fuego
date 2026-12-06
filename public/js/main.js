@@ -46,12 +46,16 @@ const SHOT_RU = { drive: 'драйв', volley: 'воле', lob: 'свеча', dr
 //                            DOWN (top→bottom) cortado · SIDEWAYS drive too · SHORT & slow UP dejada
 //   ball overhead:           UP (short or long) smash · DOWN bandeja · SIDEWAYS víbora · FUEGO full + up/sideways = por 3
 //   tap: automatic shot. Power = swipe speed and length. Up/down swipes aim with their tilt, sideways by direction.
+// The class is read off the finger itself (raw px): the sensitivity setting scales power, never what the gesture IS
+// (at 0.8 a soft drive used to read as a dejada). A dejada is a SHORT slow swipe — a soft drive is longer.
+const HOLD_HINT = 220, HOLD_FIRE = 280;   // ms of stillness: the GLOBO hint, and the held lob firing by itself
 function swipeClass(g) {
-  if (g.len < 22) return 'tap';
+  const rl = g.rawLen ?? g.len, rsp = g.rawSpeed ?? g.speed;
+  if (rl < 22) return 'tap';
   const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
   if (ax > ay * 1.15) return 'side';
   if (g.hold && g.dy < 0) return 'uphold';
-  if (g.dy < 0 && g.len < 70 && g.speed < 1100) return 'short';
+  if (g.dy < 0 && rl < 60 && rsp < 1000) return 'short';
   return g.dy < 0 ? 'up' : 'down';
 }
 // serve: UP flat · UP and HOLD liftado (topspin kick) · DOWN cortado (slice)
@@ -841,7 +845,8 @@ function updateMe(dt, now) {
       swipe = null;
     } else if (G.phase === 'rally') {
       const ci = contactInfo(mySlot, now);
-      if (ci && ci.d < 1.25) {
+      const reach = ci && ci.bounces === 0 && Math.abs(ci.ball[2]) < 5 ? 1.45 : 1.25;   // a volley: a longer stretch at the net
+      if (ci && ci.d < reach) {
         if (ci.d < 0.33 || ci.d > lastD + 0.004) {
           const swt = myRk().swt || 0;   // racket sweet spot widens the PERFECT and good windows
           const q = ci.d < 0.42 + 0.035 * swt && age < 0.38 ? 'perfect' : ci.d < 0.85 + 0.04 * swt ? 'good' : 'stretch';
@@ -876,9 +881,11 @@ function updateMe(dt, now) {
           if (sel.fx === 'por3') stats.por3try++;
           fireShot(sh, now); swipe = null; lastD = 1e9;
         } else lastD = ci.d;
-      } else if (age > (ballComing(t, now) ? 1.25 : 0.5)) {
-        // a swipe that found no ball: swing at the air only for a genuine miss (the ball passed within reach)
-        if (traj && cmin.s === traj.shot.s && cmin.d < 1.5 && now - cmin.t < 0.5) p.swing = { t: now, kind: 'drive', side: players[mySlot].lastSide || 1 };
+      } else if (age > (ballComing(t, now) ? 1.25 : 0.5) && !(ballComing(t, now) && lastTiming && lastTiming.dt > -0.05 && age < 2.2)) {
+        // a swipe that found no ball (kept while the ball is still on its way to us: an early held lob or a volley
+        // swiped well ahead used to expire silently in mid-air): swing at the air only for a genuine miss
+        const miss = traj && cmin.s === traj.shot.s && cmin.d < 1.6 && now - cmin.t < 0.6;
+        if (miss) { p.swing = { t: now, kind: 'drive', side: players[mySlot].lastSide || 1 }; feedback('МИМО', 'bad'); buzz(30); }
         swipe = null; lastD = 1e9;
       }
     } else if (age > 0.5) swipe = null;
@@ -914,11 +921,11 @@ function fireShot(sh, now) {
 
 function gesture(sw) {
   const k = S.sens || 1;
-  const len = Math.hypot(sw.dx, sw.dy) * k;
-  const speed = len / Math.max(sw.dur, 0.04);
+  const rawLen = Math.hypot(sw.dx, sw.dy), len = rawLen * k;
+  const dur = Math.max(sw.dur, 0.04), speed = len / dur, rawSpeed = rawLen / dur;
   const aim = clamp((sw.dx * k) / 150, -1, 1);   // one aim scale for every swipe direction (and for the serve)
   const power = clamp((speed - 300) / 1700, 0, 1) * 0.7 + clamp((len - 40) / 220, 0, 1) * 0.3;
-  return { len, speed, aim, power, dx: sw.dx, dy: sw.dy, curve: sw.curve, hold: !!sw.hold };
+  return { len, speed, rawLen, rawSpeed, aim, power, dx: sw.dx, dy: sw.dy, curve: sw.curve, hold: !!sw.hold };
 }
 
 function autoAim(t) {
@@ -2501,9 +2508,14 @@ function setupInput() {
     } else if (sw[e.pointerId]) {
       const s = sw[e.pointerId], pts = s.pts;
       if (s.fired) return;
-      const last = pts[pts.length - 1];
-      if (Math.hypot(e.clientX - last[0], e.clientY - last[1]) > 5) s.lastMove = performance.now();
-      pts.push([e.clientX, e.clientY, performance.now()]);
+      const tN = performance.now();
+      // still or moving: the finger's speed over the last ~80 ms (a per-sample step test said a slow but steady
+      // swipe was "held" — and turned it into a lob — more often the faster the screen reports touches)
+      let k0 = 0;
+      for (let j = pts.length - 1; j >= 0; j--) if (tN - pts[j][2] >= 80) { k0 = j; break; }
+      const ref = pts[k0];
+      if (Math.hypot(e.clientX - ref[0], e.clientY - ref[1]) > 80 * Math.max(0.05, (tN - ref[2]) / 1000) + 3) s.lastMove = tN;
+      pts.push([e.clientX, e.clientY, tN]);
       trail.push([e.clientX, e.clientY, performance.now()]);
       // live aim while the finger is still moving
       const a = pts[0], b = pts[pts.length - 1];
@@ -2515,10 +2527,14 @@ function setupInput() {
     const s = sw[e.pointerId]; if (!s) return;
     delete sw[e.pointerId]; dragSwipe = null;
     if (s.fired) return;   // already sent as a held lob
-    // ignore a still tail before release (speed = the stroke itself)
+    // ignore a still tail before release (speed = the stroke itself), timed by the real samples (the end used to be
+    // stamped 16 ms after the last step, which made a slow dejada read as a fast drive)
     const moving = s.pts.filter((q) => q[2] <= s.lastMove + 1);
-    moving.push([e.clientX, e.clientY, Math.min(performance.now(), s.lastMove + 16)]);
-    registerSwipe(moving);
+    moving.push([e.clientX, e.clientY, s.lastMove]);
+    // the GLOBO hint was on screen: what the hint promised is what is played
+    const a = s.pts[0], dy = e.clientY - a[1], dx = e.clientX - a[0];
+    const held = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87 && performance.now() - s.lastMove >= HOLD_HINT;
+    registerSwipe(moving, held);
   };
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
@@ -2550,9 +2566,9 @@ function setupInput() {
     for (const id in sw) {
       const s = sw[id]; if (s.fired || s.pts.length < 2) continue;
       const a = s.pts[0], b = s.pts[s.pts.length - 1], dy = b[1] - a[1], dx = b[0] - a[0];
-      const lobLike = -dy * (S.sens || 1) > 60 && Math.abs(dy) >= Math.abs(dx) * 0.87;
-      if (lobLike && dragSwipe && t - s.lastMove >= 120) dragSwipe.hold = true;   // the live hint: keep holding = lob
-      if (t - s.lastMove >= 280 && lobLike) {
+      const lobLike = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87;
+      if (lobLike && dragSwipe && t - s.lastMove >= HOLD_HINT) dragSwipe.hold = true;   // the live hint: from here on it IS a lob
+      if (t - s.lastMove >= HOLD_FIRE && lobLike) {
         s.fired = true; dragSwipe = null;
         registerSwipe(s.pts.filter((q) => q[2] <= s.lastMove + 1), true);
         buzz(12);
