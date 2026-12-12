@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Matrix4,Matrix3} from '../public/js/vendor/geometry.js';
+import {product,normals,clippingPlanes,inView,identity} from '../public/js/engine/native/math.js';
+import {pinFoot,variantStyle} from '../public/js/engine/stride.js';
+import {point,division,startingPositions} from '../public/js/engine/competition.js';
+import {Match} from '../lib/match.mjs';
+import {FuegoEngine,FrameClock} from '../public/js/engine/runtime.js';
+
+test('Fuego native packed transforms and normals match inverse transpose',()=>{
+  const a=new Matrix4().makeRotationY(0.31).setPosition(5,2,-1);
+  const b=new Matrix4().makeScale(2,-3,4);
+  const out=new Float32Array(40),ab=a.clone().multiply(b);
+  product(out,5,a.elements,b.elements);
+  ab.elements.forEach((v,i)=>assert.ok(Math.abs(out[5+i]-v)<1e-6));
+  normals(out,7,ab.elements);
+  new Matrix3().getNormalMatrix(ab).elements.forEach((v,i)=>assert.ok(Math.abs(out[7+i+Math.floor(i/3)]-v)<1e-6));
+  const planes=new Float32Array(24);
+  clippingPlanes(planes,identity);
+  for(const z of [-2,-1.05,0,1.05,2]){
+    const mesh={geometry:{boundingSphere:{center:{x:0,y:0,z},radius:0.1}},matrixWorld:{elements:identity}};
+    assert.equal(inView(planes,mesh),Math.abs(z)<=1.1);
+  }
+});
+test('support ankle remains planted until the foot lifts',()=>{
+  const lock={},p={x:1,y:0.09,z:5};
+  pinFoot(lock,p,0.016,true);p.x+=0.08;pinFoot(lock,p,0.016,true);
+  assert.equal(p.x,1);p.y=0.25;pinFoot(lock,p,0.016,true);
+  assert.equal(lock.locked,false);assert.notEqual(variantStyle(12),variantStyle(13));
+});
+test('visible stalled RAF has a separate recovery tick and disposal',()=>{
+  let watch,draw=0,active=false;
+  const scheduler={requestAnimationFrame:()=>1,cancelAnimationFrame(){},setInterval(fn){watch=fn;return 2},clearInterval(){watch=null}};
+  const run=new FuegoEngine({clock:new FrameClock(performance.now()-120),scheduler,active:()=>active,view:{render(){draw++},quality:()=>'high',dispose(){}},input(){},update:f=>f.dt});
+  run.start();run.lastRAF-=121;watch();assert.equal(draw,0);
+  active=true;watch();assert.equal(draw,1);assert.equal(run.rescued,1);
+  run.dispose();assert.equal(watch,null);
+});
+test('11 points rotate through all four servers, league tiers and tie break',()=>{
+  const g={score:{p:[0,0],g:[0,0]},srv:0,tsi:[0,0],pts:11,winner:-1};
+  const order=[];
+  for(let i=0;i<11;i++){order.push(g.srv);point(g,i%2,2)}
+  assert.deepEqual(order,[0,0,2,2,1,1,3,3,0,0,2]);assert.equal(g.winner,0);
+  assert.equal(new Set([999,1000,1200,1400,1600].map(division)).size,5);
+  assert.equal(startingPositions(4,2,[0,1]).receiver,1);
+  g.score={p:[6,6],g:[2,2],tb:true};g.pts=0;g.winner=-1;g.len=2;
+  assert.equal(point(g,1,2),'point');assert.equal(point(g,1,2),'match');assert.equal(g.winner,1);
+});
+test('server ignores fabricated score, stale movement, opponent serve and replayed hits',()=>{
+  const g=new Match({slots:[[1,'a'],[1,'b']],now:10});
+  const c={rid:1,ts:12,hit:{s:1,t0:11.86,kind:'serve',power:0.56,v:[999,0,0]},sc:[10,0]};
+  assert.ok(!g.input(1,c,12));assert.ok(!g.input(0,{...c,ts:8},12));
+  assert.ok(g.input(0,c,12));assert.ok(!g.input(0,c,12));
+  assert.ok(Math.abs(g.shot.v[0])<50);assert.equal(g.seq,1);
+  assert.deepEqual(g.score.p,[0,0]);
+  g.input(1,{rid:1,ts:12,x:400,z:400},12);g.tick(12);
+  assert.ok(Math.abs(g.players[1].x)<4.9 && g.players[1].z<0);
+});
+test('simulated league match finishes without client timing or scoring',()=>{
+  for(let diff=0;diff<=2;diff++)for(let seed=1;seed<=20;seed++){
+  const g=new Match({slots:Array.from({length:4},()=>[0,'']),now:1,pts:11,seed,diff});
+  for(let i=1;i<20000 && g.phase!=='over';i++)g.tick(1+i/40);
+  assert.equal(g.phase,'over');assert.equal(g.score.p[0]+g.score.p[1],11);
+  assert.ok(g.seq>=11);
+  }
+});

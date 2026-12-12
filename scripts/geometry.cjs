@@ -2,7 +2,7 @@
 // No WebGL/WebGPU renderer or postprocessing passes from the scene library.
 const fs=require('node:fs');
 const files=['scene','engine/roster','engine/arena','engine/surfaces','engine/textures','engine/trail','engine/native/draw-list'];
-const symbols=new Set(['Frustum','OrthographicCamera','Sphere','Euler']);
+const symbols=new Set(['Euler']);
 for (const path of files) {
   const src=fs.readFileSync('public/js/'+path+'.js','utf8');
   for(const [,name] of src.matchAll(/\b(?:THREE|T)\.([A-Z][A-Za-z0-9_]*)/g))symbols.add(name);

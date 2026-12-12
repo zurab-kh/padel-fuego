@@ -26,7 +26,7 @@ try {
   scene.setView(0);
   scene.prewarm();
   const players=[[-1.85,7.3],[1.9,-6.8],[2.2,3],[-1.6,-2.8]].map(([x,z],i)=>({
-    model:scene.makePlayer(i%2,['ZU','LUCA','SAM','LEO'][i],!i,[8,9,10,2][i],!i),x,
+    model:scene.makePlayer(i%2,['ZU','LUCA','SAM','LEO'][i],!i,[11,12,13,2][i],!i),x,
     pose:{x,z,yaw:0,speed:0,mvx:0,mvz:0,swing:null,prep:null,split:2,mood:0}
   }));
   const ball=[0,1.8,4], times=[];

@@ -18,7 +18,7 @@ export class Replay {
     }
     const f=this.frames[this.next]??(this.frames[this.next]={});
     if(f.data?.length!==this.width)f.data=new Float32Array(this.width);
-    f.data.set(ball,0);f.t=t;f.kind=shot.kind;f.fx=shot.fx;f.tp=shot.tp;
+    f.data.set(ball,0);f.t=t;f.contact=Number.isFinite(shot.t0) && Math.abs(t-shot.t0)<0.14;f.kind=shot.kind;f.fx=shot.fx;f.tp=shot.tp;
     let offset=3;
     for(const o of this.tracks){
       o.position.toArray(f.data,offset);o.quaternion.toArray(f.data,offset+3);offset+=7;
@@ -34,7 +34,7 @@ export class Replay {
   }
   advance(dt,scene,team){
     if(!this.playing)return false;
-    this.time+=Math.min(dt,0.06)*0.68;
+    this.time+=Math.min(dt,0.06)*(this.at(this.cursor).contact?0.33:0.68);
     while(this.cursor+1<this.count-1 && this.at(this.cursor+1).t<this.time)this.cursor++;
     const a=this.at(this.cursor),b=this.at(this.cursor+1);
     const f=Math.min(1,Math.max(0,(this.time-a.t)/Math.max(0.001,b.t-a.t)));
@@ -49,7 +49,7 @@ export class Replay {
     scene.setBall(this.ball,true,a.fx,null,a.kind,a.tp);
     const sign=team?-1:1;
     const k=(this.time-this.at(0).t)/Math.max(0.01,this.last-this.at(0).t);
-    scene.debugCam([sign*(4.4-7*k),4.6+1.5*k,sign*14.5],[mix(0)*0.32,1,mix(2)*0.48]);
+    scene.debugCam([sign*(4.4-7*k),3.7+2.4*k,sign*(13.6+1.8*k)],[mix(0)*0.41,0.82+mix(1)*0.21,mix(2)*0.48]);
     return this.time<this.last+0.25;
   }
   stop(scene){this.playing=false;scene.debugCam(null);scene.setBall([0,0,0],false);}

@@ -1,3 +1,5 @@
+import { footwear, floorLift } from './engine/roster.js';
+import { pinFoot, variantStyle } from './engine/stride.js';
 import { challengers, accessory, dress } from './engine/roster.js';
 import { makeMotion, advanceMotion } from './engine/dynamics.js';
 import { openDisplay } from './engine/native/display.js';
@@ -46,10 +48,17 @@ export function createScene(canvas, opts = {}) {
   // ---------- Arena backdrop ----------
   const texLoader = new THREE.TextureLoader();
   const backdrop = new THREE.Mesh(
-    new THREE.CylinderGeometry(42, 42, 19, 96, 1, true),
+    new THREE.CylinderGeometry(42, 42, 38, 96, 4, true),
     new THREE.MeshBasicMaterial({ color: 0x8a93b8, side: THREE.BackSide, fog: false }),
   );
-  backdrop.position.y = 11.4;
+  // Continue the top of the panorama above the portrait camera frustum.
+  const skyUV=backdrop.geometry.attributes.uv;
+  for(let i=0;i<skyUV.count;i++){
+    const v=skyUV.getY(i);
+    skyUV.setY(i,v<=0.5?v*1.89:0.945+(v-0.5)*0.108);
+  }
+  backdrop.material.userData.fuego=6;
+  backdrop.position.y = 20.9;
   backdrop.rotation.y = Math.PI*0.25;
   scene.add(backdrop);
   let currentCity=-1;
@@ -63,6 +72,7 @@ export function createScene(canvas, opts = {}) {
     sky.colorSpace=THREE.SRGBColorSpace;
     sky.wrapS=THREE.RepeatWrapping;
     sky.repeat.set(4,1);
+    scene.userData.skyline=sky;
     backdrop.material.map=sky;
     backdrop.material.color.setScalar(city===1?1.08:0.8);
     arena.venue(city);
@@ -555,7 +565,7 @@ export function createScene(canvas, opts = {}) {
   const loadingManager = new THREE.LoadingManager();
   function loadAssets(onProgress) {
     const loader = new GLTFLoader(loadingManager);
-    const files = [...HERO_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint', 'cap', 'head0','head1','head2'];
+    const files = [...HERO_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint', 'cap', 'head0','head1','head2','head3','head4','head5'];
     const NH = HERO_FILES.length;
     const prog = new Array(files.length).fill(0);
     const tick = () => onProgress && onProgress(prog.reduce((a, b) => a + b, 0) / files.length);
@@ -1052,9 +1062,11 @@ export function createScene(canvas, opts = {}) {
       });
     }
     dress(model,bones.Head,hero,assets.faces[edition],cap?assets.cap:null);
+    const shoes=footwear(bones,team);
+    const style=variantStyle(edition+assets.chars.length);
     const motion=makeMotion();
     model.traverse(o=>{ if(o.isSkinnedMesh) o.userData.motion=motion.offset; });
-    return { motion, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
+    return { shoes, motion, style, plant:[{},{}], real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
   }
 
   function strokeClipName(kind, side, over) {
@@ -1095,7 +1107,7 @@ export function createScene(canvas, opts = {}) {
   const _upW = new THREE.Vector3(0, 1, 0);
   const _fl = new THREE.Vector3(), _fr = new THREE.Vector3(), _hw = new THREE.Vector3(), _knee = new THREE.Vector3();
   const _face = new THREE.Vector3(), _cpD = new THREE.Vector3(), _S2 = new THREE.Vector3(), _E2 = new THREE.Vector3(), _H2 = new THREE.Vector3(), _pole = new THREE.Vector3();
-  const FACE_Y = 0.27;
+  const FACE_Y = 0.294;
   const _sR = new THREE.Vector3(), _sL = new THREE.Vector3(), _lat = new THREE.Vector3(), _chF = new THREE.Vector3(), _mid = new THREE.Vector3();
   const ARMS = (b) => [[b.RightArm, b.RightForeArm, b.RightHand, 1], [b.LeftArm, b.LeftForeArm, b.LeftHand, -1]];   // racket face centre along the handle axis (paddle local, m)
   const _leanAx = new THREE.Vector3(), _leanQ = new THREE.Quaternion(), _yawQ = new THREE.Quaternion(), _upAx = new THREE.Vector3(0, 1, 0);
@@ -1203,7 +1215,7 @@ export function createScene(canvas, opts = {}) {
       const ewk = pm.w[k] * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
       a.enabled = ewk > 1e-4;   // a clip at zero weight is not evaluated at all (it stays bound: no pop when it returns)
       a.setEffectiveWeight(ewk);
-      a.timeScale = k === 'idle' ? 1 : dir * Math.max(0.6, sp / (k === 'walk' ? 1.4 : k === 'run' ? 3.6 : 5.6));
+      a.timeScale = k === 'idle' ? 1 : dir * pm.style.cadence * Math.max(0.6, sp / (k === 'walk' ? 1.4 : k === 'run' ? 3.6 : 5.6));
     }
     // celebration clip after a won point
     const celeOn = !!assets.cele && (st.mood || 0) > 0.05;
@@ -1259,7 +1271,7 @@ export function createScene(canvas, opts = {}) {
     // Start the jump before impact and preserve the height reached at
     // contact. A late change of shot must never teleport a player upward.
     if (prep?.over && !sw) {
-      const height=0.16*smooth(1.86,2.52,prep.h);
+      const height=pm.style.jump*smooth(1.86,2.52,prep.h);
       const u=clamp01(1-Math.max(0,prep.dt)/0.18);
       hopT=height*u*(2-u);
       pm.takeoff=hopT;
@@ -1282,7 +1294,13 @@ export function createScene(canvas, opts = {}) {
     pm.reachX = (pm.reachX || 0) + (rx - (pm.reachX || 0)) * damp(18, dt);
     pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * damp(18, dt);
     pm.body.position.x = pm.reachX; pm.body.position.z = pm.reachZ;
-    pm.model.updateMatrixWorld(true);
+    pm.g.updateMatrixWorld(true);
+    const lift=floorLift(pm.shoes);
+    pm.lift=Math.max(lift,(pm.lift||0)*Math.exp(-dt*20));
+    if(pm.lift>0.001){
+      pm.body.position.y+=pm.lift;
+      pm.body.updateMatrixWorld(true);
+    }
 
     // ---- knees: get down to a low ball (hips drop, two-bone leg IK keeps both feet planted) ----
     {
@@ -1294,12 +1312,14 @@ export function createScene(canvas, opts = {}) {
       cr = Math.max(cr, (st.split > 0 && st.split < 1 ? Math.sin(st.split * Math.PI) * 0.25 : 0)); // split-step landing
       if(sw?.over && sw.t>0.17 && sw.t<0.44) cr=Math.max(cr,0.42*Math.sin(Math.PI*(sw.t-0.17)/0.27));
       if(st.mood<0) cr=Math.max(cr,-st.mood*0.4);
-      pm.crouch = (pm.crouch || 0) + (cr * 0.16 - (pm.crouch || 0)) * damp(10, dt);
+      pm.crouch = (pm.crouch || 0) + ((cr * 0.16 + pm.style.stance*clamp01(1-sp/2)) - (pm.crouch || 0)) * damp(10, dt);
       const bb = pm.bones;
-      if (pm.crouch > 0.004 && bb.Hips && bb.LeftUpLeg && bb.LeftLeg && bb.LeftFoot && bb.RightUpLeg && bb.RightLeg && bb.RightFoot) {
+      if ((pm.crouch > 0.004 || (sp>0.4 && sp<5.7 && quality!=='low')) && bb.Hips && bb.LeftUpLeg && bb.LeftLeg && bb.LeftFoot && bb.RightUpLeg && bb.RightLeg && bb.RightFoot) {
         if (!pm.legBones) { pm.legBones = [bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, bb.RightUpLeg, bb.RightLeg, bb.RightFoot]; pm.legPre = pm.legBones.map(() => new THREE.Quaternion()); pm.hipsPre = new THREE.Vector3(); }
         pm.hipsPre.copy(bb.Hips.position); for (let i = 0; i < pm.legBones.length; i++) pm.legPre[i].copy(pm.legBones[i].quaternion); pm.legSaved = true;
         bb.LeftFoot.getWorldPosition(_fl); bb.RightFoot.getWorldPosition(_fr);
+        const support=hopT<0.015 && sp>0.4 && Math.abs(st.mood||0)<0.05;
+        pinFoot(pm.plant[0],_fl,dt,support);pinFoot(pm.plant[1],_fr,dt,support);
         bb.Hips.getWorldPosition(_hw); _hw.y -= pm.crouch;
         bb.Hips.parent.worldToLocal(_hw); bb.Hips.position.copy(_hw); bb.Hips.updateMatrixWorld(true);
         pm.body.getWorldQuaternion(_bodyQ); _knee.set(0, 0, 1).applyQuaternion(_bodyQ);
@@ -1309,6 +1329,7 @@ export function createScene(canvas, opts = {}) {
       }
     }
 
+    if(!pm.legSaved){pm.plant[0].locked=false;pm.plant[1].locked=false;}
     // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
     const b = pm.bones;
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
@@ -1437,11 +1458,11 @@ export function createScene(canvas, opts = {}) {
         b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
         b.RightHand.parent.getWorldQuaternion(_qa).invert(); b.RightHand.quaternion.copy(_qa.multiply(_pq)); b.RightHand.updateMatrixWorld(true);
         }
-        for (let it = 0; it < 3; it++) {
+        for (let it = 0; it < (Math.abs(tau)<0.04?5:3); it++) {
           pm.paddle.updateMatrixWorld(true);
           _face.set(0, FACE_Y, 0); pm.paddle.localToWorld(_face);
           _cpD.set(cx - _face.x, cy - _face.y, cz - _face.z);
-          const m = _cpD.length(); if (m < 0.01) break;
+          const m = _cpD.length(); if (m < 0.005) break;
           if (m > 0.8) _cpD.multiplyScalar(0.8 / m);
           b.RightArm.getWorldPosition(_S2); b.RightForeArm.getWorldPosition(_E2); b.RightHand.getWorldPosition(_H2);
           _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
@@ -1846,7 +1867,7 @@ export function createScene(canvas, opts = {}) {
   function prewarm() {
     if (!assets.ok) return 0;
     const t0 = performance.now(), tmp = [];
-    for (let v = 0; v < assets.chars.length; v++) {
+    for (let v = 0; v < (quality==='high'?4:2); v++) {
       const pm = makeRealPlayer(v % 2, ' ', v === 0, v);
       poseRealPlayer(pm, { x: -3 + v * 2, z: v % 2 ? -6 : 6, yaw: 0, speed: 0, mvx: 0, mvz: 0, swing: null, prep: null, split: 2, mood: 0, ball: [0, 1, 0] }, 0.016);
       tmp.push(pm);

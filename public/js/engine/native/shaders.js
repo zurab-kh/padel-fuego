@@ -15,11 +15,19 @@ const lighting = `
   float q = cam.right.w;
   vec3 emission = obj.glow.rgb;
   if (obj.flags.w>0.5) { emission = emission * pixel.rgb; }
-  if (mode==5.0) {
-    lit=base*(1.0+cam.arena.y*0.52);
+  if(mode==6.0){
+    float dusk=smoothstep(15.0,23.0,world.y);
+    vec3 zenith=mix(vec3(0.009,0.014,0.048),vec3(0.17,0.34,0.6),step(1.5,cam.arena.x));
+    lit=mix(base,zenith,dusk);
+  } else if (mode==5.0) {
+    float flash=pow(max(0.0,sin(cam.eye.w*3.1+floor(world.x*3.0)+floor(world.z*2.7))),48.0);
+    lit=base*(1.08+cam.arena.y*0.64)+base*flash*cam.arena.y*4.8;
   } else if (mode == 4.0) {
     float edge = abs(dot(n,eye));
-    opacity = smoothstep(0.0,0.87,uv.y)*(1.0-smoothstep(0.97,1.0,uv.y))*edge*edge*0.095;
+    float haze = 0.9+0.10*sin(dot(world,vec3(3.0,1.7,-2.4))+cam.eye.w*0.53);
+    float path=1.0-0.45*abs(dot(eye,normalize(vec3(0.45,0.87,0.21))));
+    haze=haze*path*(1.0+0.18*sin(world.y*3.2+cam.eye.w*0.5));
+    opacity = haze*smoothstep(0.0,0.87,uv.y)*(1.0-smoothstep(0.97,1.0,uv.y))*edge*edge*0.23;
   } else if (mode > 0.0) {
     float rough = clamp(obj.surface.x,0.08,1.0);
     float metal = obj.surface.y;
@@ -32,7 +40,14 @@ const lighting = `
       if (q>0.0) {
         vec3 detail = fiber(uv*vec2(14.0,28.0));
         n = normalize(n + vec3(detail.x,0.0,-detail.y)*0.28);
-        rough = 0.79+0.12*detail.z;
+        float nap=sin(world.z*3.14159)*0.035+detail.z*0.10;
+        if(q>1.5){
+          vec3 grain=fiber(uv*vec2(4.0,8.0)+detail.xy*0.002);
+          nap=nap+grain.x*0.11+grain.y*0.045;
+          n=normalize(n+vec3(grain.x,0.0,grain.y)*0.095);
+        }
+        base=base*(1.0+nap+0.045*detail.y);
+        rough = clamp(0.8+0.14*detail.z,0.59,0.98);
       }
     }
     vec3 sun = normalize(vec3(-5.4,17.0,-4.8));
@@ -71,11 +86,15 @@ const lighting = `
     float band = abs(refl.y-0.13);
     vec3 led = mix(vec3(1.0,0.23,0.04),vec3(0.04,0.58,1.0),smoothstep(-0.28,0.28,refl.x));
     env = env + led*(1.0-smoothstep(0.005,0.025+rough*0.13,band))*(1.0-rough)*2.1;
+    if(q>1.5 && (mode==3.0 || metal>0.15)) {
+      vec3 horizon=panorama(refl,rough);
+      env=env*0.52+horizon*horizon*(0.6+0.55*smoothstep(-0.2,0.22,refl.y));
+    }
     vec3 f0 = mix(vec3(0.035),base,metal);
     lit = base*radiance*(1.0-0.7*metal) + env*(f0+vec3(fres*0.36))*(1.0-rough*0.79) + gloss*(f0+vec3(0.23));
     if (mode == 3.0) {
       float rim = smoothstep(0.45,0.5,abs(uv.x-0.5));
-      lit = env*0.8 + gloss + vec3(0.05,0.22,0.30)*rim;
+      lit = env*(0.76+fres*0.46) + gloss + vec3(0.05,0.22,0.30)*rim;
       opacity = 0.058+0.30*fres+0.06*rim+0.11*min(1.0,length(gloss));
     }
     if (obj.flags.x>0.5) {
@@ -121,6 +140,8 @@ const vertex = `
   if (obj.flags.y==5.0) {
     float wave = sin(wp.x*3.1+wp.z*1.7+cam.eye.w*5.2);
     float cheer = cam.arena.y*(0.6+0.4*wave);
+    float sway=sin(wp.x+wp.z*1.4+cam.eye.w*2.5);
+    wp.z=wp.z+color.x*sway*(0.032+cheer*0.11);
     wp.y=wp.y+color.x*(wave*0.024+cheer*0.34);
     wp.x=wp.x+color.x*sin(cam.eye.w*3.0+wp.z)*0.043;
   }
@@ -188,7 +209,8 @@ void main(){`+vertex+`
 in vec3 world,norm;
 in vec4 tint;
 in vec2 uv;
-uniform sampler2D albedo, fibers;
+uniform sampler2D albedo, fibers, skyline;
+vec3 panorama(vec3 d,float r){return textureLod(skyline,vec2(0.5+atan(d.x,-d.z)*0.63662,clamp(d.y*1.95+0.29,0.06,0.94)),1.0+r*4.0).rgb;}
 uniform highp sampler2DShadow depthMap;
 out vec4 frag;
 vec4 sampleMap(vec2 p){return texture(albedo,p);}
@@ -237,6 +259,8 @@ struct Rig { pose:array<mat4x4f,32> }
 @group(0) @binding(2) var depthSampler:sampler_comparison;
 @group(0) @binding(3) var fibers:texture_2d<f32>;
 @group(0) @binding(4) var grassSampler:sampler;
+@group(0) @binding(5) var skyline:texture_2d<f32>;
+fn panorama(d:vec3f,r:f32)->vec3f{return textureSampleLevel(skyline,grassSampler,vec2f(0.5+atan2(d.x,-d.z)*0.63662,clamp(d.y*1.95+0.29,0.06,0.94)),1.0+r*4.0).rgb;}
 struct Varyings {
   @builtin(position) clip:vec4f,
   @location(0) world:vec3f,

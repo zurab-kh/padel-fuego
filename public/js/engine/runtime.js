@@ -55,22 +55,27 @@ export class FrameClock {
 
 // One owner for RAF, the clock and the active renderer. start/stop are idempotent.
 export class FuegoEngine {
-  constructor({ clock, view, update, input, scheduler = window, online = null }) {
+  constructor({ clock, view, update, input, scheduler = window, online = null, active = null }) {
     this.clock = clock;
     this.view = view;
     this.scheduler = scheduler;
     this.id = null;
     this.disposed = false;
     this.online = online;
+    this.active = active;
+    this.lastRAF = 0;
+    this.rescued = 0;
     this.watch = null;
     this.frame = () => {
       this.id = scheduler.requestAnimationFrame(this.frame);
+      this.lastRAF = performance.now();
       this.step(true);
     };
     this.step = draw => {
       // Poll holds before the frame cap. Touch gestures stay responsive on 120 Hz phones.
       const t = performance.now();
       if (draw) input(t);
+      if (active && t-clock.last < 7.8) return;
       const f = clock.tick(t, view.quality() !== 'high');
       if (!f) return;
       const drawDt = update(f);
@@ -80,11 +85,15 @@ export class FuegoEngine {
   start() {
     if (this.disposed || this.id !== null) return;
     this.id = this.scheduler.requestAnimationFrame(this.frame);
-    // Keep host adjudication and snapshots alive across missing RAF callbacks.
-    // Never submit substitute frames or count these ticks as displayed FPS.
-    if (this.online) this.watch = this.scheduler.setInterval(() => {
-      if (this.online() && performance.now() - this.clock.last >= 75) this.step(false);
-    }, 40);
+    // Some compositors stop RAF even while a game reports itself visible.
+    // Keep this separate from the benchmark (which counts real RAF only).
+    this.lastRAF=performance.now();
+    if(this.online || this.active)this.watch=this.scheduler.setInterval(()=>{
+      const now=performance.now(), gap=now-this.clock.last;
+      if(this.active?.() && now-this.lastRAF>90 && gap>12) {
+        this.rescued++; this.step(true);
+      } else if(this.online?.() && gap>=75)this.step(false);
+    },this.active?16:40);
   }
   stop() {
     if (this.watch !== null) this.scheduler.clearInterval(this.watch);

@@ -59,6 +59,26 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
   });
 
 
+  await t.test('PWA shell, icon sizes, worker and release assets',async()=>{
+    const app=await fetch(url+'/manifest.webmanifest');
+    assert.match(app.headers.get('content-type'),/manifest/);
+    const config=await app.json();
+    assert.equal(config.start_url,'/');assert.equal(config.display,'fullscreen');
+    for(const icon of config.icons){
+      const response=await fetch(url+'/'+icon.src);
+      const data=Buffer.from(await response.arrayBuffer());
+      assert.equal(data.readUInt32BE(16)+'x'+data.readUInt32BE(20),icon.sizes);
+    }
+    const sw=await fetch(url+'/sw.js');
+    assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
+    const release=await (await fetch(url+'/asset-manifest.json')).json();
+    assert.equal(release.label,'3.0');
+    for(const [file,asset] of Object.entries(release.files)){
+      const response=await fetch(url+file+'?pfu='+asset.h);
+      assert.equal(response.status,200,file);
+      assert.equal((await response.arrayBuffer()).byteLength,asset.s,file);
+    }
+  });
   const post=async(path,data)=>{
     const res=await fetch(url+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const body=await res.json();
@@ -133,5 +153,60 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     assert.equal(rooms[0].peers().length,3);
     clients[2].dispose();
     await assert.rejects(clients[2].join('pf-match'),e=>e.code==='closed');
+  });
+
+  const states=[],errors=[],users=[],group=[],connections=[];
+  for(let i=0;i<4;i++){
+    const c=createRoomClient(socketUrl);
+    group.push(c);clients.push(c);connections.push(sockets.at(-1));
+    c.onArena((packet,peer)=>{
+      if(packet.op==='state')states[i]={...packet,peer};
+      if(packet.op==='error')errors.push(packet.reason);
+    });
+    users.push((await post('name',{name:'Racer'+i})).tok);
+  }
+  await until(()=>group.every(c=>c.clockReady()),'league clocks');
+  await t.test('ranked pair, delayed serve, resync, forfeit and persisted standings',async()=>{
+    for(const i of [0,1])group[i].arena('find',{mode:'1v1',token:users[i]});
+    await until(()=>states[0]?.ranked&&states[1]?.ranked,'1v1 pair');
+    const {id,h}=states[0];
+    assert.equal(id,states[1].id);assert.equal(h.pts,11);
+    group[2].arena('find',{mode:'1v1',token:users[0]});
+    await until(()=>errors.length,'duplicate profile rejected');
+    const first=states.findIndex(s=>s.peer===h.sl[0][1]);
+    await until(()=>group[first].serverNow()>h.pa,'serve time');
+    const ts=group[first].serverNow();
+    const input={id,ts,rid:h.rid,hit:{s:1,t0:ts,kind:'serve',power:0.45,aim:0},sc:[20,20]};
+    group[first].arena('input',input);group[first].arena('input',input);
+    await until(()=>states[0].h.seq===1&&states[1].h.seq===1,'both see same shot');
+    assert.deepEqual(states[0].h.shot,states[1].h.shot);assert.equal(states[0].h.sc[0],0);
+    const before=states[0];
+    connections[0].terminate();
+    await until(()=>!group[0].connected(),'league drop');
+    await until(()=>group[0].connected()&&states[0].h.frame>before.h.frame+5,'league resume');
+    assert.equal(states[0].peer,before.peer);assert.equal(states[0].id,id);
+    group[0].arena('leave');
+    await until(()=>states[1].h.ph==='over','forfeit');
+    const board=await (await fetch(url+'/api/ladder',{headers:{'x-pf-tok':users[1]}})).json();
+    assert.equal(board.self.rating,1016);assert.equal(board.self.wins,1);
+    assert.equal(board.top[1].rating,984);assert.ok(!('id' in board.top[0]));
+    group[1].arena('leave');await sleep(200);
+  });
+  await t.test('four ranked players get one server match and both teams',async()=>{
+    group.forEach((c,i)=>c.arena('find',{mode:'2v2',token:users[i]}));
+    await until(()=>group.every((c,i)=>states[i]?.h.mode==='2v2'),'ranked 2v2');
+    assert.equal(new Set(states.map(s=>s.id)).size,1);assert.equal(states[0].h.sl.length,4);
+    group.forEach(c=>c.arena('leave'));await sleep(200);
+  });
+  await t.test('friendly match stays alive after the captain exits',async()=>{
+    const r=await group[0].join('pf-pro1'),s=await group[1].join('pf-pro1');
+    await until(()=>r.peers().length===2,'party');
+    const sl=[[1,me(r),'Orange'],[1,me(s),'Blue']];
+    group[0].arena('start',{sl,room:r.name,city:2,len:2,diff:1});
+    await until(()=>states[0].h.code==='PRO1' && states[1].h.code==='PRO1','friendly start');
+    const id=states[1].id;
+    await r.leave();
+    await until(()=>!states[1].h.sl[0][0] && states[1].h.seq>0,'bot takes over');
+    assert.equal(states[1].id,id);assert.equal(states[1].h.city,2);
   });
 });

@@ -36,7 +36,7 @@ export async function webGPU(canvas, fail) {
   const tex=(binding,sampleType='float')=>({binding,visibility:F,texture:{sampleType}});
   const sampler=(binding,type='filtering')=>({binding,visibility:F,sampler:{type}});
   const layout=(...entries)=>device.createBindGroupLayout({entries});
-  const sceneLayout=layout(uniform(0,V|F),tex(1,'depth'),sampler(2,'comparison'),tex(3),sampler(4));
+  const sceneLayout=layout(uniform(0,V|F),tex(1,'depth'),sampler(2,'comparison'),tex(3),sampler(4),tex(5));
   const depthLayout=layout(uniform(0,V));
   const drawLayout=layout(uniform(0,V|F,true),uniform(1,V,true));
   const materialLayout=layout(tex(0),sampler(1));
@@ -132,8 +132,8 @@ export async function webGPU(canvas, fail) {
     const shadow=make(sz,sz,'depth24plus'),depth=make(w,h,'depth24plus',samples);
     const color=make(w,h),ms=high?make(w,h,'rgba16float',4):null;
     const blur=high?make(Math.ceil(w/4),Math.ceil(h/4)):make(1,1);
-    const global=binding(sceneLayout,[{buffer:globals},shadow,compare,pool.texture(grass).view,filter(true)]);
-    targets={w,h,shadow,depth,color,ms,samples,blur,global,extract:binding(lensLayout,[color,color,linear]),
+    const lighting=[{buffer:globals},shadow,compare,pool.texture(grass).view,filter(true)];
+    targets={w,h,shadow,depth,color,ms,samples,blur,lighting,extract:binding(lensLayout,[color,color,linear]),
       finish:binding(lensLayout,[color,blur,linear]),dispose:()=>owned.forEach(t=>t.destroy())};
     Object.assign(stats,{width:w,height:h,samples,shadow:sz,bloom:high?[Math.ceil(w/4),Math.ceil(h/4)]:null});
   }
@@ -163,6 +163,8 @@ export async function webGPU(canvas, fail) {
   function render(scene,camera,time) {
     stats.calls=stats.triangles=0;
     const items=collect(scene,camera,quality,time),enc=device.createCommandEncoder();
+    const sky=pool.texture(scene.userData.skyline).view;
+    if(targets.sky!==sky){targets.sky=sky;targets.global=binding(sceneLayout,[...targets.lighting,sky]);}
     if(quality!=='low') paint(enc,items,true);
     paint(enc,items,false);
     if(quality==='high') {screen(enc,targets.blur,bright,targets.extract);stats.calls++;}

@@ -1,11 +1,11 @@
 import { motionMasks } from '../dynamics.js';
-import * as T from 'three';
+import { identity,product,axisLength,normals,sunMatrix,clippingPlanes,inView } from './math.js';
 
 export const STRIDE = 20;
 export const MAX_DRAWS = 512, MAX_SKINS = 16, BONES = 32;
-const temp = new T.Matrix4(), normal = new T.Matrix4(), inv = new T.Matrix4();
-const axis = new T.Vector3(), origin = new T.Vector3();
-const white = new T.Color(1,1,1);
+const temp=new Float64Array(16);
+// Material codes of imported scene assets.
+const additive=2, doubleSide=2, backSide=1;
 const channels = ['getX','getY','getZ','getW'];
 const corners = [0,0,1,0,1,1,0,1];
 const quad = [0,1,2,0,2,3];
@@ -69,9 +69,7 @@ export function packInstances(o) {
   const count=o.isInstancedMesh ? o.count : 1;
   const data=new Float32Array(count*20);
   for (let i=0;i<count;i++) {
-    if (o.isInstancedMesh) o.getMatrixAt(i,temp);
-    else temp.identity();
-    temp.toArray(data,i*20);
+    data.set(o.isInstancedMesh?o.instanceMatrix.array.subarray(i*16,i*16+16):identity,i*20);
     const c=o.instanceColor;
     data[i*20+16]=c?.getX(i) ?? 1;
     data[i*20+17]=c?.getY(i) ?? 1;
@@ -85,10 +83,8 @@ const order = (a,b) => a.layer-b.layer || (a.blend && b.blend ? b.dist-a.dist : 
 export function createDrawList(api) {
   const view = new Float32Array(64), draws=new Float32Array(MAX_DRAWS*64);
   const bones=new Float32Array(MAX_SKINS*BONES*16);
-  const vp=new T.Matrix4(), frustum=new T.Frustum();
-  const key = new T.OrthographicCamera(-12,12,12,-12,4,36);
-  key.position.set(-5.4,17,-4.8); key.lookAt(0,0,0); key.updateMatrixWorld();
-  temp.multiplyMatrices(key.projectionMatrix,key.matrixWorldInverse).toArray(view,16);
+  const frustum=new Float32Array(24);
+  sunMatrix(view,16,-5.4,17,-4.8);
   const items=[], cache=new WeakMap();
   let camera, palettes;
   const mirrors=[];
@@ -124,7 +120,7 @@ export function createDrawList(api) {
     const m=o.material;
     if (!m.visible || m.opacity<=0) return;
     // Keep off-screen casters if their shadow can fall inside the court.
-    if (!o.castShadow && !o.isSprite && o.frustumCulled && !frustum.intersectsObject(o)) return;
+    if (!o.castShadow && !o.isSprite && o.frustumCulled && !inView(frustum,o)) return;
     if (items.length>=MAX_DRAWS) throw Error('Fuego draw capacity exceeded');
     const g=o.geometry, a=g.attributes, index=items.length;
     let packet=cache.get(o);
@@ -141,28 +137,28 @@ export function createDrawList(api) {
     packet.texture=api.texture(tex);
     packet.mat=m;
     packet.layer=(m.transparent ? 100 : 0)+o.renderOrder;
-    packet.dist=origin.setFromMatrixPosition(o.matrixWorld).distanceToSquared(camera.position);
+    const mat=o.matrixWorld.elements,pos=camera.position;
+    packet.dist=m.transparent || o.isSkinnedMesh || o.userData.attachment ? (mat[12]-pos.x)**2+(mat[13]-pos.y)**2+(mat[14]-pos.z)**2 : 0;
     packet.slot=index; packet.skin=0;
     packet.lines=!!o.isLine;
-    packet.blend=m.transparent ? (m.blending===T.AdditiveBlending ? 2 : 1) : 0;
-    packet.cull=m.side===T.DoubleSide || o.isPoints || o.isSprite ? 0 : m.side===T.BackSide ? 2 : 1;
+    packet.blend=m.transparent ? (m.blending===additive ? 2 : 1) : 0;
+    packet.cull=m.side===doubleSide || o.isPoints || o.isSprite ? 0 : m.side===backSide ? 2 : 1;
     packet.depth=m.depthTest ? m.depthWrite ? 2 : 1 : 0;
     items.push(packet);
     const k=64*index;
     o.matrixWorld.toArray(draws,k);
-    normal.copy(o.matrixWorld).invert().transpose().toArray(draws,k+16);
+    normals(draws,k+16,mat);
     if (o.isSkinnedMesh) {
       const sk=o.skeleton;
       if (palettes>=MAX_SKINS || sk.bones.length>BONES) throw Error('Fuego skin capacity exceeded');
       packet.skin=palettes++;
       sk.update();
       for (let i=0;i<sk.bones.length;i++) {
-        inv.fromArray(sk.boneMatrices,i*16);
-        temp.multiplyMatrices(o.bindMatrixInverse,inv).multiply(o.bindMatrix);
-        temp.toArray(bones,(packet.skin*BONES+i)*16);
+        product(temp,0,o.bindMatrixInverse.elements,sk.boneMatrices,i*16);
+        product(bones,(packet.skin*BONES+i)*16,temp,o.bindMatrix.elements);
       }
     }
-    (m.color ?? white).toArray(draws,k+32);
+    if(m.color)m.color.toArray(draws,k+32);else draws.fill(1,k+32,k+35);
     draws[k+35]=m.opacity;
     for(let c=0;c<3;c++) draws[k+36+c]=m.emissive ? (c===0 ? m.emissive.r : c===1 ? m.emissive.g : m.emissive.b)*m.emissiveIntensity : 0;
     draws[k+39]=m.alphaTest || 0;
@@ -170,11 +166,11 @@ export function createDrawList(api) {
     draws[k+42]=tex?.offset.x ?? 0; draws[k+43]=tex?.offset.y ?? 0;
     draws[k+44]=o.isSkinnedMesh ? 1 : 0;
     draws[k+45]=m.userData.fuego ?? (m.isMeshStandardMaterial ? 1 : 0);
-    draws[k+46]=m.alphaMap ? 2 : tex?.colorSpace===T.SRGBColorSpace ? 1 : 0;
+    draws[k+46]=m.alphaMap ? 2 : tex?.colorSpace==='srgb' ? 1 : 0;
     draws[k+47]=m.emissiveMap ? 1 : 0;
     draws[k+48]=m.roughness ?? 1; draws[k+49]=m.metalness ?? 0;
-    draws[k+50]=o.isSprite ? axis.setFromMatrixColumn(o.matrixWorld,0).length() : o.isPoints ? m.size*0.42 : 0;
-    draws[k+51]=o.isSprite ? axis.setFromMatrixColumn(o.matrixWorld,1).length() : draws[k+50];
+    draws[k+50]=o.isSprite ? axisLength(mat,0) : o.isPoints ? m.size*0.42 : 0;
+    draws[k+51]=o.isSprite ? axisLength(mat,4) : draws[k+50];
     draws[k+52]=o.receiveShadow ? 1 : 0;
     draws[k+53]=m.fog ? 1 : 0;
     draws[k+54]=m.polygonOffset ? -0.00006 : 0;
@@ -185,12 +181,10 @@ export function createDrawList(api) {
   function collect(scene,cam,quality,time) {
     camera=cam;
     scene.updateMatrixWorld(); camera.updateMatrixWorld();
-    vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(vp);
-    vp.toArray(view,0);
+    product(view,0,camera.projectionMatrix.elements,camera.matrixWorldInverse.elements);
+    clippingPlanes(frustum,view);
     camera.position.toArray(view,32); view[35]=time;
-    axis.setFromMatrixColumn(camera.matrixWorld,0).toArray(view,36);
-    axis.setFromMatrixColumn(camera.matrixWorld,1).toArray(view,40);
+    for(let i=0;i<3;i++){view[36+i]=camera.matrixWorld.elements[i];view[40+i]=camera.matrixWorld.elements[4+i];}
     view[39]=quality==='high'?2:quality==='mid'?1:0;
     view[43]=quality==='high'?2048:1024;
     items.length=0; palettes=1;

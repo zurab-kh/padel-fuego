@@ -65,11 +65,16 @@ const GZIP = new Set(['.html', '.js', '.json', '.css', '.svg', '.webmanifest']);
 const gzCache = new Map();
 
 const store = new Store();
-let api = null;
+let api = null, league;
 const server = http.createServer((req, res) => {
   let url;
   try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); return res.end(); }
   if (url.includes('\0')) { res.writeHead(400); return res.end(); }   // a NUL byte makes fs.stat throw (would end the process)
+  if (url === '/api/ladder' && req.method==='GET') {
+    res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});
+    const user=api?.acc.byToken(req.headers['x-pf-tok']||'');
+    return res.end(JSON.stringify(league.board(user)));
+  }
   if (url === '/healthz') { res.writeHead(200); return res.end('ok'); }
   if (url.startsWith('/api/')) {
     if (!api) { res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2' }); return res.end('{"err":"starting"}'); }
@@ -165,12 +170,24 @@ setInterval(() => { const n = [...wss.clients].filter((w) => w.readyState === 1 
 // keeping per-socket order, so a slow or VPN'd connection can be reproduced locally. Off in production.
 const SIM_D = +process.env.NETSIM_DELAY_MS || 0, SIM_J = +process.env.NETSIM_JITTER_MS || 0;
 const SIM_U = +process.env.NETSIM_UP_MS || 0, SIM_UJ = +process.env.NETSIM_UP_JITTER_MS || 0;
+// Separate FIFO queues are essential here. Independent timers with the same
+// nominal deadline may run in reverse order when the OS rounds their delay.
+function simulate(ws,key,base,jitter,deliver) {
+  const queue=ws[key]??=[];
+  const at=Math.max(queue.at(-1)?.at||0,performance.now()+base+Math.random()*jitter);
+  queue.push({at,deliver});
+  if(queue.length>1)return;
+  function flush(){
+    if(ws.readyState!==1){queue.length=0;return;}
+    while(queue.length && queue[0].at<=performance.now())queue.shift().deliver();
+    if(queue.length)setTimeout(flush,Math.max(1,Math.ceil(queue[0].at-performance.now())));
+  }
+  setTimeout(flush,Math.max(1,Math.ceil(at-performance.now())));
+}
 function out(ws, data) {
   if (ws.readyState !== 1) return;
   if (!SIM_D && !SIM_J) return ws.send(data);
-  const at = Math.max(ws.simLast || 0, Date.now() + SIM_D + Math.random() * SIM_J);
-  ws.simLast = at;
-  setTimeout(() => { if (ws.readyState === 1) ws.send(data); }, at - Date.now());
+  simulate(ws,"downlink",SIM_D,SIM_J,()=>ws.send(data));
 }
 function send(ws, msg) { out(ws, JSON.stringify(msg)); }
 function broadcast(room, msg, except) {
@@ -202,6 +219,7 @@ function flushLater(ws) {
 }
 function leave(ws, room) {
   const m = rooms.get(room); if (!m || !m.has(ws.peer)) return;
+  league.leave(ws.peer,room);
   m.delete(ws.peer); ws.rooms.delete(room);
   if (ws.pend) for (const key of ws.pend.keys()) if (key.startsWith(room + '|')) ws.pend.delete(key);
   for (const o of m.values()) if (o.pend) o.pend.delete(room + '|' + ws.peer);   // no stale frame after its 'left'
@@ -216,14 +234,13 @@ wss.on('connection', (ws) => {
   ws.rooms = new Map();             // room -> presence
   ws.alive = true; ws.at = Date.now();
   ws.on('pong', () => { ws.alive = true; });
-  live.set(ws.key, ws);
+  live.set(ws.key, ws); league.connect(ws);
   send(ws, { t: 'hello', peer: ws.peer, key: ws.key });
   let budget = 60, last = Date.now();
   // test-only uplink delay (NETSIM_UP_MS / NETSIM_UP_JITTER_MS): incoming frames are handled late, in order
   if (SIM_U || SIM_UJ) {
     ws.on('message', (raw) => {
-      const at = Math.max(ws.simInLast || 0, Date.now() + SIM_U + Math.random() * SIM_UJ); ws.simInLast = at;
-      setTimeout(() => ws.emit('simmsg', raw), at - Date.now());
+      simulate(ws,"uplink",SIM_U,SIM_UJ,()=>ws.emit("simmsg",raw));
     });
   }
   ws.on(SIM_U || SIM_UJ ? 'simmsg' : 'message', (raw) => {
@@ -231,6 +248,8 @@ wss.on('connection', (ws) => {
     const now = Date.now(); budget = Math.min(120, budget + (now - last) * 0.06); last = now;
     if (budget < 1) return; budget -= 1;
     let msg; try { msg = JSON.parse(raw); } catch { return; }
+    if(ws.replaced || ws.readyState!==1)return;
+    if(msg?.t==='arena')return league.handle(ws,msg);
     // clock sync: echo the client's stamp with the server's clock (NTP-style, the client keeps the fastest round trip)
     if (msg && msg.t === 'time' && Number.isFinite(msg.c)) return send(ws, { t: 'time', c: msg.c, s: Date.now() });
     // what the player is doing (menu, a bot match, online…) and, once, which account: shown only in the back office
@@ -251,9 +270,10 @@ wss.on('connection', (ws) => {
         if (!o || o === ws || o.peer !== msg.peer) return;
         o.replaced = true; old = o; try { o.terminate(); } catch {}
       }
+      const tempPeer=ws.peer;
       live.delete(ws.key);
       ws.peer = old.peer; ws.key = msg.key; ws.uid = ws.uid || old.uid; ws.at = old.at || ws.at; ws.rooms = old.rooms; old.rooms = new Map();
-      live.set(ws.key, ws);
+      live.set(ws.key, ws); league.connect(ws,tempPeer);
       for (const room of ws.rooms.keys()) { const m = rooms.get(room); if (m) m.set(ws.peer, ws); }
       return send(ws, { t: 'hello', peer: ws.peer, key: ws.key, resumed: true });
     }
@@ -277,6 +297,7 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'leave') leave(ws, room);
   });
   ws.on('close', () => {
+    league.disconnect(ws);
     if (live.get(ws.key) === ws) live.delete(ws.key);
     if (ws.replaced || !ws.rooms.size) return;
     // keep the seats for a while; leave for real only if nobody comes back with the key
@@ -290,7 +311,10 @@ setInterval(() => {
   for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); }
 }, 20000);
 
-server.listen(PORT, process.env.PF_BIND || undefined, () => console.log('Padel Fuego on :' + PORT));
+import('./lib/league.mjs').then(({createLeague})=>{
+  league=createLeague({store,rooms,send,account:token=>api?.acc.byToken(token)});
+  server.listen(PORT, process.env.PF_BIND || undefined, () => console.log('Padel Fuego on :' + PORT));
+});
 // Render's free plan puts an idle service to sleep after 15 minutes, and waking it takes ~30–50 s (slow first load,
 // a late update check, online rooms unavailable). One service running all month fits the free hours, so keep it up.
 if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== '0') {

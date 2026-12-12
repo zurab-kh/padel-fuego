@@ -72,12 +72,12 @@ test('fractional turf contact uses the exact location and conserves remainder ti
 });
 
 test('TripoSR assets decode with outward faces, vertex colours and mobile triangle limits',async()=>{
-  for(const name of ['head0','head1','head2','cap']){
+  for(const name of ['head0','head1','head2','head3','head4','head5','cap']){
     const b=readFileSync('public/assets/models/'+name+'.glb');
     const model=await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),'');
     const {index,attributes}=model.scene.getObjectByProperty('isMesh',true).geometry;
     assert.ok(attributes.color);
-    assert.ok(index.count/3 <= (name==='cap'?1700:5300));
+    assert.ok(index.count/3 <= (name==='cap'?1700:['head3','head4','head5'].includes(name)?9600:5300));
     const a=new Vector3(),v=new Vector3(),w=new Vector3();
     let volume=0;
     for(let i=0;i<index.count;i+=3){

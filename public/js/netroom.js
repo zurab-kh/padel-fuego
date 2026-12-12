@@ -29,7 +29,7 @@ export function createRoomClient(url) {
     clk.timer = setInterval(() => { syncTick(); if (++n === 6) { clearInterval(clk.timer); clk.timer = setInterval(syncTick, 2000); } }, 160);
   }
   const rooms = new Map();
-  const connL = new Set();
+  const connL = new Set(), arenaL=new Set();
   const st = (name) => {
     let s = rooms.get(name);
     if (!s) { s = { name, peers: new Map(), mine: {}, L: new Set(), E: new Set(), want: false, ok: false, waiters: [], snap: Object.freeze([]), timer: 0, tok: '' }; rooms.set(name, s); }
@@ -100,6 +100,7 @@ export function createRoomClient(url) {
   function onMessage(e) {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'hello') { myPeer = m.peer; if (m.key) myKey = m.key; return; }
+      if(m.t==='arena'){ for(const f of arenaL) f(m,myPeer); return; }
       if (m.t === 'time') { onTime(m); return; }
       const s = rooms.get(m.room); if (!s) return;
       if (m.t === 'joined') {
@@ -146,6 +147,11 @@ export function createRoomClient(url) {
   const base = api('lobby');
   return Object.freeze({
     ...base,
+    onArena(fn){arenaL.add(fn);return ()=>arenaL.delete(fn)},
+    arena(op,data={}){
+      if(!isOpen || (op==='input' && !data.hit && ws.bufferedAmount>6000))return false;
+      raw({...data,t:'arena',op});return true;
+    },
     dispose() {
       if (disposed) return;
       disposed = true; isOpen = false;
@@ -157,7 +163,7 @@ export function createRoomClient(url) {
         s.L.clear(); s.E.clear();
         for (const w of s.waiters.splice(0)) w.rej({code:'closed'});
       }
-      rooms.clear(); connL.clear(); departed.clear();
+      rooms.clear(); connL.clear(); arenaL.clear(); departed.clear();
       ws.onopen = ws.onclose = ws.onmessage = null;
       ws.close();
     },
