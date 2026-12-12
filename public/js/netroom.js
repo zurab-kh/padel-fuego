@@ -1,9 +1,27 @@
 // Fuego room transport. Snapshots replace previous state per seat.
 export function createRoomClient(url) {
   let disposed = false, retryTimer = 0;
+  // Keys stay in this tab. An invite opened in a new tab must not take
+  // over the originating socket, even when sessionStorage was cloned.
+  const ticket='pf.arena.resume';
+  let restoring='',restoredRoom='',savedAt=0,activeId='',pendingExit=false;
+  function remember(id){
+    if(id===activeId && Date.now()-savedAt<1000 && id)return;
+    activeId=id;savedAt=Date.now();
+    try{
+      if(!id)sessionStorage.removeItem(ticket);
+      else sessionStorage.setItem(ticket,JSON.stringify({id,peer:myPeer,key:myKey,at:savedAt}));
+    }catch{}
+  }
   const departed = new Set();
   let myState = '', myTok = '';   // what this player is doing (for the owner's back office), resent after a reconnect
   let ws = null, myPeer = null, myKey = null, isOpen = false, retry = 800, lastArrival = 0, dropTimer = 0, pingAt = 0;
+  try{
+    const prev=JSON.parse(sessionStorage.getItem(ticket));
+    if(prev && Date.now()-prev.at<16000 && performance.getEntriesByType('navigation')[0]?.type==='reload'){
+      myPeer=prev.peer;myKey=prev.key;restoring=prev.id;
+    }
+  }catch{}
   // ---- clock sync with the server (NTP-style): keep the samples with the fastest round trips ----
   const clk = { off: 0, rtt: 0, min: 0, ok: false, samples: [], timer: 0, jit: 0 };
   function syncTick() { if (!pingAt) pingAt = performance.now(); raw({ t: 'time', c: performance.timeOrigin + performance.now() }); }
@@ -61,6 +79,7 @@ export function createRoomClient(url) {
       isOpen = true; retry = 800; pingAt = 0; startSync();
       // back after a drop: ask for our old peer id first (the server keeps our seats ~15 s), then rejoin the rooms
       if (myPeer && myKey) raw({ t: 'resume', peer: myPeer, key: myKey });
+      if(pendingExit){raw({t:'arena',op:'leave'});pendingExit=false;}
       for (const room of departed) raw({t:'leave', room});
       departed.clear();
       for (const s of rooms.values()) if (s.want) raw(joinMsg(s));
@@ -100,7 +119,17 @@ export function createRoomClient(url) {
   function onMessage(e) {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'hello') { myPeer = m.peer; if (m.key) myKey = m.key; return; }
-      if(m.t==='arena'){ for(const f of arenaL) f(m,myPeer); return; }
+      if(m.t==='arena'){
+        if(m.op==='state'){
+          m.restored=m.id===restoring;
+          if(m.restored && !m.spectator && !m.ranked && !m.tour && /^[A-Z0-9]{4}$/.test(m.h.code))
+            restoredRoom='pf-'+m.h.code.toLowerCase();
+          restoring='';
+          remember(m.h.ph==='over'?'':m.id);
+        }else if(m.op==='ended')remember('');
+        for(const f of arenaL) f(m,myPeer);
+        return;
+      }
       if (m.t === 'time') { onTime(m); return; }
       const s = rooms.get(m.room); if (!s) return;
       if (m.t === 'joined') {
@@ -149,6 +178,13 @@ export function createRoomClient(url) {
     ...base,
     onArena(fn){arenaL.add(fn);return ()=>arenaL.delete(fn)},
     arena(op,data={}){
+      if(op==='leave'){
+        restoring='';remember('');pendingExit=!isOpen;
+        if(restoredRoom){
+          if(isOpen)raw({t:'leave',room:restoredRoom});else departed.add(restoredRoom);
+          restoredRoom='';
+        }
+      }
       if(!isOpen || (op==='input' && !data.hit && ws.bufferedAmount>6000))return false;
       raw({...data,t:'arena',op});return true;
     },

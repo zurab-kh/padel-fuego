@@ -114,3 +114,15 @@ test('score audio respects mute, suspended contexts and win/loss direction', () 
   s.enabled=true; s.score(true); s.score(false);
   assert.ok(notes[0]<notes[1] && notes[2]>notes[3]);
 });
+
+test('3x phone retains density in landscape and recovers after rotation',()=>{
+  const b=new FrameBudget();
+  for(const [w,h] of [[956,440],[440,956]]){
+    assert.equal(b.pixelRatio('mid',w,h,3),2.5);
+    assert.equal(b.pixelRatio('high',w,h,3),3);
+    for(let i=0;i<320;i++)b.measure(1/30);
+    assert.ok(b.pixelRatio('mid',w,h,3)>=1.79);
+    assert.ok(b.pixelRatio('high',w,h,3)>=2.39);
+    b.reset();
+  }
+});

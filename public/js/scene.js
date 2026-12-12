@@ -1238,6 +1238,14 @@ export function createScene(canvas, opts = {}) {
       }
       pm.bones.Spine1?.rotateX(0.045+Math.sin(st.previewTime*1.6)*0.012);
     }
+    // Shoulder counter-rotation follows distance travelled. Ease back to
+    // the recorded stroke as the racket approaches the contact solver.
+    if(!st.preview && sp>0.3 && !st.mood){
+      pm.stridePhase=((pm.stridePhase||0)+dt*sp*2.7*pm.style.cadence)%(2*Math.PI);
+      const weight=smooth(0.3,3.6,sp)*(1-pm.strokeW)*(1-(prep?.w||0));
+      pm.bones.Spine1?.rotateY(Math.sin(pm.stridePhase)*0.064*weight);
+      pm.bones.Spine2?.rotateX(0.046*weight);
+    }
     // smash hop
     let hopT = 0;
     // Start the jump before impact and preserve the height reached at
@@ -1295,6 +1303,9 @@ export function createScene(canvas, opts = {}) {
       K.lhand.set(-0.286,0.129,pm.stance.legs[0].hipY-0.032+0.008*breath);
       K.tw=0;
     }
+    if(st.salute){
+      K.lhand.lerp(_tQ.set(-0.41,0.28,1.78),st.salute);
+    }
     const runK = Math.min(1, sp / 5);
     // procedural arm weight flows between the clip-driven pose and the stroke path (never a 0 → 1 step)
     const wBase = st.preview?1:(0.85 - runK * 0.35) * (1 - (pm.mocapLocoW || 0));
@@ -1305,7 +1316,7 @@ export function createScene(canvas, opts = {}) {
     const toWorld = (v, out) => pm.body.localToWorld(out.set(-v.x, v.z, v.y)); // (R,F,U) → world
     solveLimb(b.RightArm, b.RightForeArm, b.RightHand, toWorld(K.hand, _tA), toWorld(K.pole, _tP).sub(pm.body.getWorldPosition(_tO)), wArm);
     if (b.LeftArm && b.LeftForeArm && b.LeftHand)
-      solveLimb(b.LeftArm, b.LeftForeArm, b.LeftHand, toWorld(K.lhand, _tA), toWorld(_tQ.set(-0.6, -0.4, -0.7), _tP).sub(pm.body.getWorldPosition(_tO)), wArm * 0.9);
+      solveLimb(b.LeftArm, b.LeftForeArm, b.LeftHand, toWorld(K.lhand, _tA), toWorld(_tQ.set(-0.6, -0.4, -0.7), _tP).sub(pm.body.getWorldPosition(_tO)), Math.max(wArm * 0.9,st.salute||0));
     if(st.preview && b.LeftHand){
       const tip=b.LeftHand.children.find(c=>c.isBone);
       if(tip)aimBone(b.LeftHand,tip,_v3.set(-0.14,-0.97,0.18).normalize().applyQuaternion(pm.body.quaternion),1);
@@ -1775,8 +1786,10 @@ export function createScene(canvas, opts = {}) {
     resize();
   }
   function resize() {
-    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
-    const ratio = debugRatio ?? budget.pixelRatio(quality, w, h, window.devicePixelRatio || 1);
+    const w = opts.phoneBenchmark ? 956 : Math.max(1, window.innerWidth);
+    const h = opts.phoneBenchmark ? 440 : Math.max(1, window.innerHeight);
+    if ((w > h) !== (camera.aspect > 1)) budget.reset();
+    const ratio = debugRatio ?? budget.pixelRatio(quality, w, h, opts.phoneBenchmark ? 3 : window.devicePixelRatio || 1);
     display.resize(Math.max(1,Math.floor(w*ratio)), Math.max(1,Math.floor(h*ratio)),quality,quality==='low'?null:turf.fibers);
     camera.aspect = w / h;
     // wide phone landscape: a narrower vertical angle and a lower aim fill the width with the court instead of sky
@@ -1822,7 +1835,7 @@ export function createScene(canvas, opts = {}) {
 
   function shake(a) { if (reducedMotion.matches) return; shakeAmp = Math.max(shakeAmp, a); }
   function zoomPunch(a) { if (reducedMotion.matches) return; punch = Math.max(punch, a); }
-  function setQuality(q) { if (q !== quality) { quality = q; applyQuality(); } }
+  function setQuality(q) { if (q !== quality) { quality = q; budget.reset(); applyQuality(); } }
 
   // cinematic camera: match intro fly-over
   let introT = -1, introDur = 0, dbgCam = null;
@@ -1853,12 +1866,12 @@ export function createScene(canvas, opts = {}) {
   function cinematic(dt, out, look) {
     if (introT >= 0) {
       introT += dt;
-      const k = Math.min(1, introT / introDur), a = (1 - k) * Math.PI * 1.1 + 0.15;
+      const k = Math.min(1, introT / introDur), blend=smooth(0.06,1,k);
       const s = teamSign(viewTeam);
       camTargets(final, fLook);
-      out.set(Math.sin(a) * 18 * (1 - k * 0.3), 9 - k * 2.5, s * Math.cos(a) * 18 * (1 - k * 0.3));
-      out.lerp(final, k * k);
-      look.set(0, 0.5, 0).lerp(fLook, k * k);
+      out.set(s*(4.25-2.8*k),2.15+1.6*k,s*(12.4+1.4*k));
+      out.lerp(final,blend);
+      look.set(0,1.05,s*6.9).lerp(fLook,blend);
       if (k >= 1) introT = -1;
       return true;
     }
@@ -1868,7 +1881,7 @@ export function createScene(canvas, opts = {}) {
   let adOff = 0;
   const lookS = new Fuego.Vector3();
   function render(dt, realDt = dt) {
-    if (budget.measure(realDt)) resize();   // the real frame time independent of hit-stop
+    if (!dbgCam && budget.measure(realDt)) resize();   // the real frame time independent of hit-stop
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     fenceUpdate(Math.min(dt, 0.05));

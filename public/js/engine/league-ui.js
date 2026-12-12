@@ -9,7 +9,7 @@ export function leagueUI({account,net,loadout,show,expired,play}) {
     el('findMatch').firstElementChild.textContent=on?'Отменить поиск':'Найти соперника';
     el('findMatch').setAttribute('aria-pressed',String(on));
     el('createRoom').disabled=on||!net.available;
-    el('joinBtn').disabled=on||!net.available;
+    el('watchBtn').disabled=el('joinBtn').disabled=on||!net.available;
     for(const b of document.querySelectorAll('#modeOnline button,#online [data-step],#rooms button'))b.disabled=on;
     el('rooms').inert=on;el('codeIn').disabled=on;
     note(on?'Ищем игроков · '+(loadout().mode==='2v2'?'2 на 2':'1 на 1'):'Лига · 11 очков за матч');
@@ -53,16 +53,16 @@ export function leagueUI({account,net,loadout,show,expired,play}) {
       room.onConnection(connected=>{if(!connected && searching){wait(false);note('Соединение прервано. Повтори поиск.')}});
       room.onArena((packet,peer)=>{
         if(packet.op==='error'){
-          wait(false);note(packet.reason);
+          net.starting=false;wait(false);note(packet.reason);
           el('lobbyStatus').textContent=packet.reason;
         }
         if(packet.op==='ended' && net.arena===packet.id){
           expired();
         }
         if(packet.op!=='state')return;
-        if(!net.arena&&!net.game&&!searching){room.arena('leave');return}
+        if(!net.arena&&!net.game&&!searching&&!net.starting&&!packet.restored){room.arena('leave');return}
         if(searching)wait(false);
-        play(packet,peer);
+        net.starting=false;play(packet,peer);
       });
     }
   };

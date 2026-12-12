@@ -106,3 +106,42 @@ test('roster styles differ in court coverage and shot decisions with identical i
  }
  assert.equal(styles.size,14);assert.ok(picks.size>=3);
 });
+
+test('server history interpolates at contact and bounds the lag window',()=>{
+  const make=()=>new Match({slots:[[1,'a'],[1,'b']],now:10});
+  const g=make();
+  const x=g.players[1].x;
+  g.input(1,{rid:1,ts:10,x:4,z:-8.6},10);
+  g.tick(10.02);g.tick(10.04);
+  const mid=g.paths[1].at(10.03,g.players[1]);
+  assert.ok(Math.abs(mid.x-x-0.1875)<1e-5);
+  const cmd={rid:1,ts:11.72,hit:{s:1,t0:11.72,kind:'serve',power:0.5}};
+  assert.ok(!make().input(0,cmd,12,0.01));
+  assert.ok(make().input(0,cmd,12,0.15));
+  assert.ok(!make().input(0,cmd,12.2,0.24));
+  assert.ok(!make().input(0,{...cmd,hit:{...cmd.hit,aim:'nan'}},12,0.15));
+});
+
+test('server match writes exactly one result per round and advances Mexicano',async()=>{
+  const {createApi}=await import('../lib/api.js');
+  const t={id:'match',st:'live',fmt:'mexicano',pts:11,rounds:2,
+    players:['A','B','C','D'].map(n=>({id:n,n})),R:[{bye:[],m:[{a:[0,1],b:[2,3],sa:null,sb:null}]}]};
+  let saves=0;
+  const store={all:()=>[],get:()=>t,put:()=>saves++};
+  const token=process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  let api;
+  try{api=createApi(store)}finally{if(token)process.env.TELEGRAM_BOT_TOKEN=token}
+  for(let r=0;r<2;r++){
+    const g=new Match({slots:t.players.map(()=>[0,'']),now:1,pts:t.pts,seed:r+1});
+    g.tour={id:t.id,r,m:0};
+    for(let i=1;i<20000 && g.winner<0;i++)g.tick(1+i/40);
+    assert.ok(api.recordGame(g,Date.now()/1000));
+    assert.equal(api.recordGame(g,Date.now()/1000),false);
+    const m=t.R[r].m[0];
+    assert.deepEqual([m.sa,m.sb],g.score.p);
+    assert.equal(m.by,'server');
+    assert.equal(t.R.length,2);
+  }
+  assert.equal(t.st,'done');assert.equal(saves,2);
+});

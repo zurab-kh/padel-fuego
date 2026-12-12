@@ -233,7 +233,14 @@ wss.on('connection', (ws) => {
   ws.key = crypto.randomBytes(12).toString('base64url');   // secret: only this client can resume this peer id
   ws.rooms = new Map();             // room -> presence
   ws.alive = true; ws.at = Date.now();
-  ws.on('pong', () => { ws.alive = true; });
+  ws.on('pong', data => {
+    ws.alive=true;
+    if(ws.probe && data.toString()===ws.probe){
+      ws.lag=Math.min(0.25,(Date.now()-Number(ws.probe))/2000);
+      ws.probe=null;
+    }
+  });
+  ws.probe=String(Date.now());ws.ping(ws.probe);
   live.set(ws.key, ws); league.connect(ws);
   send(ws, { t: 'hello', peer: ws.peer, key: ws.key });
   let budget = 60, last = Date.now();
@@ -299,7 +306,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     league.disconnect(ws);
     if (live.get(ws.key) === ws) live.delete(ws.key);
-    if (ws.replaced || !ws.rooms.size) return;
+    if (ws.replaced || (!ws.rooms.size && !league.holds(ws.peer))) return;
     // keep the seats for a while; leave for real only if nobody comes back with the key
     const timer = setTimeout(() => { ghosts.delete(ws.key); for (const room of [...ws.rooms.keys()]) { const m = rooms.get(room); if (m && m.get(ws.peer) === ws) leave(ws, room); } }, GRACE);
     timer.unref && timer.unref();
@@ -308,11 +315,11 @@ wss.on('connection', (ws) => {
 });
 
 setInterval(() => {
-  for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); }
+  for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive=false;ws.probe=String(Date.now());ws.ping(ws.probe); }
 }, 20000);
 
 import('./lib/league.mjs').then(({createLeague})=>{
-  league=createLeague({store,rooms,send,account:token=>api?.acc.byToken(token)});
+  league=createLeague({store,rooms,send,recordGame:(g,now)=>api.recordGame(g,now),account:token=>api?.acc.byToken(token)});
   server.listen(PORT, process.env.PF_BIND || undefined, () => console.log('Padel Fuego on :' + PORT));
 });
 // Render's free plan puts an idle service to sleep after 15 minutes, and waking it takes ~30–50 s (slow first load,

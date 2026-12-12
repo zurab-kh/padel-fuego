@@ -72,7 +72,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'3.1.1');
+    assert.equal(release.label,'3.2.0');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
@@ -198,6 +198,31 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     assert.equal(new Set(states.map(s=>s.id)).size,1);assert.equal(states[0].h.sl.length,4);
     group.forEach(c=>c.arena('leave'));await sleep(200);
   });
+
+  await t.test('server binds tournament seats to accounts and blocks client score submission',async()=>{
+    const initial=await post('t',{tok,name:'Live Cup',fmt:'mexicano',pts:11,rounds:2,join:false});
+    const id=initial.t.id,path='t/'+id+'/';
+    for(const token of users)await post(path+'join',{tok:token});
+    await post(path+'start',{tok});
+    const before=errors.length;
+    const match={id,r:0,m:0};
+    group[2].arena('tournament',{...match,token:tok});
+    await until(()=>errors.length>before,'non participant refused');
+    group[2].arena('tournament',{...match,token:users[2]});
+    await until(()=>states[2].tour?.id===id,'server tournament launched');
+    group[3].arena('tournament',{...match,token:users[3]});
+    await until(()=>states[3].id===states[2].id && states[2].h.sl.filter(s=>s[0]).length===2,'second seat joined');
+    assert.equal(states[2].h.pts,11);
+    for(const action of ['live','result']){
+      const res=await fetch(url+'/api/'+path+action,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({tok:users[2],r:0,m:0,a:11,b:0})});
+      assert.equal(res.status,403);
+    }
+    const current=(await (await fetch(url+'/api/t/'+id)).json()).t.R[0].m[0];
+    assert.equal(current.sa,null);
+    assert.deepEqual([current.live.a,current.live.b],[0,0]);
+    group[2].arena('leave');group[3].arena('leave');await sleep(250);
+  });
   await t.test('friendly match stays alive after the captain exits',async()=>{
     const r=await group[0].join('pf-pro1'),s=await group[1].join('pf-pro1');
     await until(()=>r.peers().length===2,'party');
@@ -205,6 +230,36 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     group[0].arena('start',{sl,room:r.name,city:2,len:2,diff:1});
     await until(()=>states[0].h.code==='PRO1' && states[1].h.code==='PRO1','friendly start');
     const id=states[1].id;
+    group[2].arena('watch',{code:'PRO1'});
+    await until(()=>states[2].spectator && states[1].viewers===1,'spectator joined');
+    assert.equal(states[2].id,id);
+    const ts=group[2].serverNow();
+    group[2].arena('input',{id,ts,rid:1,hit:{s:1,t0:ts,kind:'serve',power:1}});
+    await sleep(220);
+    assert.equal(states[0].h.seq,0);
+    group[2].arena('leave');
+    await until(()=>!states[1].viewers,'spectator left');
+    // Simulate a reload with an entirely new client and no in-memory key.
+    const storage=new Map();
+    globalThis.sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>{if(JSON.parse(v).peer===states[3].peer)storage.set(k,v)},removeItem:k=>storage.delete(k)};
+    const perf=globalThis.performance;
+    try{
+      group[3].arena('watch',{code:'PRO1'});
+      await until(()=>states[3].spectator && JSON.parse(storage.get('pf.arena.resume')||'{}').peer===states[3].peer,'ticket saved');
+      const old=states[3].peer;
+      group[3].dispose();
+      globalThis.performance={timeOrigin:perf.timeOrigin,now:()=>perf.now(),getEntriesByType:()=>[{type:'reload'}]};
+      const other=createRoomClient(socketUrl);clients.push(other);
+      let restored;
+      other.onArena((m,peer)=>{if(m.restored)restored={id:m.id,peer,spectator:m.spectator}});
+      await until(()=>restored,'restore after reload');
+      assert.deepEqual(restored,{id,peer:old,spectator:true});
+      other.arena('leave');
+      assert.equal(storage.size,0);
+    }finally{
+      globalThis.performance=perf;
+      delete globalThis.sessionStorage;
+    }
     await r.leave();
     await until(()=>!states[1].h.sl[0][0] && states[1].h.seq>0,'bot takes over');
     assert.equal(states[1].id,id);assert.equal(states[1].h.city,2);

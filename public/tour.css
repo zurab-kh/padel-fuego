@@ -220,3 +220,12 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
   .release-tabs{gap:16px}
   .release-tabs button{font-size:12px}
 }
+
+#menu.cinema{background:transparent}
+#menu.cinema .tour-art{background:linear-gradient(90deg,#030b1bf7 0%,#051020b8 24%,transparent 57%),linear-gradient(0deg,#020918dc,transparent 30%,transparent 74%,#060d23b5)}
+@media(max-aspect-ratio:1/1){
+ #menu.cinema .tour-art{background:linear-gradient(0deg,#030b19 38%,#030b19ed 48%,transparent 70%,#02091ba3),linear-gradient(90deg,#03132999,transparent 62%)}
+}
+#angleReplay{position:fixed;z-index:45;bottom:calc(24px + var(--sab));left:max(20px,var(--sal));border:1px solid #ffffff3b;background:#081427eb;color:white;font-size:14px;font-weight:750;border-radius:10px;padding:13px 18px}
+#angleReplay:hover,#angleReplay:focus-visible{border-color:#ff8534}
+@media(max-width:520px){#skipReplay:before{display:none}#skipReplay,#angleReplay{font-size:12px;padding:14px 10px}}

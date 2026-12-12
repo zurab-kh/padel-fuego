@@ -27,7 +27,20 @@ export class FrameBudget {
     return true;
   }
 
+  reset() {
+    this.scale = 1;
+    this.elapsed = this.samples = this.slowWindows = this.fastWindows = 0;
+  }
+
   pixelRatio(level, width, height, dpr) {
+    // Retina phones can have fewer CSS pixels than a laptop even at 3x.
+    // Keep silhouettes legible when Safari is capped at 30 Hz (Low Power Mode).
+    if (level !== 'low' && dpr >= 2 && Math.min(width, height) <= 600) {
+      const high = level === 'high';
+      const target = Math.min(dpr, high ? 3 : 2.5);
+      const limit = Math.sqrt((high ? 3900000 : 2700000) / (width * height));
+      return Math.min(limit, target * Math.max(high ? 0.8 : 0.72, this.scale));
+    }
     const maxPixels = level === 'high' ? 3500000 : level === 'mid' ? 2100000 : 1100000;
     const cap = level === 'high' ? 2 : level === 'mid' ? 1.25 : 1;
     const ratio = Math.min(dpr, cap, Math.sqrt(maxPixels / (width * height)));

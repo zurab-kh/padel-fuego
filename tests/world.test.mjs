@@ -41,6 +41,11 @@ test('replay retains only the current rally and a bounded interpolated pose hist
   assert.equal(replay.advance(1/60,scene,0),true);
   assert.ok(Math.abs(player.mesh.g.position.x-104.34)<0.001);
   assert.equal(replay.ball[0],player.mesh.g.position.x);
+  for(const mode of ['За линией','Сбоку','Сверху','Авто']){
+    assert.equal(replay.cycle(),mode);
+    replay.advance(1/60,scene,0);
+    assert.ok(scene.cam.every(Number.isFinite));
+  }
   let steps=0;
   while(replay.advance(1/60,scene,1))assert.ok(++steps<1000);
   replay.stop(scene);

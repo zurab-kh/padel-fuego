@@ -18,7 +18,7 @@ try {
   const {openScene}=await import('./js/scene.js');
   const requested=new URLSearchParams(location.search).get('quality');
   const quality=['low','mid'].includes(requested)?requested:'high';
-  const scene=await openScene(document.querySelector('canvas'),{quality});
+  const scene=await openScene(document.querySelector('canvas'),{quality,phoneBenchmark:new URLSearchParams(location.search).get('phone')==='3'});
   await scene.loadAssets();
   const city = Number(new URLSearchParams(location.search).get('city'));
   scene.setVenue(city);

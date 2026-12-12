@@ -37,7 +37,8 @@ const lighting = `
     vec3 tanV=u*st1.y+v*st2.y;
     float inv=1.0/sqrt(max(0.00000000000001,max(dot(tanU,tanU),dot(tanV,tanV))));
     vec3 bump=relief(uv)*2.0-vec3(1.0);
-    n=normalize(n+(tanU*bump.x+tanV*bump.y)*inv*0.68);
+    float detailWeight=1.0-smoothstep(3.0,12.0,length(cam.eye.xyz-world));
+    n=normalize(n+(tanU*bump.x+tanV*bump.y)*inv*mix(0.13,0.68,detailWeight));
   }
   if(opacity<obj.glow.a){discard;}
   vec3 lit = base;
@@ -147,11 +148,18 @@ const lighting = `
       float wrap=max(0.0,dot(n,-sun)*0.55+0.45);
       vec3 rimLight=mix(vec3(1.0,0.56,0.26),vec3(0.24,0.68,1.0),smoothstep(-0.45,0.45,n.x));
       lit=lit+vec3(0.21,0.068,0.028)*warm*wrap+rimLight*fres*(0.18+0.17*dark);
+      // Broad cheek fill and a tangent highlight on dark hair. Fade fine
+      // material features outside the close-up to prevent shimmer.
+      float closeup=1.0-smoothstep(2.6,5.0,length(world-cam.eye.xyz));
+      float sheen=pow(max(0.0,1.0-abs(n.y-0.44)),8.0);
+      float strands=0.85+0.15*sin(uv.x*398.0+sin(uv.y*52.0));
+      lit=lit+closeup*(rimLight*dark*sheen*strands*0.074+base*warm*(1.0-nv)*0.23);
       if(mode==7.0){
         float fabric=tint.b;
         float thread=sin(uv.x*1420.0)*sin(uv.y*1260.0);
         float nearFade=1.0-smoothstep(2.0,4.0,length(world-cam.eye.xyz));
-        lit=lit*(1.0+fabric*nearFade*thread*0.048)+fabric*rimLight*fres*0.13;
+        float folds=sin(uv.y*89.0+sin(uv.x*43.0)*2.1)*0.043;
+        lit=lit*(1.0+fabric*nearFade*(thread*0.036+folds))+fabric*rimLight*fres*0.13;
       }
     }
     if (obj.flags.x>0.5) {
@@ -228,6 +236,21 @@ const bright = `
 `;
 const finish = `
   vec3 c = sceneColor(uv);
+  // A directional two-tap resolve along diagonal edges. Do not blur type,
+  // flat surfaces or thin straight court markings. High uses hardware MSAA.
+  if (!bloomOn) {
+    vec3 weights = vec3(0.299,0.587,0.114);
+    vec2 dx = vec2(stepUV.x,0.0);
+    vec2 dy = vec2(0.0,stepUV.y);
+    float gx = dot(sceneColor(uv+dx)-sceneColor(uv-dx),weights);
+    float gy = dot(sceneColor(uv+dy)-sceneColor(uv-dy),weights);
+    float slope = min(abs(gx),abs(gy));
+    if (slope>0.04) {
+      vec2 along = normalize(vec2(-gy,gx))*stepUV*0.68;
+      vec3 resolved = (sceneColor(uv+along)+sceneColor(uv-along))*0.5;
+      c = mix(c,resolved,smoothstep(0.04,0.28,slope)*0.63);
+    }
+  }
   vec3 glow = vec3(0.0);
   if (bloomOn) {
     for (int i=-1;i<=1;i++) {
