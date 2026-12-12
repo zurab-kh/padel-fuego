@@ -128,7 +128,8 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     sockets[2].terminate();
     await until(()=>!rooms[2].connected(),'player offline');
     await rooms[2].leave();
-    await until(()=>seen.includes(ids[2]),'leave relayed');
+    // Independent downstream delays mean the observer can hear before the host.
+    await until(()=>seen.includes(ids[2]) && [0,1,3].every(i => rooms[i].peers().length===3), 'leave relayed to all remaining peers');
     assert.equal(rooms[0].peers().length,3);
     clients[2].dispose();
     await assert.rejects(clients[2].join('pf-match'),e=>e.code==='closed');
