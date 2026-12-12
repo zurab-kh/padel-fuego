@@ -288,7 +288,7 @@ setInterval(() => {
   for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); }
 }, 20000);
 
-server.listen(PORT, () => console.log('Padel Fuego on :' + PORT));
+server.listen(PORT, process.env.PF_BIND || undefined, () => console.log('Padel Fuego on :' + PORT));
 // Render's free plan puts an idle service to sleep after 15 minutes, and waking it takes ~30–50 s (slow first load,
 // a late update check, online rooms unavailable). One service running all month fits the free hours, so keep it up.
 if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== '0') {

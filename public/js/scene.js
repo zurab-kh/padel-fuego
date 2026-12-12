@@ -1,10 +1,12 @@
+import { FrameBudget } from './engine/budget.js';
+import { createTrail } from './engine/trail.js';
 // PADEL FUEGO — three.js rendering: arena, court, players, ball, effects, broadcast camera.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createPipeline } from './engine/pipeline.js';
+import { lightArena } from './engine/lighting.js';
+import { addTurf, courtGlass } from './engine/surfaces.js';
+import { canvasTex } from './engine/textures.js';
+import { buildArena } from './engine/arena.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -15,16 +17,6 @@ import { paintFace, FACE } from './rackets.js';
 export const TEAM_COL = [0xff7a1a, 0x22d3ff];
 const TEAM_CSS = ['#FF7A1A', '#22D3FF'];
 
-function canvasTex(w, h, draw, opts = {}) {
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  draw(cv.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  if (opts.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  return t;
-}
 const radialTex = (inner, outer) => canvasTex(128, 128, (g, w, h) => {
   const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
   gr.addColorStop(0, inner); gr.addColorStop(1, outer);
@@ -38,32 +30,18 @@ export function createScene(canvas, opts = {}) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.92;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x03050d);
-  scene.fog = new THREE.FogExp2(0x060a1c, 0.012);
+  scene.fog = new THREE.FogExp2(0x060a1c, 0.016);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 300);
   if (/debug/.test(location.hash)) {   // hooks for the three.js devtools bridge (debug builds only)
     window.__THREE_SCENE__ = scene; window.__THREE_RENDERER__ = renderer; window.__THREE_CAMERA__ = camera;
     window.__THREEJS_DEVTOOLS_THREE__ = THREE;
   }
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-
-  // Lights
-  scene.add(new THREE.HemisphereLight(0x9ec4ff, 0x0c1024, 0.32));
-  const sun = new THREE.DirectionalLight(0xfff3e4, 2.35);
-  sun.position.set(4, 20, 7); sun.target.position.set(0, 0, 0);
-  sun.castShadow = true;
-  sun.shadow.camera.left = -8; sun.shadow.camera.right = 8; sun.shadow.camera.top = 13; sun.shadow.camera.bottom = -13;
-  sun.shadow.camera.near = 5; sun.shadow.camera.far = 40;
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
-  scene.add(sun, sun.target);
-  const fillA = new THREE.DirectionalLight(0x7fb2ff, 0.8); fillA.position.set(-8, 10, -12); scene.add(fillA);
-  const fillB = new THREE.DirectionalLight(0xff9a5a, 0.35); fillB.position.set(9, 6, 14); scene.add(fillB);
+  const lighting = lightArena(scene, renderer);
+  const arena = buildArena(scene);
 
   const glowTex = radialTex('rgba(255,255,255,1)', 'rgba(255,255,255,0)');
   const shadowTex = radialTex('rgba(0,0,0,0.7)', 'rgba(0,0,0,0)');
@@ -77,7 +55,7 @@ export function createScene(canvas, opts = {}) {
   backdrop.position.y = 9.5; backdrop.rotation.y = Math.PI / 2; scene.add(backdrop);
   texLoader.load('assets/arena.webp', (t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.repeat.set(1, 1); t.anisotropy = 8;
-    backdrop.material.map = t; backdrop.material.color.set(0x8f98bd); backdrop.material.needsUpdate = true;
+    backdrop.material.map = t; backdrop.material.color.set(0x687a9f); backdrop.material.needsUpdate = true;
   }, undefined, () => {});
   // Dark arena floor + stands front wall
   const ground = new THREE.Mesh(new THREE.CircleGeometry(34, 64), new THREE.MeshStandardMaterial({ color: 0x070b1c, roughness: 0.9 }));
@@ -87,17 +65,16 @@ export function createScene(canvas, opts = {}) {
   // LED ribbon around stands
   const ribbonTex = canvasTex(2048, 64, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, w, 0);
-    for (let i = 0; i <= 8; i++) gr.addColorStop(i / 8, ['#ff2d8a', '#ff7a1a', '#ffd23f', '#22d3ff'][i % 4]);
+    for (let i = 0; i <= 8; i++) gr.addColorStop(i / 8, ['#ff7634', '#ff5011', '#1d76bd', '#23d6ff'][i % 4]);
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
     g.fillStyle = 'rgba(0,0,0,0.35)'; for (let x = 0; x < w; x += 6) g.fillRect(x, 0, 2, h);
   }, { repeat: true });
   ribbonTex.repeat.set(3, 1);
-  const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(25.9, 25.9, 0.35, 96, 1, true), new THREE.MeshBasicMaterial({ map: ribbonTex, color: new THREE.Color(2.2, 2.2, 2.2), side: THREE.BackSide, toneMapped: false }));
-  ribbon.position.y = 2.05; scene.add(ribbon);
+  const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(25.9, 25.9, 0.14, 96, 1, true), new THREE.MeshBasicMaterial({ map: ribbonTex, color: new THREE.Color(2.2, 2.2, 2.2), side: THREE.BackSide, toneMapped: false }));
+  ribbon.position.y = 6.54; scene.add(ribbon);
 
   // Roof truss with floodlights + light beams
   const steel = new THREE.MeshStandardMaterial({ color: 0x1c2236, roughness: 0.5, metalness: 0.7 });
-  const beamMat = new THREE.MeshBasicMaterial({ color: 0x9fc6ff, transparent: true, opacity: 0.022, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide, fog: false });
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 4, 4), toneMapped: false });
   const arenaG = new THREE.Group(); scene.add(arenaG);
   const flareXYZ = [];
@@ -105,9 +82,6 @@ export function createScene(canvas, opts = {}) {
     const truss = new THREE.Mesh(new THREE.BoxGeometry(22, 0.35, 0.35), steel); truss.position.set(0, 13, zs * 7); arenaG.add(truss);
     for (const x of [-7.5, -2.5, 2.5, 7.5]) {
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.7), lampMat); lamp.position.set(x, 12.75, zs * 7); arenaG.add(lamp);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.6, 12.5, 24, 1, true), beamMat);
-      cone.position.set(x * 0.6, 6.5, zs * 5.5); cone.lookAt(x * 0.5, 30, zs * 7.5); cone.rotateX(Math.PI / 2);
-      arenaG.add(cone);
       flareXYZ.push(x, 12.6, zs * 7);
     }
   }
@@ -120,58 +94,11 @@ export function createScene(canvas, opts = {}) {
 
   // ---------- Court ----------
   const court = new THREE.Group(); scene.add(court);
-  const floorTex = canvasTex(1024, 2048, (g, W, H) => {
-    const gr = g.createLinearGradient(0, 0, W, H);
-    gr.addColorStop(0, '#11469f'); gr.addColorStop(0.5, '#1653b8'); gr.addColorStop(1, '#11469f');
-    g.fillStyle = gr; g.fillRect(0, 0, W, H);
-    for (let k = 0; k < 20; k++) { g.fillStyle = k % 2 ? 'rgba(255,255,255,0.022)' : 'rgba(0,10,50,0.035)'; g.fillRect(0, k * H / 20, W, H / 20); }
-    // worn, sandier patches where players live: behind the service lines and at the baselines
-    const wear = (cx, cy, rx, ry, a) => { const rg = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry)); rg.addColorStop(0, `rgba(170,190,225,${a})`); rg.addColorStop(1, 'rgba(170,190,225,0)'); g.save(); g.translate(cx, cy); g.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry)); g.translate(-cx, -cy); g.fillStyle = rg; g.fillRect(0, 0, W, H); g.restore(); };
-    for (const yy of [0.1, 0.9]) for (const xx of [0.3, 0.7]) wear(W * xx, H * yy, W * 0.22, H * 0.06, 0.13);
-    for (const yy of [0.33, 0.67]) for (const xx of [0.3, 0.7]) wear(W * xx, H * yy, W * 0.2, H * 0.05, 0.07);
-    for (let i = 0; i < 60000; i++) { const r = Math.random(); g.fillStyle = r < 0.45 ? `rgba(255,255,255,${Math.random() * 0.06})` : r < 0.9 ? `rgba(0,10,60,${Math.random() * 0.07})` : `rgba(210,200,170,${Math.random() * 0.1})`; g.fillRect(Math.random() * W, Math.random() * H, 1 + Math.random() * 2, 2 + Math.random() * 2); }
-    const s = W / 10, Y = (z) => (z + 10) * s, X = (x) => (x + 5) * s;
-    g.strokeStyle = '#d9e2f0'; g.lineWidth = 6;
-    g.strokeRect(5, 5, W - 10, H - 10);
-    g.beginPath();
-    g.moveTo(0, Y(-C.SERVICE)); g.lineTo(W, Y(-C.SERVICE));
-    g.moveTo(0, Y(C.SERVICE)); g.lineTo(W, Y(C.SERVICE));
-    g.moveTo(X(0), Y(-C.SERVICE)); g.lineTo(X(0), Y(C.SERVICE));
-    g.stroke();
-  });
-  // fibre detail: a tiled height field of short grass blades + sand grains → normal & roughness maps
-  const turfN = (() => {
-    const N = 256, hgt = new Float32Array(N * N);
-    const add = (x, y, v) => { hgt[((y + N) % N) * N + ((x + N) % N)] += v; };
-    for (let i = 0; i < 5200; i++) {            // blades: short strokes, mostly along the play direction
-      let x = Math.random() * N, y = Math.random() * N; const a = Math.PI / 2 + (Math.random() - 0.5) * 1.1, l = 3 + Math.random() * 6, h = 0.5 + Math.random() * 0.5;
-      for (let k = 0; k < l; k++) { add(Math.round(x), Math.round(y), h * (1 - k / l * 0.4)); x += Math.cos(a); y += Math.sin(a); }
-    }
-    for (let i = 0; i < 9000; i++) add(Math.floor(Math.random() * N), Math.floor(Math.random() * N), -0.35 * Math.random()); // sand between the blades
-    const cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d'), im = g.createImageData(N, N);
-    const cvR = document.createElement('canvas'); cvR.width = cvR.height = N; const gR = cvR.getContext('2d'), imR = gR.createImageData(N, N);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const hL = hgt[y * N + (x + N - 1) % N], hR = hgt[y * N + (x + 1) % N], hU = hgt[((y + N - 1) % N) * N + x], hD = hgt[((y + 1) % N) * N + x];
-      let nx = (hL - hR) * 1.4, ny = (hU - hD) * 1.4, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-      const o = (y * N + x) * 4;
-      im.data[o] = (nx * 0.5 + 0.5) * 255; im.data[o + 1] = (ny * 0.5 + 0.5) * 255; im.data[o + 2] = (nz * 0.5 + 0.5) * 255; im.data[o + 3] = 255;
-      const r = 200 + Math.max(-60, Math.min(50, -hgt[y * N + x] * 60));   // blade tips a touch glossier than the sand
-      imR.data[o] = imR.data[o + 1] = imR.data[o + 2] = r; imR.data[o + 3] = 255;
-    }
-    g.putImageData(im, 0, 0); gR.putImageData(imR, 0, 0);
-    const tn = new THREE.CanvasTexture(cv), tr = new THREE.CanvasTexture(cvR);
-    for (const t of [tn, tr]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(14, 28); t.anisotropy = 8; }
-    return { tn, tr };
-  })();
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 20), new THREE.MeshStandardMaterial({ map: floorTex, normalMap: turfN.tn, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: turfN.tr, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.6 }));
-  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; court.add(floor);
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(23.4, 29.6), new THREE.MeshStandardMaterial({ color: 0x0d2560, roughness: 0.85 }));
-  apron.rotation.x = -Math.PI / 2; apron.position.y = -0.012; apron.receiveShadow = true; court.add(apron);
-
+  const turfQuality = addTurf(court);
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x151b2e, roughness: 0.35, metalness: 0.85 });
   // ---- Enclosure built from the same layout the physics uses (FIP stepped variant) ----
-  const glassMat2 = new THREE.MeshPhysicalMaterial({ color: 0xbfe6e0, metalness: 0, roughness: 0.02, transparent: true, opacity: 0.07, envMapIntensity: 0.55, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1, side: THREE.DoubleSide, depthWrite: false });
-  const glassEdge = new THREE.MeshStandardMaterial({ color: 0x7fd0b8, roughness: 0.15, transparent: true, opacity: 0.7, emissive: 0x0d3a30, emissiveIntensity: 0.6 });
+  const glassMat2 = courtGlass();
+  const glassEdge = new THREE.MeshStandardMaterial({ color: 0x81dffa, roughness: 0.15, transparent: true, opacity: 0.7, emissive: 0x10496a, emissiveIntensity: 0.6 });
   const steelF = new THREE.MeshStandardMaterial({ color: 0x1b2030, roughness: 0.45, metalness: 0.8 });
   // one 10 cm cell of welded wire (4 mm rods): alpha = metal, mip-mapping averages it into a light veil at range
   const wireTex = (() => {
@@ -183,6 +110,7 @@ export function createScene(canvas, opts = {}) {
     return t;
   })();
   const wireMat = new THREE.MeshStandardMaterial({ map: wireTex, transparent: true, alphaTest: 0.02, roughness: 0.45, metalness: 0.75, color: 0x9aa6bd, side: THREE.DoubleSide, depthWrite: false });
+  wireMat.forceSinglePass = true;
   const fencePanels = [];
   // a panel is described in wall coordinates: along u (metres), up y; placed on a wall plane
   function place(obj, wall, u, y) {
@@ -194,7 +122,7 @@ export function createScene(canvas, opts = {}) {
   function glassPanel2(wall, u0, u1, h, parent) {
     const w = u1 - u0 - 0.03, uc = (u0 + u1) / 2;
     const g = new THREE.Group();
-    const pane = new THREE.Mesh(new THREE.BoxGeometry(w, h - 0.02, 0.012), glassMat2); pane.renderOrder = 2; pane.position.y = h / 2;
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, h - 0.02), glassMat2); pane.renderOrder = 2; pane.position.y = h / 2;
     const edge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.012, 0.014), glassEdge); edge.position.y = h - 0.01;
     g.add(pane, edge);
     for (const cu of [-w / 2 + 0.06, w / 2 - 0.06]) for (const cy of [0.25, h - 0.25]) {
@@ -291,7 +219,7 @@ export function createScene(canvas, opts = {}) {
     }
   }
   // LED ad boards outside the court
-  const adTex = canvasTex(1024, 96, (g, w, h) => {
+  const adTex = canvasTex(1536, 96, (g, w, h) => {
     g.fillStyle = '#05070f'; g.fillRect(0, 0, w, h);
     const words = ['PADEL FUEGO', '★', 'POR 3', '★', 'PUNTO DE ORO', '★'];
     g.font = 'italic 900 58px Rubik, Arial Black, sans-serif'; g.textBaseline = 'middle';
@@ -302,15 +230,13 @@ export function createScene(canvas, opts = {}) {
       g.fillStyle = i === 4 ? '#22d3ff' : gr; g.fillText(wd, x, h / 2 + 3); x += g.measureText(wd).width + 34;
     });
   }, { repeat: true });
-  const adMat = new THREE.MeshBasicMaterial({ map: adTex, toneMapped: false });
   const boards = [];
   function adBoard(w, x, z, rotY) {
-    const t = adTex.clone(); t.needsUpdate = true; t.repeat.set(w / 9, 1);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.9), new THREE.MeshBasicMaterial({ map: t, toneMapped: false, color: 0xbbbbbb }));
+    const t = adTex.clone(); t.needsUpdate = true; t.repeat.set(w / 13, 1);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.9), new THREE.MeshBasicMaterial({ map: t, toneMapped: false, color: 0x8996a9 }));
     m.position.set(x, 0.45, z); m.rotation.y = rotY; scene.add(m); boards.push(t);
   }
   adBoard(23, 0, -14.6, 0); adBoard(23, 0, 14.6, Math.PI); adBoard(29.2, -11.5, 0, Math.PI / 2); adBoard(29.2, 11.5, 0, -Math.PI / 2);
-  void adMat;
 
   // Net — a living cloth: 4.5 cm mesh of real strings, simulated as a damped 2D wave field
   const NX = 111, NY = 12;                  // columns / rows of knots
@@ -1557,7 +1483,7 @@ export function createScene(canvas, opts = {}) {
     if (pm.ring) pm.ring.material.opacity = 0.6 + Math.sin(performance.now() / 260) * 0.3;
   }
 
-  // ---------- Ball: felt + seam, real spin, no glow ----------
+  // ---------- Ball: felt + seam, real spin, HDR highlights ----------
   const BALL_R = 0.075;
   const feltTex = canvasTex(512, 256, (g, w, h) => {
     g.fillStyle = '#cfe63a'; g.fillRect(0, 0, w, h);
@@ -1593,82 +1519,21 @@ export function createScene(canvas, opts = {}) {
   }
   const ballShadow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
   ballShadow.rotation.x = -Math.PI / 2; ballShadow.position.y = 0.015; scene.add(ballShadow);
-  // trail: a faint motion streak on fast balls; flames only on FUEGO shots
-  const TRAIL = 22;
-  const trailPos = []; const trail = [];
-  for (let i = 0; i < TRAIL; i++) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false }));
-    sp.visible = false; scene.add(sp); trail.push(sp);
-  }
-  // FUEGO flame: two camera-facing tapered ribbons following the ball (a wide flame and a hot core), colour-graded
-  // white-hot → amber → ember red → gone, gently flickering. Restrained intensity: only the core touches the bloom.
-  const FR = 26;
-  function makeRibbon(n) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 2 * 4), 4));
-    const idx = []; for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-    g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false, fog: false }));
-    m.frustumCulled = false; m.visible = false; scene.add(m);
-    return m;
-  }
-  const flameOuter = makeRibbon(FR), flameCore = makeRibbon(FR), streakRib = makeRibbon(FR);
-  streakRib.material.blending = THREE.NormalBlending;
-  flameOuter.material.blending = THREE.NormalBlending;   // keeps its colour on the bright turf; only the core glows
-  const fireHist = [];   // recent ball positions with timestamps, for a length-limited flame
-  const _fa = new THREE.Vector3(), _fb = new THREE.Vector3(), _fs = new THREE.Vector3(), _fc = new THREE.Vector3();
-  // colour ramp along the flame (u: 0 at the ball → 1 at the tail): [r,g,b,alpha]
-  const rampOuter = [[1.0, 0.8, 0.38, 0.88], [1.0, 0.46, 0.08, 0.72], [0.86, 0.3, 0.05, 0.34], [0.5, 0.16, 0.03, 0.0]];
-  const rampCore = [[1.6, 1.45, 1.15, 0.9], [1.3, 0.85, 0.35, 0.55], [0.9, 0.35, 0.1, 0.0], [0.9, 0.35, 0.1, 0.0]];
-  const rampStreak = [[0.95, 1.0, 0.8, 0.32], [0.9, 0.95, 0.8, 0.16], [0.9, 0.95, 0.85, 0.05], [0.9, 0.95, 0.85, 0.0]];
-  function ramp(R, u, out) {
-    const f = Math.min(0.999, Math.max(0, u)) * (R.length - 1), i = Math.floor(f), k = f - i;
-    for (let c = 0; c < 4; c++) out[c] = R[i][c] + (R[i + 1][c] - R[i][c]) * k;
-    return out;
-  }
-  const _rc = [0, 0, 0, 0];
-  function updateFlame(p, on, t, streak = 0) {
-    if (!on && streak <= 0.02) { flameOuter.visible = flameCore.visible = streakRib.visible = false; fireHist.length = 0; return; }
-    fireHist.unshift([p[0], p[1], p[2], t]);
-    while (fireHist.length > 4 && t - fireHist[fireHist.length - 1][3] > 0.32) fireHist.pop();   // ~0.3 s of flight (≥ 4 points even at low fps)
-    if (fireHist.length < 3) { flameOuter.visible = flameCore.visible = streakRib.visible = false; return; }
-    flameOuter.visible = flameCore.visible = on; streakRib.visible = !on;
-    camera.getWorldPosition(_fc);
-    const pts = fireHist, n = pts.length;
-    const layers = on ? [[flameOuter, 0.17, rampOuter, 1], [flameCore, 0.06, rampCore, 0.5]] : [[streakRib, 0.028 * Math.min(1, streak + 0.3), rampStreak, 0.45]];
-    for (const [mesh, W, R, len] of layers) {
-      const pos = mesh.geometry.attributes.position.array, col = mesh.geometry.attributes.color.array;
-      for (let i = 0; i < FR; i++) {
-        const u = i / (FR - 1);
-        // sample the history at fraction u of its length (by index), clamped to the core's shorter length
-        const f = Math.min(n - 1, u * len * (n - 1)), j = Math.floor(f), k = f - j, a = pts[j], b = pts[Math.min(n - 1, j + 1)];
-        _fa.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
-        const jj = Math.min(n - 1, j + 1), jp = Math.max(0, j - 1);
-        _fb.set(pts[jp][0] - pts[jj][0], pts[jp][1] - pts[jj][1], pts[jp][2] - pts[jj][2]);
-        if (_fb.lengthSq() < 1e-8) _fb.set(0, 0, 1);
-        _fs.copy(_fc).sub(_fa).cross(_fb).normalize();
-        const flick = 1 + Math.sin(t * 31 + i * 1.7) * 0.07 + Math.sin(t * 17 + i * 0.9) * 0.05;
-        const w = W * Math.pow(1 - u, 0.9) * (0.55 + 0.45 * Math.min(1, u * 6)) * flick;   // narrow at the ball, fullest just behind it, tapering out
-        pos[i * 6] = _fa.x + _fs.x * w; pos[i * 6 + 1] = _fa.y + _fs.y * w; pos[i * 6 + 2] = _fa.z + _fs.z * w;
-        pos[i * 6 + 3] = _fa.x - _fs.x * w; pos[i * 6 + 4] = _fa.y - _fs.y * w; pos[i * 6 + 5] = _fa.z - _fs.z * w;
-        ramp(R, u, _rc);
-        for (const o of [0, 4]) { col[i * 8 + o] = _rc[0]; col[i * 8 + o + 1] = _rc[1]; col[i * 8 + o + 2] = _rc[2]; col[i * 8 + o + 3] = _rc[3]; }
-      }
-      mesh.geometry.attributes.position.needsUpdate = true; mesh.geometry.attributes.color.needsUpdate = true;
-    }
-  }
+  const trail = createTrail(scene, camera);
   let lastBz = 0, lastBx = 0, lastBy = 0, lastBT = 0, ballSpeed = 0;
   const _spinAx = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _vel = new THREE.Vector3();
-  function setBall(p, visible, mode, spin) {
+  function setBall(p, visible, mode, spin, kind = '', top = 0) {
     if (visible && (lastBz > 0) !== (p[2] > 0) && Math.abs(p[2] - lastBz) < 3 && Math.abs(p[0]) < 5 && p[1] < C.NET_H + 0.16 && p[1] > C.NET_H - 0.02) netGraze(p[0], p[2] - lastBz);
     const now = performance.now() / 1000, dt = Math.max(1e-3, now - lastBT);
     _vel.set(p[0] - lastBx, p[1] - lastBy, p[2] - lastBz);
     const dist = _vel.length();
-    if (dist < 2) ballSpeed += (dist / dt - ballSpeed) * 0.5;
+    if (!visible || !ballG.visible || dist >= 2 || dt > 0.18) {
+      ballSpeed = 0;
+      trail.clear();
+    } else ballSpeed += (Math.min(50, dist / dt) - ballSpeed) * damp(35, dt);
     lastBz = p[2]; lastBx = p[0]; lastBy = p[1]; lastBT = now;
     ball.visible = true; ballShadow.visible = visible;
-    if (!visible) { trailPos.length = 0; trail.forEach((s) => (s.visible = false)); ballG.visible = false; updateFlame(p, false, now); return; }
+    if (!visible) { ballG.visible = false; return; }
     ballG.visible = true;
     ballG.position.set(p[0], p[1], p[2]);
     // squash on impact, stretch along the flight when it's fast
@@ -1695,12 +1560,9 @@ export function createScene(canvas, opts = {}) {
     const hgt = Math.max(0, p[1]);
     const sc = 0.4 + hgt * 0.2; ballShadow.scale.set(sc, sc, 1);
     ballShadow.material.opacity = Math.max(0.12, 0.65 - hgt * 0.14);
-    trailPos.unshift([p[0], p[1], p[2]]); if (trailPos.length > TRAIL) trailPos.length = TRAIL;
     const fireOn = mode === 'fire' || mode === 'por3';
-    const streak = Math.min(1, Math.max(0, (ballSpeed - 16) / 14));
-    updateFlame(p, fireOn, now, streak);
-    ball.material.emissive.setRGB(fireOn ? 0.35 : 0, fireOn ? 0.12 : 0, 0);
-    trail.forEach((sp) => (sp.visible = false));
+    trail.update(p, fireOn, now, ballSpeed, kind, top);
+    ball.material.emissive.setRGB(fireOn ? 2.6 : 1.05, fireOn ? 0.61 : 1.21, 0.018);
   }
 
   // ---------- Racket swoosh: the swept area between throat and tip during a stroke ----------
@@ -1741,8 +1603,9 @@ export function createScene(canvas, opts = {}) {
   const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.14, map: glowTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
   points.frustumCulled = false; scene.add(points);
   let pNext = 0;
+  const sparkColor = new THREE.Color();
   function sparks(p, color, n = 16, speed = 4, up = 1.5, glow = false) {
-    const c = new THREE.Color(color); const gm = glow ? 3 : 0.55;
+    const c = sparkColor.set(color); const gm = glow ? 3 : 0.55;
     for (let k = 0; k < n; k++) {
       const i = pNext; pNext = (pNext + 1) % PN;
       pPos[i * 3] = p[0]; pPos[i * 3 + 1] = p[1]; pPos[i * 3 + 2] = p[2];
@@ -1831,48 +1694,35 @@ export function createScene(canvas, opts = {}) {
   }
 
   // ---------- Post-processing ----------
-  const size = new THREE.Vector2();
-  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-  const composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.45, 1.6);
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
+  const pipeline = createPipeline(renderer, scene, camera);
 
   // ---------- Camera (broadcast, follows own player) ----------
   let viewTeam = 0, shakeAmp = 0, punch = 0, follow = 0, followZ = 8, followB = 0;
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
   let camReady = false;
   // adaptive resolution: the render scale follows the measured frame rate
-  let prMax = 2, prScale = 1, fpsEma = 60, fpsT = 0;
+  const budget = new FrameBudget();
   const CAMW = { fov: 6, dy: -0.3, dz: -1.0, lz: 0.6 };   // wide-landscape camera trim (see camTargets / resize)
+  let baseFov = 55, speedFov = 0, debugRatio = null;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   function applyQuality() {
-    const dpr = window.devicePixelRatio || 1;
-    prMax = quality === 'high' ? Math.min(dpr, 2) : Math.min(dpr, 1.25);
-    renderer.setPixelRatio(Math.max(0.75, prMax * prScale));
-    const sh = quality !== 'low';
-    if (renderer.shadowMap.enabled !== sh) {
-      renderer.shadowMap.enabled = sh;
-      // three.js only re-reads this when a material recompiles: without it shadows stayed off (or kept being sampled)
-      scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
-    }
-    sun.shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024);
-    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-    // post-processing (MSAA target + bloom) costs over half the frame: only on «Максимум»; «Баланс»/«Эконом» render directly
-    bloom.enabled = quality === 'high';
+    lighting.quality(quality);
+    arena.quality(quality);
+    turfQuality(quality);
+    pipeline.enable(quality === 'high');
     resize();
   }
   function resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    const ratio = debugRatio ?? budget.pixelRatio(quality, w, h, window.devicePixelRatio || 1);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     renderer.setSize(w, h, false);
-    renderer.getDrawingBufferSize(size);
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(w, h);
-    bloom.resolution.set(size.x / 4, size.y / 4);
+    pipeline.resize();
     camera.aspect = w / h;
     // wide phone landscape: a narrower vertical angle and a lower aim fill the width with the court instead of sky
     const wide = clamp01((camera.aspect - 1.5) / 0.7);
-    camera.fov = camera.aspect < 1 ? 62 : 48 - wide * CAMW.fov;
+    baseFov = camera.aspect < 1 ? 62 : 48 - wide * CAMW.fov;
+    camera.fov = baseFov + speedFov;
     camera.updateProjectionMatrix();
   }
   function camTargets(out, look) {
@@ -1899,32 +1749,20 @@ export function createScene(canvas, opts = {}) {
   function setFollow(x, z, bx = x) { follow = x; followZ = z; followB = bx; }
   window.addEventListener('resize', resize);
   // phones report the new size late after a rotation: re-measure a few times as it settles
-  const settle = () => { resize(); setTimeout(resize, 120); setTimeout(resize, 400); };
+  let early, late;
+  const settle = () => {
+    resize();
+    clearTimeout(early); clearTimeout(late);
+    early = setTimeout(resize, 120); late = setTimeout(resize, 400);
+  };
   window.addEventListener('orientationchange', settle);
   if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', settle);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
   applyQuality();
 
-  function shake(a) { shakeAmp = Math.max(shakeAmp, a); }
-  function zoomPunch(a) { punch = Math.max(punch, a); }
-  function setQuality(q) { quality = q; applyQuality(); }
-
-  let ftEma = 1 / 60;
-  function adaptResolution(dt) {
-    if (dt <= 0) return;
-    // a lone long frame (notification banner, GC, app switch) says nothing about our own load: skip it, so the
-    // picture does not get blurrier after every interruption and the buffers are not rebuilt (itself a hitch)
-    if (dt > 0.034 && dt > ftEma * 2.2) return;
-    ftEma += (dt - ftEma) * 0.05;
-    fpsEma += (1 / Math.max(dt, 1e-3) - fpsEma) * 0.05;
-    fpsT += dt;
-    if (fpsT < 2.5) return;
-    let next = prScale;
-    if (fpsEma < 42 && prScale > 0.55) next = Math.max(0.55, prScale - 0.15);
-    else if (fpsEma > 57 && prScale < 1) next = Math.min(1, prScale + 0.1);
-    if (next !== prScale) { prScale = next; renderer.setPixelRatio(Math.max(0.75, prMax * prScale)); resize(); fpsT = 0; }
-    else fpsT = 1.5;
-  }
+  function shake(a) { if (reducedMotion.matches) return; shakeAmp = Math.max(shakeAmp, a); }
+  function zoomPunch(a) { if (reducedMotion.matches) return; punch = Math.max(punch, a); }
+  function setQuality(q) { if (q !== quality) { quality = q; applyQuality(); } }
 
   // cinematic camera: match intro fly-over
   let introT = -1, introDur = 0, dbgCam = null;
@@ -1948,12 +1786,13 @@ export function createScene(canvas, opts = {}) {
     setBall([0, 0, 0], false);
     return performance.now() - t0;
   }
+  const final = new THREE.Vector3(), fLook = new THREE.Vector3();
   function cinematic(dt, out, look) {
     if (introT >= 0) {
       introT += dt;
       const k = Math.min(1, introT / introDur), a = (1 - k) * Math.PI * 1.1 + 0.15;
       const s = teamSign(viewTeam);
-      const final = new THREE.Vector3(), fLook = new THREE.Vector3(); camTargets(final, fLook);
+      camTargets(final, fLook);
       out.set(Math.sin(a) * 18 * (1 - k * 0.3), 9 - k * 2.5, s * Math.cos(a) * 18 * (1 - k * 0.3));
       out.lerp(final, k * k);
       look.set(0, 0.5, 0).lerp(fLook, k * k);
@@ -1966,7 +1805,7 @@ export function createScene(canvas, opts = {}) {
   let adOff = 0;
   const lookS = new THREE.Vector3();
   function render(dt, realDt = dt) {
-    adaptResolution(realDt);   // the real frame time, not the slowed hit-stop time
+    if (budget.measure(realDt)) resize();   // the real frame time independent of hit-stop
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     fenceUpdate(Math.min(dt, 0.05));
@@ -1986,8 +1825,14 @@ export function createScene(canvas, opts = {}) {
     camera.position.copy(camPos);
     if (punch > 0.001) camera.position.lerp(camLook, punch * 0.1);
     if (shakeAmp > 0.002 && dt > 0) camera.position.add(_shk.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
+    const targetFov = cine || reducedMotion.matches ? 0 : 1.65 * clamp01((ballSpeed - 12) / 18);
+    speedFov = lerp(speedFov, targetFov, damp(targetFov > speedFov ? 8 : 4, dt));
+    if (Math.abs(camera.fov - baseFov - speedFov) > 0.005) {
+      camera.fov = baseFov + speedFov;
+      camera.updateProjectionMatrix();
+    }
     camera.lookAt(camLook);
-    if (bloom.enabled) composer.render(dt); else renderer.render(scene, camera);
+    pipeline.render(dt);
   }
 
   // debug: measure the GPU cost of the frame under different settings (gl.finish makes the timing honest)
@@ -2000,11 +1845,11 @@ export function createScene(canvas, opts = {}) {
     return tot / n;
   }
   function knob(o) {
-    if (o.samples !== undefined) { rt.samples = o.samples; rt.dispose(); }
-    if (o.bloom !== undefined) bloom.enabled = o.bloom;
+    if (o.bloom !== undefined || o.samples !== undefined)
+      pipeline.enable(o.bloom ?? !!pipeline.metrics().bloom, o.samples);
     if (o.soft !== undefined) { renderer.shadowMap.type = o.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap; scene.traverse((m) => { if (m.material) [].concat(m.material).forEach((x) => (x.needsUpdate = true)); }); }
     if (o.shadows !== undefined) renderer.shadowMap.enabled = o.shadows;
-    if (o.pr !== undefined) { renderer.setPixelRatio(o.pr); resize(); }
+    if (o.pr !== undefined) { debugRatio = o.pr; resize(); }
   }
   // world position of a player's left palm (where the server holds the ball), or null for the simple model
   const _lh = new THREE.Vector3(), _lf = new THREE.Vector3();
@@ -2041,7 +1886,29 @@ export function createScene(canvas, opts = {}) {
     }
     pm.rkDecals.mat.map = pm.rkDecals.mat.emissiveMap = racketTexture(r); pm.rkDecals.mat.needsUpdate = true;
   }
-  return { setRacket, leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => fpsEma, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality, resize };
+  function dispose() {
+    clearTimeout(early); clearTimeout(late);
+    window.removeEventListener('resize', resize);
+    window.removeEventListener('orientationchange', settle);
+    screen.orientation?.removeEventListener?.('change', settle);
+    window.visualViewport?.removeEventListener('resize', resize);
+    arena.dispose();
+    pipeline.dispose();
+    lighting.dispose();
+    const resources = new Set();
+    scene.traverse(m => {
+      if (m.isInstancedMesh) resources.add(m);
+      if (m.geometry) resources.add(m.geometry);
+      if (m.skeleton) resources.add(m.skeleton);
+      if (m.material) for (const mat of [].concat(m.material)) {
+        resources.add(mat);
+        for (const tex of Object.values(mat)) if (tex?.isTexture) resources.add(tex);
+      }
+    });
+    resources.forEach(asset => asset.dispose());
+    renderer.dispose();
+  }
+  return { dispose, quality: () => quality, metrics: pipeline.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setView, setFollow, shake, zoomPunch, render, setQuality };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

@@ -59,6 +59,24 @@ export class Sound {
     if (m) m.g.gain.setTargetAtTime(mv, t, 0.4);
     if (c) c.g.gain.setTargetAtTime(cv, t, 0.6);
   }
+  // A short two-note cue above the crowd, rising on a win.
+  score(won) {
+    const ctx = this.ctx;
+    if (!ctx || !this.enabled || ctx.state !== 'running') return;
+    const notes = won ? [659.25, 987.77] : [392, 293.66];
+    for (let i = 0; i < notes.length; i++) {
+      const t = ctx.currentTime + 0.085 * i;
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = notes[i];
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.13, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.29);
+      osc.connect(gain).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    }
+  }
   // pos: { pan -1…1 (left…right on screen), far 0…1 (our end … the far end) } — a far sound is quieter and duller
   play(name, vol = 1, rate = 1, pos = null) {
     if (!this.ctx || !this.buf[name] || !this.enabled || this.ctx.state !== 'running') return;

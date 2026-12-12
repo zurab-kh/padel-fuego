@@ -1,6 +1,7 @@
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import { chooseShot } from './tactics.js';
+import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { createScene } from './scene.js';
 import { Sound } from './audio.js';
 import { updater } from './update.js';
@@ -405,8 +406,8 @@ function reachVec(i, bx, bz, side) {
 }
 function buzz(ms) { if (S.haptic && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) { /* ignore */ } }
 // hit-stop: offline only, game time briefly runs slower on the big moments
-let warpUntil = 0, warpScale = 1;
-function hitStop(dur, scale) { if (online) return; warpUntil = performance.now() + dur * 1000; warpScale = scale; }
+const frameClock = new FrameClock(performance.now());
+function hitStop(dur, scale) { if (!online) frameClock.slow(performance.now(), dur, scale); }
 function shotFx(shot) {
   const pl = players[shot.by];
   if (pl) {
@@ -438,7 +439,7 @@ function shotFx(shot) {
   if (shot.by === mySlot) {
     buzz(shot.fx ? 40 : 14);
     showChip((shot.sv ? SERVE_NAMES[shot.st] || SHOT_NAMES.serve : SHOT_NAMES[shot.kind]) + (shot.fx === 'fire' ? ' · FUEGO' : '') + (kmh >= 60 ? ' · ' + kmh + ' км/ч' : ''));
-    if (big) hitStop(0.16, 0.25);
+    if (big) hitStop(0.026, 0);
     coachEvent('hit');
   } else if (kmh >= 95 && big) showChip(SHOT_NAMES[shot.kind] + ' · ' + kmh + ' км/ч');
 }
@@ -449,15 +450,16 @@ function processEvents(now) {
   while (fxCursor < ev.length && traj.t0 + ev[fxCursor].t <= now) {
     const e = ev[fxCursor++];
     if (e.type === 'floor') {
-      sound.play('bounce', clamp(e.speed / 16, 0.08, 0.5), 0.94 + Math.random() * 0.12, sndAt(e.p));
+      sound.play('bounce', clamp(e.speed / 16, 0.08, 0.5), 0.84 + Math.min(e.speed, 30) * 0.009, sndAt(e.p));
       if (e.speed > 4) scene.sparks(e.p, 0xbfd8ff, 5, 1.2, 0.5);
       scene.ballImpact([0, 1, 0], e.speed);
       if (e.speed > 2.5) { const i = clamp(Math.round(e.t / C.DT), 2, traj.n - 2), P = traj.P; scene.bounceMark(e.p, P[(i + 2) * 3] - P[(i - 2) * 3], P[(i + 2) * 3 + 2] - P[(i - 2) * 3 + 2], e.speed); }
     }
     else if (e.type === 'glass') {
       scene.ballImpact(e.n, e.speed);
-      sound.play('glass', clamp(e.speed / 24, 0.2, 0.75), 0.92 + Math.random() * 0.12, sndAt(e.p));
+      sound.play('glass', clamp(e.speed / 24, 0.2, 0.75), 0.91 + Math.min(e.speed, 32) * 0.008, sndAt(e.p));
       scene.ripple(e.p, e.n, 0x7fe9ff, 1 + e.speed / 20);
+      if (e.speed > 8) scene.sparks(e.p, 0x7fe9ff, 7, 1.6, 0.5, true);
       if (e.speed > 13) scene.shake(0.12);
     } else if (e.type === 'mesh') { scene.ballImpact(e.n, (e.speed || 8) * 0.6); sound.play('mesh', clamp(e.speed / 16, 0.3, 1), 0.92 + Math.random() * 0.16, sndAt(e.p)); scene.fenceHit(e.p, e.n, e.speed || 8); }
     else if (e.type === 'post') { sound.play('post', clamp(e.speed / 20, 0.2, 0.6), 0.95 + Math.random() * 0.1, sndAt(e.p)); scene.fenceHit(e.p, e.n, (e.speed || 8) * 0.6); scene.sparks(e.p, 0xdfe6ff, 6, 2, 0.5); }
@@ -871,7 +873,7 @@ function updateMe(dt, now) {
             perfStreak++; stats.bestStreak = Math.max(stats.bestStreak || 0, perfStreak);
             fuego = Math.min(1, fuego + 0.24 * (1 + 0.25 * Math.min(4, perfStreak - 1)) * (1 + 0.12 * (myRk().fue || 0)));
             if (G.practice && prog.practiceXp < 120) { prog.practiceXp += 2; addXP(2); }   // practice pays a little XP per PERFECT
-            stats.perfect++; feedback(perfStreak >= 2 ? 'PERFECT ×' + perfStreak : 'PERFECT', 'gold'); flash(); hitStop(0.12, 0.3); buzz(perfStreak >= 3 ? [20, 30, 20] : 25);
+            stats.perfect++; feedback(perfStreak >= 2 ? 'PERFECT ×' + perfStreak : 'PERFECT', 'gold'); flash(); hitStop(0.026, 0.15); buzz(perfStreak >= 3 ? [20, 30, 20] : 25);
           } else {
             perfStreak = 0;
             if (q === 'good') fuego = Math.min(1, fuego + 0.07 * (1 + 0.12 * (myRk().fue || 0)));
@@ -1154,7 +1156,7 @@ function renderBall(now) {
   }
   const vis = G.phase !== 'lobby' && G.phase !== 'over';
   drawnBall.b[0] = b[0]; drawnBall.b[1] = b[1]; drawnBall.b[2] = b[2]; drawnBall.at = performance.now(); drawnBall.vis = vis;
-  scene.setBall(b, vis, traj ? traj.shot.fx : '', traj ? spinAt(traj, now, spinTmp) : null);
+  scene.setBall(b, vis, traj ? traj.shot.fx : '', traj ? spinAt(traj, now, spinTmp) : null, traj?.shot.kind, traj?.shot.tp);
   // landing marker for incoming ball
   let land = null;
   if (traj && mySlot >= 0 && ballComing(myTeam(), now) && !lastFenceT(now)) {
@@ -1875,6 +1877,7 @@ function onMsg(m) {
     if (m.k === 'point' && mySlot >= 0) big = mine ? 'ОЧКО!' : 'МИНУС';
     if (m.k === 'game' && mySlot >= 0) big = mine ? 'ГЕЙМ!' : 'ГЕЙМ ИМ';
     toast(big, m.b, style);
+    sound.score(mine);
     sound.play('cheer', m.k === 'point' ? 0.45 : 0.85, 1);
     if (m.k === 'por3' || m.p3) { scene.shake(0.3); flash(); }
   }
@@ -2034,7 +2037,7 @@ function skipIntro() {
 
 let swipeHelpT = 0;
 function enterGame() {
-  inGame = true; paused = false; lastSimT = performance.now();
+  inGame = true; paused = false; frameClock.resetSimulation(performance.now());
   if (!stats) stats = newStats(); perfStreak = 0;
   buildPlayers();
   scene.setView(myTeam());
@@ -2453,7 +2456,7 @@ function phaseWatch() {
   if (G.phase !== lastPhase) {
     const prev = lastPhase; lastPhase = G.phase;
     if (G.phase === 'over') { inGame = true; showResults(); }
-    else if (prev === 'over' && G.phase !== 'lobby') { stats = newStats(); perfStreak = 0; fuego = 0; xpDoneFor = null; paused = false; lastSimT = performance.now(); show(null); }
+    else if (prev === 'over' && G.phase !== 'lobby') { stats = newStats(); perfStreak = 0; fuego = 0; xpDoneFor = null; paused = false; frameClock.resetSimulation(performance.now()); show(null); }
   }
   if (G.shot && stats) {
     if (G.shot.s !== stats.lastS) {
@@ -2559,9 +2562,8 @@ function setupInput() {
   });
   // swipe trail drawing
   let painted = true;
-  const draw = () => {
-    requestAnimationFrame(draw);
-    const k = Math.min(2, devicePixelRatio), t = performance.now();
+  const draw = (t) => {
+    const k = Math.min(2, devicePixelRatio);
     // swipe up and keep the finger still ~0.28 s → a lob, sent right away (no need to release)
     for (const id in sw) {
       const s = sw[id]; if (s.fired || s.pts.length < 2) continue;
@@ -2588,7 +2590,6 @@ function setupInput() {
       }
     }
   };
-  draw();
   addEventListener('keydown', (e) => {
     keys[e.code] = true;
     if (!inGame) return;
@@ -2601,6 +2602,7 @@ function setupInput() {
     if (e.code === 'Escape') togglePause();
   });
   addEventListener('keyup', (e) => { keys[e.code] = false; });
+  return draw;
 }
 
 // when the stroke itself began: the last sample still within 5 px of where the finger landed (a finger that rests
@@ -2635,49 +2637,30 @@ function togglePause() {
     $('pauseNote').textContent = online ? 'Онлайн-матч продолжается, пока открыто меню.' : '';
     show('pause');
   } else {
-    if (!online) { pauseAccum += Date.now() / 1000 - pauseStart; warpUntil = 0; }
-    lastSimT = performance.now();   // the paused time is not simulated again (players jumped ~0.25 s on resume)
+    if (!online) { pauseAccum += Date.now() / 1000 - pauseStart; }
+    frameClock.resetSimulation(performance.now());   // the paused time is not simulated again (players jumped ~0.25 s on resume)
     show(null);
   }
 }
 
 // ---------------------------------------------------------------- loop
-let lastT = performance.now(), lastSimT = performance.now(), frameEma = 16.7;
-const gapRing = new Float64Array(31).fill(16.7), gapSorted = new Float64Array(31); let gapI = 0;
-// 120 Hz screens: the game is drawn at 60 fps (every other refresh). Twice the frames would only heat the phone up,
-// and a hot phone throttles itself into real stutter a few minutes into a match.
-let rawLast = 0, rawEma = 16.7;
-function frame() {
-  requestAnimationFrame(frame);
-  const tr = performance.now();
-  if (rawLast) rawEma += (Math.min(50, tr - rawLast) - rawEma) * 0.05;
-  rawLast = tr;
-  if (rawEma < 10 && tr - lastT < 12) return;
-  const t = tr, dt = Math.min(0.05, (t - lastT) / 1000), gap = t - lastT;
-  // A hitch: the phone briefly took the CPU/GPU away (a notification banner, a call, the control centre, a tab
-  // switch). The network code is told, so it does not mistake our own stall for a bad connection.
-  // "Hitch" is relative to this device's normal frame time, so a slow phone is never mistaken for a stalled one.
-  // (the median of the last 31 frames: a lone spike does not move it, a steadily slow device does)
-  gapRing[gapI++ % gapRing.length] = Math.min(gap, 1000);
-  gapSorted.set(gapRing); gapSorted.sort();   // typed arrays sort numerically in place: no garbage per frame
-  const frameMs = gapSorted[15];
-  frameEma = frameMs;
-  const hitchMs = Math.max(80, frameMs * 2.5);
-  window.__pfHitchMs = hitchMs;
-  const hitch = gap > hitchMs;
+function frame(f) {
+  const { t, dt, hitch, gap, median } = f;
+  window.__pfHitchMs = f.hitchMs;
   if (hitch) window.__pfStallAt = t;
   window.__pfLastFrame = t;
-  // Offline, game time simply waits for us: the rally resumes exactly where it was, no jump of the ball.
-  // (not while paused: the pause itself counts that time, counting it twice would leave the game seconds behind)
-  if (!online && inGame && !paused && hitch) { pauseAccum += (gap - frameEma) / 1000; lastSimT = t - frameEma; }
-  lastT = t;
+  if (!online && inGame && !paused && hitch) {
+    pauseAccum += (gap - median) / 1000;
+    frameClock.resetSimulation(t - median);
+  }
   if (online && isHost && G && G.phase === 'lobby') { processLobbyHost(); }
   if (online && !isHost && G && G.phase === 'lobby') { sendClient(false); guestLobbyWatch(); }
   if (online && !isHost) tellLostHit();
   if (!inGame || !G || G.phase === 'lobby') return;
   const frozen = paused && !online;
-  let rdt = dt;
-  if (!online && !frozen && performance.now() < warpUntil) { pauseAccum += dt * (1 - warpScale); rdt = dt * warpScale; }
+  const lost = frozen ? 0 : frameClock.lostSeconds(f, online);
+  pauseAccum += lost;
+  const rdt = Math.max(0, dt - lost);
   if (!frozen) {
     const now = hostNow();
     if (players.length && playersNeedRebuild()) rebuildKeep();
@@ -2686,9 +2669,7 @@ function frame() {
     if (G.rid !== lastRid) { lastRid = G.rid; onNewRally(); }
     if (isHost && G.msg && G.msg.id !== lastMsgId) { lastMsgId = G.msg.id; onMsg(G.msg); }
     // during a hit-stop the players slow down with the ball (at full speed they reached balls they should not)
-    const realDt = Math.min(0.25, (t - lastSimT) / 1000) * (!online && performance.now() < warpUntil ? warpScale : 1); lastSimT = t;
-    const nSub = Math.max(1, Math.ceil(realDt / 0.04));
-    for (let k = nSub - 1; k >= 0; k--) updatePlayers(realDt / nSub, now - (k * realDt) / nSub, k === 0 ? realDt : 0);
+    const realDt = frameClock.advance(t, now, lost, updatePlayers);
     if (mySlot >= 0 && players[mySlot]) { const bp = ballPos(now); scene.setFollow(players[mySlot].x, players[mySlot].z, Number.isFinite(bp[0]) ? bp[0] : players[mySlot].x); }
     updateBallDebt(realDt, now);
     processEvents(now - ballDebt);
@@ -2700,9 +2681,10 @@ function frame() {
   }
   // paused offline: the picture does not change, so after one frame the 3D scene is not drawn again under the
   // pause menu (saves the battery); a resize or rotation draws it once more
-  const fk = frozen ? innerWidth + 'x' + innerHeight : '';
-  if (!frozen || fk !== frozenKey) scene.render(frozen ? 0 : rdt, dt);
+  const fk = frozen ? S.gfx + innerWidth + 'x' + innerHeight : '';
+  if (frozen && fk === frozenKey) return null;
   frozenKey = fk;
+  return frozen ? 0 : rdt;
 }
 let frozenKey = '';
 
@@ -2805,7 +2787,7 @@ function boot() {
   $('toMenuBtn').addEventListener('click', () => { if (online) leaveOnline(); exitToMenu(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && inGame && !online && !paused) togglePause(); });
 
-  setupInput();
+  const input = setupInput();
   initRoom();
   $('newsBtn').addEventListener('click', () => openNews(false));
   $('newsOk').addEventListener('click', () => show(newsFrom));
@@ -2824,7 +2806,13 @@ function boot() {
     .then(warm).then(() => { finish(); if (inGame && players.length) rebuildKeep(); }, (e) => { console.warn('models failed', e); if (lt) lt.textContent = 'Не удалось загрузить 3D-модели: ' + (e && e.message || e); setTimeout(finish, 2500); });
   setTimeout(finish, 120000);
   }
-  requestAnimationFrame(frame);
+  const engine = new FuegoEngine({ clock: frameClock, view: scene, update: frame, input });
+  engine.start();
+  window.addEventListener('pagehide', e => {
+    if (e.persisted) engine.stop();
+    else engine.dispose();
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) engine.start(); });
 }
 
 boot();
