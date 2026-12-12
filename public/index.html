@@ -13,9 +13,6 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Padel Fuego</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Oswald:wght@600&family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet">
 <style>
 /* Bebas Neue (SIL Open Font License), Latin letters, inlined: the logo is drawn in it from the very first frame
    (no fallback-font flash on the loading and update screens, no wait for Google Fonts); Cyrillic still comes from Oswald */
@@ -31,7 +28,7 @@ html,body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;t
 #c{position:fixed;inset:0;width:100%;height:100%;display:block}
 /* vignette as a free CSS overlay (was a full-screen shader pass) */
 #vig{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(120% 90% at 50% 45%,transparent 58%,rgba(2,4,12,.38) 100%)}
-.disp{font-family:'Bebas Neue','Oswald',Impact,sans-serif;letter-spacing:.01em;text-transform:uppercase}   /* Bebas has no Cyrillic: Oswald draws those letters in the same condensed caps */
+.disp{font-family:Anton,Anton,Impact,sans-serif;letter-spacing:.01em;text-transform:uppercase}   /* Bebas has no Cyrillic: Oswald draws those letters in the same condensed caps */
 .skew{transform:skewX(-8deg)}
 .fuego-text{background:var(--fuego);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
 .glass{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
@@ -108,7 +105,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .room .s{font-size:12px;color:var(--muted)}
 .room button{min-height:40px;background:rgba(34,211,255,.18);color:var(--cyan);padding:8px 14px;border-radius:10px;font-size:12px;font-weight:700;text-transform:uppercase}
 .joinrow{display:flex;gap:8px}
-.joinrow input{flex:1;text-transform:uppercase;letter-spacing:.3em;text-align:center;font-family:'Bebas Neue','Oswald',sans-serif;font-size:26px;padding:8px}
+.joinrow input{flex:1;text-transform:uppercase;letter-spacing:.3em;text-align:center;font-family:Anton,Anton,sans-serif;font-size:26px;padding:8px}
 .joinrow .btn{width:auto;padding:0 18px;height:52px;font-size:15px}
 .status{font-size:13px;color:var(--muted);text-align:center;min-height:18px}
 .status.err{color:var(--bad)}
@@ -116,7 +113,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 /* How to */
 .how{display:flex;flex-direction:column;gap:10px}
 .how .it{border-radius:16px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
-.how .g{font-family:'Bebas Neue','Oswald';font-size:26px;line-height:1;width:44px;flex:none;text-align:center}
+.how .g{font-family:Anton,'Oswald';font-size:26px;line-height:1;width:44px;flex:none;text-align:center}
 .how p{margin:0;font-size:13.5px;line-height:1.45;color:#cfd8f3}
 .how p b{color:var(--text)}
 
@@ -142,7 +139,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .board .dot{width:8px;height:8px;border-radius:50%;flex:none}
 .board .tn{flex:1;text-transform:uppercase;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .board .gm{color:var(--muted);width:14px;text-align:right}
-.board .pt{font-family:'Bebas Neue','Oswald';font-size:20px;width:30px;text-align:right;line-height:1}
+.board .pt{font-family:Anton,'Oswald';font-size:20px;width:30px;text-align:right;line-height:1}
 .board .srv{width:7px;height:7px;border-radius:50%;background:var(--ball);box-shadow:0 0 8px var(--ball);visibility:hidden}
 .board .srv.on{visibility:visible}
 #hud .board{border-radius:11px;background:rgba(6,15,34,.88);padding:5px 11px;gap:0;box-shadow:0 3px 14px #0003}
@@ -164,7 +161,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
 @keyframes capIn{from{opacity:0;translate:0 6px}to{opacity:1;translate:0 0}}
 @keyframes pop{0%{transform:scale(1.6) skewX(-8deg);opacity:0}100%{transform:scale(1) skewX(-8deg);opacity:1}}
-#feedback{position:absolute;left:50%;top:calc(var(--sat) + 104px);transform:translate(-50%,-6px) skewX(-8deg);font-family:'Bebas Neue','Oswald',sans-serif;font-size:24px;white-space:nowrap;letter-spacing:.04em;opacity:0;transition:opacity .15s,transform .15s;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.6)}
+#feedback{position:absolute;left:50%;top:calc(var(--sat) + 104px);transform:translate(-50%,-6px) skewX(-8deg);font-family:Anton,Anton,sans-serif;font-size:24px;white-space:nowrap;letter-spacing:.04em;opacity:0;transition:opacity .15s,transform .15s;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.6)}
 #feedback.show{opacity:1;transform:translate(-50%,0) skewX(-8deg)}
 #feedback.gold{color:var(--gold)}#feedback.ok{color:#fff}#feedback.bad{color:#ff8a8a}
 #shotchip{font-variant-numeric:tabular-nums;position:absolute;left:50%;top:calc(var(--sat) + 74px);transform:translateX(-50%);white-space:nowrap;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);padding:5px 12px;border-radius:99px;opacity:0;transition:opacity .25s}
@@ -289,7 +286,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 /* centred by auto margins: a card taller than a short landscape screen scrolls instead of being cut off */
 .pf-sheet>*,#fsHint>.fs-card{margin-block:auto}
 #fsHint .fs-card{max-width:420px;border-radius:24px;padding:18px 20px;background:rgba(18,28,60,.92);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
-#fsHint b{font-family:'Bebas Neue','Oswald',Impact,sans-serif;font-size:34px;letter-spacing:.02em;line-height:1}
+#fsHint b{font-family:Anton,Anton,Impact,sans-serif;font-size:34px;letter-spacing:.02em;line-height:1}
 #fsHint p{margin:0;font-size:14px;line-height:1.45;color:#d3dcf5;text-wrap:pretty}
 #fsHint .fs-tip{font-size:12.5px;color:var(--muted)}
 #fsHint .fs-tip span{color:var(--text);font-weight:700;white-space:nowrap}
@@ -318,7 +315,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tg-txt small{font-size:12.5px;color:var(--muted);line-height:1.35}
 .tg-code{display:flex;flex-direction:column;gap:8px}
 .tg-code .btn{height:48px;font-size:15px;text-decoration:none;color:#7fd3ff;box-shadow:inset 0 0 0 1px rgba(42,171,238,.6)}
-.tg-num{font-family:'Bebas Neue','Oswald',sans-serif;font-size:22px;letter-spacing:.12em;color:var(--text)}
+.tg-num{font-family:Anton,Anton,sans-serif;font-size:22px;letter-spacing:.12em;color:var(--text)}
 .name-chip{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:6px 14px 6px 12px;border-radius:12px;background:rgba(14,21,48,.85);box-shadow:inset 0 0 0 1px rgba(140,155,196,.3);text-align:left}
 .name-chip>svg.i{width:20px;height:20px;color:var(--muted);flex:none}
 .name-chip .nc-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
@@ -353,7 +350,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .mymatch{box-shadow:0 0 0 1px rgba(255,122,26,.5),0 10px 40px rgba(255,45,138,.14)}
 .mymatch .vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;font-weight:700;font-size:15px}
 .mymatch .vs span{overflow:hidden;text-overflow:ellipsis}
-.mymatch .vs .x{font-family:'Bebas Neue','Oswald',sans-serif;font-size:22px;color:var(--muted)}
+.mymatch .vs .x{font-family:Anton,Anton,sans-serif;font-size:22px;color:var(--muted)}
 .mymatch .vs .r{text-align:right}
 .tbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .tbtns .btn{height:48px;font-size:14px}
@@ -361,7 +358,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .ttable td,.ttable th{padding:9px 4px;border-bottom:1px solid rgba(255,255,255,.07)}
 .ttable th{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:700;text-align:right;padding-top:2px}
 .ttable th.l{text-align:left}
-.ttable .rk{width:30px;font-family:'Bebas Neue','Oswald',sans-serif;font-size:21px;color:var(--muted);text-align:center}
+.ttable .rk{width:30px;font-family:Anton,Anton,sans-serif;font-size:21px;color:var(--muted);text-align:center}
 .ttable tr.p1 .rk{color:var(--gold)}
 .ttable tr.p2 .rk{color:#d7e0f7}
 .ttable tr.p3 .rk{color:#e3965c}
@@ -377,7 +374,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .tmatch .ta,.tmatch .tb{line-height:1.3;overflow:hidden}
 .tmatch .ta div,.tmatch .tb div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tmatch .me{color:var(--cyan);font-weight:700}
-.tmatch .sc{font-family:'Bebas Neue','Oswald',sans-serif;font-size:24px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text)}
+.tmatch .sc{font-family:Anton,Anton,sans-serif;font-size:24px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text)}
 .tmatch .sc.wait{font-size:13px;font-family:inherit;color:var(--muted)}
 .tmatch .sc.live{color:var(--bad);font-size:22px}
 .tmatch .sc.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin:0 5px 3px 0;vertical-align:middle;animation:pulse .9s infinite alternate}
@@ -414,7 +411,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .lcourt .ln.s2{left:0;right:0;bottom:15.25%;height:2px}
 .lcourt .ln.c{left:50%;width:2px;margin-left:-1px;top:15.25%;bottom:15.25%}
 .lcourt .net{position:absolute;left:-6px;right:-6px;top:50%;height:4px;margin-top:-2px;background:repeating-linear-gradient(90deg,#fff 0 3px,rgba(255,255,255,.55) 3px 6px);box-shadow:0 0 12px rgba(255,255,255,.45);border-radius:2px}
-.lcourt .tlab{position:absolute;left:0;right:0;text-align:center;font-family:'Bebas Neue','Oswald',sans-serif;font-size:19px;letter-spacing:.14em;transform:skewX(-8deg);opacity:.9;text-shadow:0 2px 8px rgba(0,0,0,.35)}
+.lcourt .tlab{position:absolute;left:0;right:0;text-align:center;font-family:Anton,Anton,sans-serif;font-size:19px;letter-spacing:.14em;transform:skewX(-8deg);opacity:.9;text-shadow:0 2px 8px rgba(0,0,0,.35)}
 .lcourt .tlab.t0{top:4%;color:#FFB070}
 .lcourt .tlab.t1{bottom:4%;color:#8BE8FF}
 .seatpos{position:absolute;left:calc(var(--v) * 100%);top:calc(var(--u) * 100%);transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:11px;width:46%;pointer-events:none}
@@ -459,7 +456,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .hero-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .hero-card{position:relative;border-radius:14px;overflow:hidden;padding:0;aspect-ratio:176/250;background:#0e1530;box-shadow:inset 0 0 0 1px rgba(140,155,196,.25)}
 .hero-card img{width:100%;height:100%;object-fit:cover;object-position:50% 0;display:block}
-.hero-card .hn{position:absolute;left:0;right:0;bottom:0;padding:16px 4px 5px;background:linear-gradient(transparent,rgba(6,10,24,.92));font-family:'Bebas Neue','Oswald',Impact,sans-serif;font-size:19px;line-height:1;letter-spacing:.02em;text-align:center}
+.hero-card .hn{position:absolute;left:0;right:0;bottom:0;padding:16px 4px 5px;background:linear-gradient(transparent,rgba(6,10,24,.92));font-family:Anton,Anton,Impact,sans-serif;font-size:19px;line-height:1;letter-spacing:.02em;text-align:center}
 .hero-card .hn small{display:block;font-family:inherit;font-size:10px;font-family:system-ui,sans-serif;letter-spacing:0;color:#cfd8f3;margin-top:2px;font-weight:600}
 .hero-card.on{box-shadow:inset 0 0 0 2px var(--cyan),0 6px 20px rgba(34,211,255,.22)}
 .hero-card:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -482,7 +479,7 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 .rk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .rk-card{border-radius:18px;padding:12px 10px 10px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;position:relative}
 .rk-card canvas{width:96px;height:140px}
-.rk-card .nm{font-family:'Bebas Neue','Oswald',Impact,sans-serif;font-size:24px;line-height:1;letter-spacing:.02em}
+.rk-card .nm{font-family:Anton,Anton,Impact,sans-serif;font-size:24px;line-height:1;letter-spacing:.02em}
 .rk-card.on{box-shadow:inset 0 0 0 2px var(--cyan),0 8px 24px rgba(34,211,255,.18)}
 .rk-card.lock .nm,.rk-card.lock .stats{opacity:.55}
 .rk-card .lockt{position:absolute;top:60px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:700;padding:5px 10px;border-radius:99px;background:rgba(6,10,24,.85);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2);white-space:nowrap}
@@ -584,7 +581,7 @@ html.pf-carry #upd.hidden{display:flex}
 .news-list{display:flex;flex-direction:column;gap:12px}
 .news{border-radius:22px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
 .news .when{font-size:12px;color:var(--muted)}
-.news h3{margin:0;font-size:24px;line-height:1.05;font-family:'Bebas Neue','Oswald',Impact,sans-serif;letter-spacing:.02em;text-wrap:balance}
+.news h3{margin:0;font-size:24px;line-height:1.05;font-family:Anton,Anton,Impact,sans-serif;letter-spacing:.02em;text-wrap:balance}
 .news ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
 .news li{position:relative;padding-left:18px;font-size:14px;line-height:1.4;color:#d9e2fa;text-wrap:pretty}
 .news li::before{content:"";position:absolute;left:2px;top:.55em;width:8px;height:8px;border-radius:50%}
@@ -616,6 +613,7 @@ html.pf-carry #upd.hidden{display:flex}
 // itself — so the new version opens on the same "done" screen the player just saw: no loading-screen flash, no jump.
 (function () { var d = document.documentElement; try { if (document.fonts && document.fonts.load) document.fonts.load('400 1em "Bebas Neue"', 'PADEL FUEGO'); d.dataset.lay = innerWidth > innerHeight * 1.12 ? 'land' : 'port'; if (localStorage.getItem('pf_whatsnew') === '1') d.classList.add('pf-carry'); } catch (e) {} })();
 </script>
+<link rel="stylesheet" href="tour.css">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -649,37 +647,47 @@ html.pf-carry #upd.hidden{display:flex}
 
 <!-- MENU -->
 <section class="screen" id="menu">
-  <div class="art"></div><div class="shade"></div>
-  <div class="screen-inner">
-    <div class="brand">
-      <h1 class="logo disp skew"><span>PADEL</span><span class="fuego-text">FUEGO</span></h1>
-      <div class="tag">аркадный падел · 1 на 1 · 2 на 2</div>
-      <div class="row links">
-        <button class="linkbtn" id="howBtn"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>Как играть</button>
-        <button class="linkbtn" id="menuSettings"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</button>
-        <button class="linkbtn" id="sndBtn"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg><span id="sndLbl">Звук: вкл</span></button>
-      </div>
-    </div>
-    <div class="spacer"></div>
-    <div class="controls">
-      <div class="card glass">
-      <button class="name-chip" id="nameBtn" aria-label="Сменить имя"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span class="nc-txt"><b id="nameLbl">Игрок</b><small id="nameSub">Твоё имя в игре</small></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
-        <button class="rk-chip" id="rkBtn"><img id="heroMini" class="hero-mini" alt="" src="assets/heroes/h1.webp"><canvas id="rkMini" width="44" height="64" aria-hidden="true"></canvas><span class="rk-txt"><b id="rkName">Старт</b><small id="rkLvl">Уровень 1</small><span class="rk-bar" aria-hidden="true"><i id="rkFill"></i></span></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
-      <div class="seg" id="modeSeg"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
-      <div class="seg small warm" id="diffSeg"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Норм</button><button data-v="2">Про</button></div>
-      <div class="seg small" id="lenSeg"><span class="seg-lbl">Сет до</span><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
-    </div>
-    <button class="btn btn-primary" id="playBots"><span>Играть с ботами</span></button>
-    <div class="row three"><button class="btn btn-secondary" id="playOnline"><span>Онлайн</span></button><button class="btn btn-secondary" id="playTours"><span>Турниры</span></button><button class="btn btn-secondary" id="playPractice"><span>Тренировка</span></button></div>
-    </div>
+  <div class="tour-art"></div>
+  <div class="tour-top">
+    <div class="tour-profile"><button class="rk-chip" id="rkBtn" aria-label="Раздевалка"><img id="heroMini" class="hero-mini" alt="" src="assets/heroes/h1.webp"><canvas id="rkMini" width="44" height="64" aria-hidden="true"></canvas><span class="rk-txt"><b id="rkName">Старт</b><small id="rkLvl">Уровень 1</small><span class="rk-bar" aria-hidden="true"><i id="rkFill"></i></span></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button><button class="name-chip" id="nameBtn" aria-label="Сменить имя"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span class="nc-txt"><b id="nameLbl">Игрок</b><small id="nameSub">Твоё имя в игре</small></span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button></div>
+    <div class="tour-icons"><button class="linkbtn" id="howBtn" aria-label="Как играть"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>Как играть</button><button class="linkbtn" id="sndBtn"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg><span id="sndLbl">Звук: вкл</span></button><button class="linkbtn" id="menuSettings" aria-label="Настройки"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</button></div>
+  </div>
+  <div class="tour-main">
+    <h1 class="tour-title" aria-label="Padel Fuego">PADEL <em>FUEGO</em></h1>
+    <nav aria-label="Режимы игры">
+      <button id="quick" class="court-action"><svg viewBox="0 0 20 24" width="18" height="21" aria-hidden="true"><path fill="currentColor" d="M1 1L19 12 1 23Z"/></svg>Быстрый матч<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button class="modeChoice" id="playOnline"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2c-6 4-6 16 0 20 6-4 6-16 0-20"/></svg><span>Онлайн</span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button class="modeChoice" id="careerBtn"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19v-5h4v5H3zm7 0V9h4v10h-4zm7 0V4h4v15h-4z"/></svg><span>Карьера</span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button class="modeChoice" id="playTours"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v5a6 6 0 0 1-12 0V3zm0 2H2c0 5 1 7 5 7m11-7h4c0 5-1 7-5 7M12 14v5m-5 2h10m-8 0 1-2h4l1 2"/></svg><span>Турниры</span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button class="modeChoice" id="playPractice"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 9-9m-4 0v4h4"/></svg><span>Тренировка</span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </nav>
+  </div>
+  <div class="tour-venue"><div class="venuePicker"><button data-step="-1" aria-label="Предыдущий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="venueInfo" data-step="1"><small>Корт</small><strong data-venue></strong></button><button data-step="1" aria-label="Следующий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
+</section>
+<section class="screen hidden" id="setup">
+ <div class="screen-inner">
+   <div class="head"><button class="iconbtn glass" id="quickBack" aria-label="Назад"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2 class="h1 disp">Быстрый матч</h2></div>
+   <div class="venueBanner"><div class="venuePicker"><button data-step="-1" aria-label="Предыдущий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="venueInfo" data-step="1"><small>Корт</small><strong data-venue></strong></button><button data-step="1" aria-label="Следующий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
+   <div class="card glass config"><label>Формат</label><div class="seg" id="modeSeg"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
+      <label>Сложность</label><div class="seg small warm" id="diffSeg"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Средний</button><button data-v="2">Про</button></div>
+      <label>Сет до</label><div class="seg small" id="lenSeg"><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
+</div>
+   <button class="btn btn-primary" id="playBots"><span>Играть с ботами</span></button>
+ </div>
+</section>
+<section class="screen hidden" id="career">
+  <div class="screen-inner"><div class="head"><button class="iconbtn glass" id="careerBack" aria-label="Назад"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2 class="h1 disp">Карьера</h2></div>
+    <div id="tourStanding"></div><div id="fixtures"></div>
+    <button class="btn btn-primary" id="tourPlay"><span>Начать матч</span></button>
   </div>
 </section>
-
+<button class="hidden replay-skip" id="skipReplay">К результатам →</button>
 <!-- HOW TO -->
 <!-- RACKETS -->
 <section class="screen hidden" id="locker" style="background:radial-gradient(120% 60% at 50% 0%,#1b1440,var(--bg) 70%)">
   <div class="screen-inner locker">
     <div class="head"><button class="iconbtn glass" id="lockerBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">РАЗДЕВАЛКА</div></div>
+    <button id="hatSwitch" class="btn btn-secondary" aria-pressed="false"><span>Кепка Fuego</span></button>
     <h2 class="lk-h">Герой</h2>
     <div class="hero-grid" id="heroGrid" role="radiogroup" aria-label="Герой"></div>
     <h2 class="lk-h">Ракетки</h2>
@@ -770,7 +778,9 @@ html.pf-carry #upd.hidden{display:flex}
 <section class="screen hidden" id="online" style="background:var(--bg)">
   <div class="screen-inner">
     <div class="head"><button class="iconbtn glass back" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">ОНЛАЙН</div><div class="sub" id="onlineSub">Подключение…</div></div></div>
-    <div class="note glass card" id="onlineNote" style="display:block">Создай комнату и отправь другу ссылку или код из 4 символов. Режим — <b id="onlineMode">1 на 1</b> (меняется в меню).</div>
+    <div class="note" id="onlineNote">Выбери корт и состав команд. После создания комнаты поделись ссылкой или кодом из четырёх символов.</div>
+   <div class="venueBanner"><div class="venuePicker"><button data-step="-1" aria-label="Предыдущий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="venueInfo" data-step="1"><small>Корт</small><strong data-venue></strong></button><button data-step="1" aria-label="Следующий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
+    <div class="seg" id="modeOnline" aria-label="Формат комнаты"><button data-v="1v1">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
     <button class="btn btn-primary" id="createRoom" disabled><span>Создать комнату</span></button>
     <div class="lbl">Войти по коду</div>
     <div class="joinrow"><input class="name-input" id="codeIn" maxlength="4" placeholder="КОД" autocomplete="off" aria-label="Код комнаты"><button class="btn btn-secondary" id="joinBtn" disabled><span>Войти</span></button></div>
@@ -881,6 +891,7 @@ html.pf-carry #upd.hidden{display:flex}
     <div class="res-title disp skew fuego-text" id="resTitle">ПОБЕДА!</div>
     <div class="res-score disp skew" id="resScore">4<span class="dash">–</span>2</div>
     <div class="xpbox glass hidden" id="xpBox"><div class="xp-head"><b id="xpGain">+0 XP</b><span id="xpLvl">Уровень 1</span></div><div class="xp-bar"><i id="xpFill"></i></div><div class="xp-parts" id="xpParts"></div><div class="xp-unlock hidden" id="xpUnlock"></div></div>
+    <button class="btn btn-secondary hidden" id="watchReplay"><span>Повтор розыгрыша</span></button>
     <div class="card glass" id="resStats"></div>
     <div class="spacer"></div>
     <div class="res-actions">
@@ -979,10 +990,10 @@ html.pf-carry #upd.hidden{display:flex}
 
 <div id="loading"><div class="disp skew" style="font-size:48px">PADEL <span class="fuego-text">FUEGO</span></div><div class="bar"><i id="loadBar"></i></div><div class="sub" id="loadText">Загрузка…</div></div>
 
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"./js/vendor/geometry.js"}}</script>
 <script type="module">import { initFit } from './js/fit.js'; initFit();</script>
 <script type="module">
-// The update check runs first, on a free main thread. The game itself (three.js and everything else) is loaded
+// The update check runs first, on a free main thread. Fuego and the game is loaded
 // only once the check has answered — or after 1.5 s on a slow network — and never while an update is running,
 // so a returning player on an old version sees the update at once instead of the old game starting.
 import { updater } from './js/update.js';

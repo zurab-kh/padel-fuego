@@ -148,7 +148,7 @@ export async function webGPU(canvas, fail) {
     pass.setBindGroup(0,cast?depthGroup:t.global);
     let last=null;
     for(const p of items) {
-      if(cast && !p.o.castShadow)continue;
+      if(cast && (p.mirror || !p.o.castShadow))continue;
       const pipe=pipeline(p,cast),g=p.geometry;
       if(last!==pipe){pass.setPipeline(pipe);last=pipe;}
       offsets[0]=p.slot*256;offsets[1]=p.skin*BONES*64;

@@ -180,16 +180,18 @@ export function computeTraj(shot) {
 
     // Floor (artificial turf with sand): speed-dependent restitution, friction & spin at the contact
     if (ny < C.R && st.vy < 0) {
-      ny = C.R;
       const imp = -st.vy;
+      // Judge the service box at contact and spend only the rest of the step on the rebound.
+      const rest = Math.min(DT, (C.R - ny) / imp);
+      nx -= st.vx * rest; nz -= st.vz * rest; ny = C.R;
       let e = clamp(0.84 - 0.011 * imp, 0.5, 0.84), mu = C.MU_FLOOR;
       if (floorCount === 0 && shot.kind === 'drop') { e = Math.min(e, 0.6); mu = 0.6; }   // soft touch: the sand eats it
       if (floorCount === 0 && shot.fx === 'por3' && !exited && sideOf(nz) === recv) {
         st.vy = 13.2; st.vx = (nx >= 0 ? 1 : -1) * 7.8; st.vz *= 0.3;
       } else impact(st, 0, 1, 0, e, mu);
       if (Math.abs(st.vy) < 0.7) st.vy = 0;
-      if (!exited) events.push({ t: i * DT, type: 'floor', p: [nx, ny, nz], speed: imp });
-      else if (!outcome && exitReason) { events.push({ t: i * DT, type: 'floor', p: [nx, ny, nz], speed: imp }); setOutcome(i, team, exitReason); }
+      if (!exited) events.push({ t: (i+1) * DT - rest, type: 'floor', p: [nx, ny, nz], speed: imp });
+      else if (!outcome && exitReason) { events.push({ t: (i+1) * DT - rest, type: 'floor', p: [nx, ny, nz], speed: imp }); setOutcome(i, team, exitReason); }
       if (!outcome && !exited) {
         const s = sideOf(nz);
         if (!crossed) setOutcome(i, recv, 'net');
@@ -205,6 +207,7 @@ export function computeTraj(shot) {
         } else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
       }
       if (st.vy === 0 && !outcome && bounces === 1) setOutcome(i, team, 'doble');
+      nx += st.vx * rest; ny += st.vy * rest; nz += st.vz * rest;
       floorCount++;
     } else if (ny <= C.R + 1e-4 && st.vy === 0) {
       ny = C.R;

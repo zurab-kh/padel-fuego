@@ -10,7 +10,13 @@ const RISK = { drive: [0.02, 0.1], volley: [0.03, 0.12], slice: [0.02, 0.08], ba
 
 // ctx: { ball:[x,y,z], team, bounces, overhead, glass, opps:[{x,z}], skill (0 easy … 2 pro), fuego, maxPower, rnd }
 export function chooseShot(ctx) {
-  const { ball, team, opps, skill = 1, rnd = Math.random } = ctx;
+  const { ball, team, skill = 1, rnd = Math.random } = ctx;
+  // Project only committed momentum during the defender's reaction time.
+  const lead = [0, 0.095, 0.18][skill] || 0;
+  const opps = ctx.opps.map(o => ({
+    x: clamp(o.x + clamp(o.vx || 0, -6, 6) * lead, -C.W, C.W),
+    z: clamp(o.z + clamp(o.vz || 0, -6, 6) * lead, -C.L, C.L)
+  }));
   const bz = Math.abs(ball[2]), by = ball[1];
   const oppAtNet = opps.filter((o) => Math.abs(o.z) < 5.2), oppDeep = opps.filter((o) => Math.abs(o.z) > 7.2);
   const nearNet = bz < 4.8, volleyBall = ctx.bounces === 0 && nearNet;

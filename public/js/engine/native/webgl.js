@@ -139,7 +139,7 @@ export function webGL(canvas) {
       bind(1,t.grass);bind(2,t.shadow);
     }
     for(const p of items) {
-      if(cast&&!p.o.castShadow)continue;
+      if(cast && (p.mirror || !p.o.castShadow))continue;
       gl.bindBufferRange(UBO,1,itemData,p.slot*256,256);
       gl.bindBufferRange(UBO,2,boneData,p.skin*BONES*64,BONES*64);
       if(!cast) {

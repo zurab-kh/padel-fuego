@@ -5,7 +5,7 @@
 // Screens that must not scroll (menu, pause) are then measured, and their own scale is reduced until they fit.
 const root = document.documentElement;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const NOSCROLL = ['menu', 'pause'];
+const NOSCROLL = ['pause'];
 
 let probe = null;
 function insets() {

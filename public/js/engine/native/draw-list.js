@@ -81,7 +81,7 @@ export function packInstances(o) {
   return data;
 }
 
-const order = (a,b) => a.layer-b.layer || (a.mat.transparent ? b.dist-a.dist : 0) || a.o.id-b.o.id;
+const order = (a,b) => a.layer-b.layer || (a.blend && b.blend ? b.dist-a.dist : a.blend-b.blend) || a.o.id-b.o.id;
 export function createDrawList(api) {
   const view = new Float32Array(64), draws=new Float32Array(MAX_DRAWS*64);
   const bones=new Float32Array(MAX_SKINS*BONES*16);
@@ -91,6 +91,33 @@ export function createDrawList(api) {
   temp.multiplyMatrices(key.projectionMatrix,key.matrixWorldInverse).toArray(view,16);
   const items=[], cache=new WeakMap();
   let camera, palettes;
+  const mirrors=[];
+  function reflectPlayers() {
+    // Reuse the bone palette and geometry. Reflect in world space, then
+    // clip the view ray against the actual pane in the fragment shader.
+    const count=items.length;
+    let used=0;
+    for(let i=0;i<count;i++){
+      const actor=items[i];
+      if(!actor.skin && !actor.o.userData.attachment)continue;
+      const e=actor.o.matrixWorld.elements;
+      for(let j=0;j<2 && items.length<MAX_DRAWS;j++){
+        const side=j===1;
+        if(side && (Math.abs(e[12])<1.6 || Math.abs(e[14])<4)) continue;
+        const plane=side?Math.sign(e[12])*5:-Math.sign(camera.position.z)*10;
+        if(!plane || (!side && e[14]*plane<0))continue;
+        const r=mirrors[used]??(mirrors[used]={});
+        used++;
+        Object.assign(r,actor);
+        r.mirror=true;r.slot=items.length;r.cull=2;r.depth=1;r.blend=1;r.layer=101;
+        const offset=r.slot*64;
+        draws.copyWithin(offset,actor.slot*64,actor.slot*64+64);
+        draws[offset+51]=plane;
+        draws[offset+52]=0;
+        items.push(r);
+      }
+    }
+  }
 
   function visit(o) {
     if (!(o.isMesh || o.isSprite || o.isPoints || o.isLine)) return;
@@ -168,6 +195,9 @@ export function createDrawList(api) {
     view[43]=quality==='high'?2048:1024;
     items.length=0; palettes=1;
     scene.traverseVisible(visit);
+    view[44]=scene.userData.venue||0;
+    view[45]=scene.userData.cheer||0;
+    if(quality==='high')reflectPlayers();
     items.sort(order);
     api.upload(view,draws,items.length,bones,palettes);
     return items;

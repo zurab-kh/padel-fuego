@@ -4,7 +4,6 @@ import { webGL } from './webgl.js';
 // A canvas can only bind one API. Negotiate on a detached canvas, then
 // replace only the 3D surface. HUD, input elements and match state stay live.
 export async function openDisplay(initial, preference='auto') {
-  if (preference==='three') return null;
   let canvas=initial, driver=null, width=1, height=1, quality='high', turf;
   let failed=false, disposed=false;
   const fresh=()=>canvas.cloneNode(false);
@@ -46,7 +45,7 @@ export async function openDisplay(initial, preference='auto') {
     try {
       const el=fresh();
       mount(el,webGL(el));
-    } catch(e) { console.warn('Fuego WebGL2 startup',e);return null; }
+    } catch(e) { throw Error('Fuego WebGL2 startup: '+e.message); }
   }
   return {
     resize(w,h,q,grass) {

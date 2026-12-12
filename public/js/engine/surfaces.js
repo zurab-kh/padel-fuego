@@ -52,13 +52,7 @@ export function addTurf(court) {
   // Paint is the only part of the linear albedo with a bright red channel.
   // Read the existing texture sample so line radiance follows filtering and wear.
   floor.material.userData.fuego = 2;
-  floor.material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
-      #include <emissivemap_fragment>
-      float paint = smoothstep(0.13, 0.75, diffuseColor.r);
-      totalEmissiveRadiance += vec3(0.58, 0.82, 0.91) * paint;
-    `);
-  };
+
 
   const apronMap = canvasTex(1024, 1024, (g, w, h) => {
     g.fillStyle = '#090f22';
@@ -110,14 +104,6 @@ export function courtGlass() {
   });
   mat.userData.fuego = 3;
   mat.forceSinglePass = true;
-  mat.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-      float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
-      float fresnel = edge * edge * edge;
-      diffuseColor.a += 0.26 * fresnel + min(0.17, length(totalSpecular) * 0.075);
-      outgoingLight += vec3(0.11, 0.32, 0.44) * fresnel;
-      #include <opaque_fragment>
-    `);
-  };
+
   return mat;
 }

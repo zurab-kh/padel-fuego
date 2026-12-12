@@ -1,18 +1,17 @@
+import { challengers, accessory, dress } from './engine/roster.js';
 import { makeMotion, advanceMotion } from './engine/dynamics.js';
 import { openDisplay } from './engine/native/display.js';
 import { FrameBudget } from './engine/budget.js';
 import { createTrail } from './engine/trail.js';
-// PADEL FUEGO — three.js rendering: arena, court, players, ball, effects, broadcast camera.
+// PADEL FUEGO — Fuego scene: arena, court, players, ball, effects, broadcast camera.
 import * as THREE from 'three';
-import { createPipeline } from './engine/pipeline.js';
-import { lightArena } from './engine/lighting.js';
 import { addTurf, courtGlass } from './engine/surfaces.js';
 import { canvasTex } from './engine/textures.js';
 import { buildArena } from './engine/arena.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three';
+import { MeshoptDecoder } from 'three';
+import { cloneRig } from 'three';
+import { mergeGeometries } from 'three';
 import { C, COURT, teamSign, OVER_KINDS } from './physics.js';
 import { paintFace, FACE } from './rackets.js';
 
@@ -34,25 +33,11 @@ export async function openScene(canvas,opts={}) {
 export function createScene(canvas, opts = {}) {
   const display = opts.display;
   let quality = opts.quality || 'high';
-  // antialias on the default framebuffer: nearly free on tile-based mobile GPUs, used when rendering without post-FX
-  const renderer = display ? null : new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  if (renderer) {
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.92;
-    canvas.dataset.renderer='three';
-  }
-
+  if(!display) throw Error("Fuego requires WebGPU or WebGL2");
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x03050d);
   scene.fog = new THREE.FogExp2(0x060a1c, 0.016);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 300);
-  if (/debug/.test(location.hash)) {   // hooks for the three.js devtools bridge (debug builds only)
-    window.__THREE_SCENE__ = scene; window.__THREE_RENDERER__ = renderer; window.__THREE_CAMERA__ = camera;
-    window.__THREEJS_DEVTOOLS_THREE__ = THREE;
-  }
-
-  const lighting = renderer && lightArena(scene, renderer);
   const arena = buildArena(scene);
 
   const glowTex = radialTex('rgba(255,255,255,1)', 'rgba(255,255,255,0)');
@@ -61,14 +46,30 @@ export function createScene(canvas, opts = {}) {
   // ---------- Arena backdrop ----------
   const texLoader = new THREE.TextureLoader();
   const backdrop = new THREE.Mesh(
-    new THREE.CylinderGeometry(34, 34, 26, 64, 1, true),
+    new THREE.CylinderGeometry(42, 42, 19, 96, 1, true),
     new THREE.MeshBasicMaterial({ color: 0x8a93b8, side: THREE.BackSide, fog: false }),
   );
-  backdrop.position.y = 9.5; backdrop.rotation.y = Math.PI / 2; scene.add(backdrop);
-  texLoader.load('assets/arena.webp', (t) => {
-    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.repeat.set(1, 1); t.anisotropy = 8;
-    backdrop.material.map = t; backdrop.material.color.set(0x687a9f); backdrop.material.needsUpdate = true;
-  }, undefined, () => {});
+  backdrop.position.y = 11.4;
+  backdrop.rotation.y = Math.PI*0.25;
+  scene.add(backdrop);
+  let currentCity=-1;
+  const skies=[];
+  function setVenue(city=0) {
+    if(![0,1,2].includes(city))city=0;
+    if(currentCity===city)return;
+    currentCity=city;scene.userData.venue=city;
+    const filename=['miami','dubai','barcelona'][city];
+    const sky=skies[city]??(skies[city]=texLoader.load('assets/tour/'+filename+'.webp'));
+    sky.colorSpace=THREE.SRGBColorSpace;
+    sky.wrapS=THREE.RepeatWrapping;
+    sky.repeat.set(4,1);
+    backdrop.material.map=sky;
+    backdrop.material.color.setScalar(city===1?1.08:0.8);
+    arena.venue(city);
+    ribbon.visible=city===1;
+    ground.material.color.setHex([0x301c27,0x070b1c,0x355868][city]);
+  }
+  function cheer(strength=1){scene.userData.cheer=strength;}
   // Dark arena floor + stands front wall
   const ground = new THREE.Mesh(new THREE.CircleGeometry(34, 64), new THREE.MeshStandardMaterial({ color: 0x070b1c, roughness: 0.9 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.03; ground.receiveShadow = true; scene.add(ground);
@@ -85,6 +86,7 @@ export function createScene(canvas, opts = {}) {
   const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(25.9, 25.9, 0.14, 96, 1, true), new THREE.MeshBasicMaterial({ map: ribbonTex, color: new THREE.Color(2.2, 2.2, 2.2), side: THREE.BackSide, toneMapped: false }));
   ribbon.position.y = 6.54; scene.add(ribbon);
 
+  setVenue(0);
   // Roof truss with floodlights + light beams
   const steel = new THREE.MeshStandardMaterial({ color: 0x1c2236, roughness: 0.5, metalness: 0.7 });
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 4, 4), toneMapped: false });
@@ -496,7 +498,7 @@ export function createScene(canvas, opts = {}) {
   }
 
   function posePlayer(pm, st, dt) { if (pm.real) return poseRealPlayer(pm, st, dt); return poseSimplePlayer(pm, st, dt); }
-  function makePlayer(team, name, isMe, variant = 0) { return assets.ok ? makeRealPlayer(team, name, isMe, variant) : makeSimplePlayer(team, name, isMe); }
+  function makePlayer(team, name, isMe, variant = 0,cap=false) { return assets.ok ? makeRealPlayer(team, name, isMe, variant,cap) : makeSimplePlayer(team, name, isMe); }
   function poseSimplePlayer(pm, st, dt) {
     pm.g.position.set(st.x, 0, st.z);
     const face = pm.team === 0 ? Math.PI : 0;
@@ -553,7 +555,7 @@ export function createScene(canvas, opts = {}) {
   const loadingManager = new THREE.LoadingManager();
   function loadAssets(onProgress) {
     const loader = new GLTFLoader(loadingManager);
-    const files = [...HERO_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint'];
+    const files = [...HERO_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint', 'cap', 'head0','head1','head2'];
     const NH = HERO_FILES.length;
     const prog = new Array(files.length).fill(0);
     const tick = () => onProgress && onProgress(prog.reduce((a, b) => a + b, 0) / files.length);
@@ -579,6 +581,8 @@ export function createScene(canvas, opts = {}) {
         assets.chars = g.slice(0, NH);
         assets.rest = assets.chars.map((c) => restInfo(c.scene));   // bind poses, before anything poses them
         assets.paddle = g[NH].scene;
+        assets.cap=accessory(g[NH+5]);
+        assets.faces=g.slice(NH+6).map(g=>accessory(g,0.82));
         ['idle', 'walk', 'run', 'sprint'].forEach((k, i) => {
           const clip = g[NH + 1 + i].animations[0];
           if (!clip) return;
@@ -1001,9 +1005,12 @@ export function createScene(canvas, opts = {}) {
     return new THREE.AnimationClip(clip.name, clip.duration, out);
   }
 
-  function makeRealPlayer(team, name, isMe, variant) {
+  function makeRealPlayer(team, name, isMe, variant,cap=false) {
+    const edition=variant-assets.chars.length;
+    const hero=challengers[edition];
+    if(hero)variant=hero.rig;
     const src = assets.chars[variant % assets.chars.length];
-    const model = SkeletonUtils.clone(src.scene);
+    const model = cloneRig(src.scene);
     const g = new THREE.Group(); const body = new THREE.Group(); g.add(body); body.add(model);
     const bones = {};
     model.traverse((o) => { if (o.isBone) { const m = o.name.match(/(Hips|Spine1|Spine2|Spine|Neck|Head|RightArm|RightForeArm|RightHand|LeftArm|LeftForeArm|LeftHand|LeftUpLeg|LeftLeg|LeftFoot|RightUpLeg|RightLeg|RightFoot)$/); if (m && !bones[m[1]]) bones[m[1]] = o; } });
@@ -1044,6 +1051,7 @@ export function createScene(canvas, opts = {}) {
         headUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q.invert()).normalize();   // world-up at bind, in head space
       });
     }
+    dress(model,bones.Head,hero,assets.faces[edition],cap?assets.cap:null);
     const motion=makeMotion();
     model.traverse(o=>{ if(o.isSkinnedMesh) o.userData.motion=motion.offset; });
     return { motion, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
@@ -1757,7 +1765,7 @@ export function createScene(canvas, opts = {}) {
   }
 
   // ---------- Post-processing ----------
-  const pipeline = renderer && createPipeline(renderer, scene, camera);
+
   let visualTime=0;
 
   // ---------- Camera (broadcast, follows own player) ----------
@@ -1770,22 +1778,14 @@ export function createScene(canvas, opts = {}) {
   let baseFov = 55, speedFov = 0, debugRatio = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   function applyQuality() {
-    lighting?.quality(quality);
     arena.quality(quality);
     turf.detail(quality);
-    pipeline?.enable(quality === 'high');
     resize();
   }
   function resize() {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
     const ratio = debugRatio ?? budget.pixelRatio(quality, w, h, window.devicePixelRatio || 1);
-    if (display) {
-      display.resize(Math.max(1,Math.floor(w*ratio)), Math.max(1,Math.floor(h*ratio)),quality,quality==='low'?null:turf.fibers);
-    } else {
-      if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
-      renderer.setSize(w, h, false);
-      pipeline.resize();
-    }
+    display.resize(Math.max(1,Math.floor(w*ratio)), Math.max(1,Math.floor(h*ratio)),quality,quality==='low'?null:turf.fibers);
     camera.aspect = w / h;
     // wide phone landscape: a narrower vertical angle and a lower aim fill the width with the court instead of sky
     const wide = clamp01((camera.aspect - 1.5) / 0.7);
@@ -1834,7 +1834,11 @@ export function createScene(canvas, opts = {}) {
 
   // cinematic camera: match intro fly-over
   let introT = -1, introDur = 0, dbgCam = null;
-  function debugCam(pos, look) { dbgCam = pos ? [new THREE.Vector3(...pos), new THREE.Vector3(...look)] : null; }
+  const camPair=[new THREE.Vector3(),new THREE.Vector3()];
+  function debugCam(pos, look) {
+    dbgCam=pos?camPair:null;
+    if(pos){camPair[0].fromArray(pos);camPair[1].fromArray(look);}
+  }
   function intro(dur) { introT = 0; introDur = dur; }
   function skipIntro() { if (introT >= 0 && introT < introDur) introT = introDur; }
   // First match without a hitch: build one of each player model behind the loading screen and draw it once with
@@ -1848,7 +1852,6 @@ export function createScene(canvas, opts = {}) {
       tmp.push(pm);
     }
     setBall([0, 1, 0], true, '', null);
-    try { renderer?.compile(scene, camera); } catch (e) { /* older drivers */ }
     render(0.016);
     tmp.forEach(removePlayer);
     setBall([0, 0, 0], false);
@@ -1900,29 +1903,12 @@ export function createScene(canvas, opts = {}) {
       camera.updateProjectionMatrix();
     }
     camera.lookAt(camLook);
+    scene.userData.cheer=Math.max(0,(scene.userData.cheer||0)-dt*0.83);
     visualTime += dt;
-    if (display) display.render(scene,camera,visualTime);
-    else pipeline.render(dt);
+    display.render(scene,camera,visualTime);
   }
 
-  // debug: measure the GPU cost of the frame under different settings (gl.finish makes the timing honest)
-  function bench(n = 6) {
-    if (display) return display.metrics();
-    const gl = renderer.getContext(), px = new Uint8Array(4);
-    const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    render(0); sync();
-    let tot = 0;
-    for (let i = 0; i < n; i++) { const t = performance.now(); render(0.016); sync(); tot += performance.now() - t; }
-    return tot / n;
-  }
-  function knob(o) {
-    if (display) { if (o.pr !== undefined) {debugRatio=o.pr;resize();} return; }
-    if (o.bloom !== undefined || o.samples !== undefined)
-      pipeline.enable(o.bloom ?? !!pipeline.metrics().bloom, o.samples);
-    if (o.soft !== undefined) { renderer.shadowMap.type = o.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap; scene.traverse((m) => { if (m.material) [].concat(m.material).forEach((x) => (x.needsUpdate = true)); }); }
-    if (o.shadows !== undefined) renderer.shadowMap.enabled = o.shadows;
-    if (o.pr !== undefined) { debugRatio = o.pr; resize(); }
-  }
+  function knob(o){if(o.pr!==undefined){debugRatio=o.pr;resize();}}
   // world position of a player's left palm (where the server holds the ball), or null for the simple model
   const _lh = new THREE.Vector3(), _lf = new THREE.Vector3();
   function leftPalm(pm, out) {   // out: [x, y, z]
@@ -1964,9 +1950,8 @@ export function createScene(canvas, opts = {}) {
     window.removeEventListener('orientationchange', settle);
     screen.orientation?.removeEventListener?.('change', settle);
     window.visualViewport?.removeEventListener('resize', resize);
+    for(const sky of skies)sky?.dispose();
     arena.dispose();
-    pipeline?.dispose();
-    lighting?.dispose();
     display?.dispose();
     const resources = new Set();
     scene.traverse(m => {
@@ -1979,9 +1964,8 @@ export function createScene(canvas, opts = {}) {
       }
     });
     resources.forEach(asset => asset.dispose());
-    renderer?.dispose();
   }
-  return { dispose, quality: () => quality, metrics: display?.metrics ?? pipeline.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, renderer, scene, camera, debugCam, bench, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setFollow, shake, zoomPunch, render, setQuality };
+  return { dispose, setVenue, cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setFollow, shake, zoomPunch, render, setQuality };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

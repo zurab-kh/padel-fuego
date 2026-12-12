@@ -1,6 +1,7 @@
-// WebSocket rooms with the same shape as the Claude artifact `room` capability
-// (presence + onPeers + named rooms), backed by our own server (server.js).
+// Fuego room transport. Snapshots replace previous state per seat.
 export function createRoomClient(url) {
+  let disposed = false, retryTimer = 0;
+  const departed = new Set();
   let myState = '', myTok = '';   // what this player is doing (for the owner's back office), resent after a reconnect
   let ws = null, myPeer = null, myKey = null, isOpen = false, retry = 800, lastArrival = 0, dropTimer = 0, pingAt = 0;
   // ---- clock sync with the server (NTP-style): keep the samples with the fastest round trips ----
@@ -54,11 +55,14 @@ export function createRoomClient(url) {
     s.timer = setTimeout(() => { s.timer = 0; if (!s.ok) return; if (ws && ws.bufferedAmount > 6000) return sendPres(s); raw({ t: 'pres', room: s.name, p: s.mine }); }, busy ? 40 : 16);
   }
   function connect() {
+    if (disposed) return;
     ws = new WebSocket(url);
     ws.onopen = () => {
-      isOpen = true; retry = 800; startSync();
+      isOpen = true; retry = 800; pingAt = 0; startSync();
       // back after a drop: ask for our old peer id first (the server keeps our seats ~15 s), then rejoin the rooms
       if (myPeer && myKey) raw({ t: 'resume', peer: myPeer, key: myKey });
+      for (const room of departed) raw({t:'leave', room});
+      departed.clear();
       for (const s of rooms.values()) if (s.want) raw(joinMsg(s));
       if (myState) raw(myTok ? { t: 'st', s: myState, tok: myTok } : { t: 'st', s: myState });
       connL.forEach((f) => f(true));
@@ -67,6 +71,7 @@ export function createRoomClient(url) {
     ws.onmessage = onMessage;
   }
   function onClose() {
+    clearInterval(clk.timer);
     isOpen = false; pingAt = 0; connL.forEach((f) => f(false));
     // a short drop is not "everyone left": keep the peers; the rejoin reconciles them. Only a long outage clears them.
     for (const s of rooms.values()) s.ok = false;
@@ -81,16 +86,17 @@ export function createRoomClient(url) {
         else if (left.length) emit(s, [], left, []);
       }
     }, 16000);
-    setTimeout(connect, retry); retry = Math.min(8000, retry * 1.6);
+    retryTimer = setTimeout(connect, retry); retry = Math.min(8000, retry * 1.6);
   }
   // half-open socket (a network switch without a FIN): the browser may wait a long time before it notices. No clock
   // reply for 7 s means the link is dead — drop it ourselves; the resume key keeps our seats on the server.
-  setInterval(() => {
+  const heartbeat = setInterval(() => {
     if (!isOpen || !pingAt || performance.now() - pingAt < 7000) return;
     const w = ws; w.onclose = null; w.onmessage = null; try { w.close(); } catch (e) { /* ignore */ }
     onClose();
   }, 2000);
-  document.addEventListener('visibilitychange', () => { pingAt = 0; });   // timers were frozen in the background, not the network
+  const resetPing = () => { pingAt = 0; };
+  document.addEventListener('visibilitychange', resetPing);   // timers were frozen in the background, not the network
   function onMessage(e) {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'hello') { myPeer = m.peer; if (m.key) myKey = m.key; return; }
@@ -131,8 +137,8 @@ export function createRoomClient(url) {
       },
       peers() { return s.snap; },
       connected() { return isOpen && (s.ok || name === 'lobby'); },
-      onConnection(fn) { connL.add(fn); setTimeout(() => fn(isOpen), 0); return () => connL.delete(fn); },
-      leave() { s.want = false; s.ok = false; s.L.clear(); s.E.clear(); clearTimeout(s.timer); raw({ t: 'leave', room: name }); rooms.delete(name); return Promise.resolve(); },
+      onConnection(fn) { connL.add(fn); setTimeout(() => { if (connL.has(fn)) fn(isOpen); }, 0); return () => connL.delete(fn); },
+      leave() { if (!isOpen) departed.add(name); s.want = false; s.ok = false; s.L.clear(); s.E.clear(); clearTimeout(s.timer); raw({ t: 'leave', room: name }); rooms.delete(name); return Promise.resolve(); },
     };
   }
   const lobby = st('lobby'); lobby.want = true;
@@ -140,6 +146,21 @@ export function createRoomClient(url) {
   const base = api('lobby');
   return Object.freeze({
     ...base,
+    dispose() {
+      if (disposed) return;
+      disposed = true; isOpen = false;
+      clearTimeout(retryTimer); clearTimeout(dropTimer);
+      clearInterval(heartbeat); clearInterval(clk.timer);
+      document.removeEventListener('visibilitychange', resetPing);
+      for (const s of rooms.values()) {
+        clearTimeout(s.timer); s.ok = false;
+        s.L.clear(); s.E.clear();
+        for (const w of s.waiters.splice(0)) w.rej({code:'closed'});
+      }
+      rooms.clear(); connL.clear(); departed.clear();
+      ws.onopen = ws.onclose = ws.onmessage = null;
+      ws.close();
+    },
     // server clock in seconds (shared by every player in the room), round trip and its jitter in ms
     serverNow() { return (performance.timeOrigin + performance.now() + clk.off) / 1000; },
     clockReady() { return clk.ok; },
@@ -154,13 +175,15 @@ export function createRoomClient(url) {
     },
     // tok (optional): the account token, so the server can tell the others which account this peer really is
     join(name, tok) {
+      if (disposed) return Promise.reject({code:'closed'});
+      departed.delete(name);
       const s = st(name); s.want = true; if (typeof tok === 'string') s.tok = tok;
       return new Promise((res, rej) => {
         const a = api(name);
         if (s.ok) return res(a);
         let timer = 0;
         s.waiters.push({ res: () => { clearTimeout(timer); res(a); }, rej: (e) => { clearTimeout(timer); rej(e); } });
-        raw(joinMsg(s));
+        if (s.waiters.length === 1) raw(joinMsg(s));
         timer = setTimeout(() => { const i = s.waiters.findIndex((w) => w.timer === timer); if (i >= 0) s.waiters.splice(i, 1); forget(s); rej({ code: 'upstream_error' }); }, 10000);
         s.waiters[s.waiters.length - 1].timer = timer;
       });

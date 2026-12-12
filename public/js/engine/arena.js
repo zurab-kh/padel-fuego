@@ -1,36 +1,12 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader } from 'three';
 import { canvasTex, seededRandom } from './textures.js';
 
 // Side-on scattering approximation. Both ends and silhouette fade to zero.
 // The tilted shafts share a draw call and never require a depth texture.
 function lightShafts(root) {
   const geo = new THREE.CylinderGeometry(0.25, 2.85, 1, 24, 1, true);
-  const material = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `
-      varying vec3 vNormal, vEye, vTint;
-      varying float vHeight;
-      void main() {
-        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position,1.);
-        vEye = -mv.xyz;
-        vNormal = normalMatrix * mat3(instanceMatrix) * vec3(normal.x,0.,normal.z);
-        vHeight = uv.y;
-        vTint = instanceColor;
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `
-      varying vec3 vNormal, vEye, vTint;
-      varying float vHeight;
-      void main() {
-        float fade = smoothstep(0.,0.87,vHeight) * (1.-smoothstep(.97,1.,vHeight));
-        float rim = max(dot(normalize(vNormal),normalize(vEye)),0.);
-        float scatter = fade * rim * rim * .052;
-        gl_FragColor = vec4(vTint, scatter);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`
-  });
+  const material=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
   material.userData.fuego = 4;
   const beams = new THREE.InstancedMesh(geo, material, 4);
   const axis = new THREE.Vector3(0, 1, 0), tmp = new THREE.Object3D();
@@ -152,6 +128,10 @@ export function buildArena(scene) {
     trophies.add(cups);
   }, undefined, () => console.warn('Fuego Cup unavailable'));
   return {
+    venue(city) {
+      root.scale.y=city===1?0.83:0.68;
+      beams.scale.y=1/root.scale.y;
+    },
     quality(level) {
       seats.visible = trophies.visible = level !== 'low';
       beams.visible = level === 'high';
@@ -193,24 +173,27 @@ function crowd(seats, root, rand) {
       g.restore();
     }
   });
-  const pos=[], uv=[], indices=[];
+  const pos=[], uv=[], indices=[],weights=[];
   for (const [x,y,z] of seats) {
     const side = Math.abs(z) < 15;
     const dx = side ? 0 : 0.39, dz = side ? 0.39 : 0;
     const low=y-0.31, high=low+0.89+rand()*0.22;
     const i=pos.length/3, tile=Math.floor(rand()*32);
     const u=(tile%8)/8, v=Math.floor(tile/8)/4;
+    weights.push(0,0,0,0,0,0,1,0,0,1,0,0);
     pos.push(x-dx,low,z-dz,x+dx,low,z+dz,x+dx,high,z+dz,x-dx,high,z-dz);
     uv.push(u,v,u+0.125,v,u+0.125,v+0.25,u,v+0.25);
     indices.push(i,i+1,i+2,i,i+2,i+3);
   }
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(weights,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   geo.setIndex(indices);
   const people=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({
     map:atlas, color:0xb5c4db, side:THREE.DoubleSide, alphaTest:0.42, alphaToCoverage:true
   }));
+  people.material.userData.fuego=5;
   root.add(people);
   return people;
 }

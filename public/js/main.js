@@ -1,3 +1,5 @@
+import { mountTour,stops,validCity } from './engine/tour.js';
+import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
@@ -26,6 +28,8 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('pf_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('pf_' + k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
 };
+let tourUI;
+const replay = new Replay();
 const S = {
   name: store.get('name', ''), mode: store.get('mode', '1v1'), diff: store.get('diff', 1), len: store.get('len', 4),
   lefty: store.get('lefty', false), sens: store.get('sens', 1), haptic: store.get('haptic', true), tut: store.get('tut1', false), gfx: store.get('gfx', window.matchMedia && matchMedia('(pointer:coarse)').matches ? 'mid' : 'high'), sound: store.get('sound', true), music: store.get('music', true),
@@ -93,13 +97,14 @@ let mySlot = 0;
 let pauseAccum = 0, pauseStart = 0;
 let players = [];          // per slot runtime
 // ---- rackets & progression (saved on this device) ----
-// the playable heroes (looks only: same speed and reach for everyone); index = the model player<i+1>.glb
+// the playable heroes (looks only: same speed and reach for everyone); eight base rigs and three tour challengers
 const HEROES = [
   { n: 'Пабло', d: 'Мадрид' }, { n: 'Лусия', d: 'Севилья' }, { n: 'Марта', d: 'Барселона' }, { n: 'Диего', d: 'Буэнос-Айрес' },
   { n: 'Ана', d: 'Валенсия' }, { n: 'Самуэль', d: 'Малага' }, { n: 'Хорхе', d: 'Бильбао' }, { n: 'Ирене', d: 'Пальма' },
+  { n: 'Кайо', d: 'Рио' }, { n: 'Инес', d: 'Лиссабон' }, { n: 'Финн', d: 'Дублин' },
 ];
 const heroOk = (h) => Number.isInteger(h) && h >= 0 && h < HEROES.length;
-const prog = { xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), hero: heroOk(store.get('hero', 0)) ? store.get('hero', 0) : 0, practiceXp: 0 };
+const prog = { cap:store.get('cap',false)===true, xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), hero: heroOk(store.get('hero', 0)) ? store.get('hero', 0) : 0, practiceXp: 0 };
 const myLevel = () => levelOf(prog.xp).level;
 // a racket opens at its level; the game's owner (signed in with the owner key) has every racket open
 const rkOpen = (r) => account.owner || r.lvl <= myLevel();
@@ -123,7 +128,7 @@ function racketOfSlot(i) {
 function heroOfSlot(i) {
   if (i === mySlot) return prog.hero;
   const s = G && G.slots[i];
-  if (s && s.k === 'human' && heroOk(s.h)) return s.h;
+  if (s && (s.k === 'human' || G.stage != null) && heroOk(s.h)) return s.h;
   const used = new Set();
   for (let k = 0; k < nSlots(); k++) {
     if (k === mySlot) used.add(prog.hero);
@@ -151,7 +156,7 @@ const localNow = () => Date.now() / 1000 - pauseAccum;
 // Online, every player runs on the server's clock (NTP-style sync in netroom.js), so shot times, phases and
 // interpolation agree to a few ms whatever each phone's clock or network says. Fallback: the old host-relative clock.
 const netClock = () => !!(Net.room && Net.room.clockReady && Net.room.clockReady());
-const hostNow = () => (online ? (netClock() ? Net.room.serverNow() : isHost ? localNow() : Date.now() / 1000 + clock.off) : localNow());
+const hostNow = () => (online ? (netClock() ? Net.room.serverNow() : isHost ? Date.now() / 1000 : Date.now() / 1000 + clock.off) : localNow());
 
 const nSlots = () => (G.mode === '2v2' ? 4 : 2);
 const slotTeam = (i) => (G.mode === '2v2' ? (i < 2 ? 0 : 1) : i);
@@ -166,7 +171,7 @@ function newMatchState(mode, len, diff) {
   const slots = [];
   for (let i = 0; i < n; i++) slots.push({ k: 'bot', peer: '', n: BOT_NAMES[(i * 3 + ((Math.random() * 8) | 0)) % 8] });
   return {
-    mode, len, diff, slots, phase: 'lobby', score: { p: [0, 0], g: [0, 0] }, srv: 0, faults: 0, seq: 0, rid: 0,
+    mode, len, diff, slots, city:tourUI?.city??0, phase: 'lobby', score: { p: [0, 0], g: [0, 0] }, srv: 0, faults: 0, seq: 0, rid: 0,
     shot: null, msg: null, msgId: 0, winner: -1, tsi: [0, 0], phaseAt: 0, nextAt: 0, rally: 0,
   };
 }
@@ -486,13 +491,19 @@ function buildPlayers() {
     const t = slotTeam(i);
     const label = s.k === 'bot' && !/^бот /i.test(s.n) ? s.n + ' · бот' : s.n;
     const hero = heroOfSlot(i);
-    players.push({ x: pos[i][0], z: pos[i][1], tx: pos[i][0], tz: pos[i][1], vx: 0, vz: 0, speed: 0, yaw: 0, swing: null, prep: null, lastSide: 1, key: s.k + s.peer + s.n + '#' + hero, mesh: scene.makePlayer(t, label, i === mySlot, hero) });
+    const cap=i===mySlot?prog.cap:!!s.cap;
+    players.push({ x: pos[i][0], z: pos[i][1], tx: pos[i][0], tz: pos[i][1], vx: 0, vz: 0, speed: 0, yaw: 0, swing: null, prep: null, lastSide: 1, role:s.k, peer:s.peer, name:s.n, choice:s.h, local:i===mySlot, cap, mesh: scene.makePlayer(t, label, i === mySlot, hero,cap) });
   }
 }
 
 function playersNeedRebuild() {
   if (players.length !== nSlots()) return true;
-  for (let i = 0; i < nSlots(); i++) { const s = G.slots[i]; if (players[i].key !== s.k + s.peer + s.n + '#' + heroOfSlot(i)) return true; }
+  // Comparing source fields avoids rebuilding sets of available heroes every frame.
+  for (let i=0;i<players.length;i++) {
+    const p=players[i], s=G.slots[i], local=i===mySlot;
+    if(p.role!==s.k || p.peer!==s.peer || p.name!==s.n || p.local!==local ||
+       p.choice!==s.h || p.cap!==(local?prog.cap:!!s.cap)) return true;
+  }
   return false;
 }
 
@@ -764,7 +775,7 @@ function botThink(s, dt, now) {
 // the shot is chosen by reading the court (tactics.js); a pro sometimes goes for the por 3 on a high ball
 function botChoice(s, ball, bounces, overhead, glass) {
   const t = slotTeam(s), d = DIFF[G.diff];
-  const opps = teamSlots(1 - t).map((o) => ({ x: players[o].x, z: players[o].z }));
+  const opps = teamSlots(1 - t).map((o) => players[o]);
   return chooseShot({ ball, team: t, bounces, overhead, glass, opps, skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
 }
 // a bot decides its shot as it sets up (~0.6 s before contact), like a player does: the take-back then already
@@ -948,7 +959,7 @@ function selectShot(g, ci) {
   const cls = swipeClass(g);
   if (cls === 'tap') {
     // automatic: the safest smart shot for this ball and these opponents (no flat-out power)
-    const opps = teamSlots(1 - t).map((o) => ({ x: players[o].x, z: players[o].z }));
+    const opps = teamSlots(1 - t).map((o) => players[o]);
     const c = chooseShot({ ball: ci.ball, team: t, bounces: ci.bounces, overhead: ci.overhead, glass: ci.glass, opps, skill: 2, fuego: false, maxPower: 0.6 });
     return { kind: c.kind, aim: c.aim, power: c.power, feet: c.feet || 0 };
   }
@@ -1227,10 +1238,7 @@ function servePreview(g) {
 // ---------------------------------------------------------------- networking
 function initRoom() {
   if (/nonet/.test(location.hash)) { setOnlineAvail(false); return; }   // debug: no room socket (keeps devtools bridges alone)
-  // Own server: WebSocket rooms. Inside Claude: the artifact `room` capability.
-  const get = window.claude && typeof window.claude.use === 'function'
-    ? window.claude.use('room')
-    : import('./netroom.js').then((m) => m.createRoomClient((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'));
+  const get = import('./netroom.js').then((m) => m.createRoomClient((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'));
   get.then((room) => {
     if (!room) { setOnlineAvail(false); return; }
     Net.room = room; setOnlineAvail(true);
@@ -1534,7 +1542,7 @@ function onGamePeers(ch) {
     const isH = (p) => !p.isMe && p.presence && p.presence.h && p.presence.h.code === Net.code;
     const hp = Net.hostPeer ? ch.peers.find((p) => p.peer === Net.hostPeer && isH(p)) : ch.peers.find(isH);
     if (hp) {
-      if (!Net.hostPeer) { Net.hostPeer = hp.peer; clearTimeout(Net.joinTimer); }
+      if (!Net.hostPeer) { Net.hostPeer = hp.peer; Net.lastFrame = -1; Net.lastHostPres = null; clearTimeout(Net.joinTimer); }
       if (hp.presence !== Net.lastHostPres) { Net.lastHostPres = hp.presence; Net.hostSeenAt = localNow(); applyHost(hp.presence.h); }
     } else if (Net.hostPeer && ch.left.some((p) => p.peer === Net.hostPeer)) {
       if (Net.tour && (!G || G.phase === 'lobby')) { Net.hostPeer = null; clearTimeout(Net.joinTimer); Net.joinTimer = setTimeout(tourElect, 600); return; }
@@ -1557,6 +1565,10 @@ function onGamePeers(ch) {
   }
 }
 
+function guestSeat(peer,c) {
+  return { k:'human',peer,n:cleanName(c.n),cap:c.cap===true,h:heroOk(c.h)?c.h:-1,
+    r:typeof c.r==='string'?racketById(c.r).id:'' };
+}
 function hostSeats() {
   if (!G) return;
   // apply seat wishes & names
@@ -1564,23 +1576,23 @@ function hostSeats() {
     // tournament: each player has a fixed seat; arriving (even mid-match) takes it over from the bot
     for (const [peer, c] of Object.entries(Net.peerC)) {
       const k = tourSeatFor(Net.peerU[peer]), cur = G.slots.findIndex((s) => s.peer === peer);   // the server-verified account
-      if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; G.slots[cur].h = heroOk(c.h) ? c.h : -1; continue; }
-      if (k >= 0 && G.slots[k].k === 'bot') { G.slots[k] = { k: 'human', peer, n: cleanName(c.n), tu: G.tour.ids[k], r: typeof c.r === 'string' ? racketById(c.r).id : '', h: heroOk(c.h) ? c.h : -1 }; if (G.phase !== 'lobby') toast('', cleanName(c.n) + ' в игре', 'muted'); }
+      if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; G.slots[cur].cap=c.cap===true; G.slots[cur].h = heroOk(c.h) ? c.h : -1; continue; }
+      if (k >= 0 && G.slots[k].k === 'bot') { G.slots[k] = { k: 'human', peer, n: cleanName(c.n), tu: G.tour.ids[k], r: typeof c.r === 'string' ? racketById(c.r).id : '', cap:c.cap===true,h: heroOk(c.h) ? c.h : -1 }; if (G.phase !== 'lobby') toast('', cleanName(c.n) + ' в игре', 'muted'); }
     }
     if (G.phase === 'lobby') renderLobby();
     return;
   }
   for (const [peer, c] of Object.entries(Net.peerC)) {
     const cur = G.slots.findIndex((s) => s.peer === peer);
-    if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; G.slots[cur].h = heroOk(c.h) ? c.h : -1; }
+    if (cur >= 0) { G.slots[cur].n = cleanName(c.n); G.slots[cur].r = typeof c.r === 'string' ? racketById(c.r).id : ''; G.slots[cur].cap=c.cap===true; G.slots[cur].h = heroOk(c.h) ? c.h : -1; }
     if (G.phase !== 'lobby') continue;
     const w = c.w;
     if (Number.isInteger(w) && w >= 0 && w < nSlots() && w !== cur && G.slots[w].k === 'bot') {
       if (cur >= 0) G.slots[cur] = { k: 'bot', peer: '', n: BOT_NAMES[(cur * 2 + 1) % 8] };
-      G.slots[w] = { k: 'human', peer, n: cleanName(c.n) };
+      G.slots[w] = guestSeat(peer,c);
     } else if (cur < 0 && w === -1) {
       const free = G.slots.findIndex((s) => s.k === 'bot');
-      if (free >= 0) G.slots[free] = { k: 'human', peer, n: cleanName(c.n) };
+      if (free >= 0) G.slots[free] = guestSeat(peer,c);
     }
   }
   if (G.phase === 'lobby') renderLobby();
@@ -1591,7 +1603,7 @@ function remoteShot(slot, h) {
   if (!Array.isArray(h.p) || !Array.isArray(h.v) || h.p.length !== 3 || h.v.length !== 3 || ![...h.p, ...h.v, h.t0].every(fin)) return null;
   if (Math.hypot(...h.v) > 45) return null;
   return {
-    s: h.s, t0: h.t0, p: h.p, v: h.v, sp: fin(h.sp) ? clamp(h.sp, -9, 9) : 0, tp: fin(h.tp) ? clamp(h.tp, -3, 3) : 0, sd: fin(h.sd) ? Math.abs(h.sd | 0) % 100000 : 1, team: slotTeam(slot), by: slot,
+    s: h.s, st: ['kick','slice','flat'].includes(h.st) ? h.st : '', t0: h.t0, p: h.p, v: h.v, sp: fin(h.sp) ? clamp(h.sp, -9, 9) : 0, tp: fin(h.tp) ? clamp(h.tp, -4, 4) : 0, sd: fin(h.sd) ? Math.abs(h.sd | 0) % 100000 : 1, team: slotTeam(slot), by: slot,
     kind: SHOT_NAMES[h.kind] ? h.kind : 'drive', fx: h.fx === 'fire' || h.fx === 'por3' ? h.fx : '', sv: h.sv ? 1 : 0, bx: h.bx === 1 ? 1 : -1,
   };
 }
@@ -1670,29 +1682,31 @@ function processClientHits() {
 
 // the line-up (names, rackets, heroes) rarely changes: it rides along only when it does, and once a second for
 // anyone who just (re)joined; the 20 Hz frames carry just the live state
-const hostStatic = { sig: '', at: -1e9 };
+let serial = 0;
 function packHost(now) {
   const b = players.map((p, i) => (G.slots[i].k === 'human' && G.slots[i].peer !== Net.myPeer ? 0 : [r2(p.x), r2(p.z)]));
   const sh = G.shot;
   const st = {
     tr: G.tour ? [G.tour.id, G.tour.r, G.tour.m] : 0,
-    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '', s.tu || '', i === mySlot ? prog.hero : heroOk(s.h) ? s.h : -1]),
+    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '', s.tu || '', i === mySlot ? prog.hero : heroOk(s.h) ? s.h : -1,i===mySlot?prog.cap:!!s.cap]),
   };
-  const sig = JSON.stringify(st), t = localNow();
-  const full = sig !== hostStatic.sig || t - hostStatic.at > 1 || G.phase === 'lobby';
-  if (full) { hostStatic.sig = sig; hostStatic.at = t; }
+  // Each presence can replace a pending frame or be the first after reconnect.
   const h = {
-    v: 1, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff, pts: G.pts || 0,
+    ...st, frame: ++serial, v: 1, city:G.city, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff, pts: G.pts || 0,
     ph: G.phase, sc: [G.score.p[0], G.score.p[1], G.score.g[0], G.score.g[1], G.score.tb ? 1 : 0], srv: G.srv, f: G.faults, seq: G.seq, rid: G.rid, pa: r3(G.phaseAt),
-    shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, sd: sh.sd, by: sh.by, kind: sh.kind, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
+    shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, st: sh.st, sd: sh.sd, by: sh.by, kind: sh.kind, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
     m: G.msg, w: G.winner, b,
   };
-  if (full) Object.assign(h, st);
   return h;
 }
 
 function applyHost(h) {
   if (!h || typeof h !== 'object' || h.v !== 1) return;
+  if (Number.isSafeInteger(h.frame)) {
+    if (h.frame <= Net.lastFrame) return;
+    Net.lastFrame = h.frame;
+  }
+  if (h.rid !== lastRid || h.ph === 'lobby') { pendingLocal = null; Net.myHit = null; lostHit = null; }
   if (fin(h.now) && !netClock()) {
     clock.samples.push(h.now - Date.now() / 1000);
     if (clock.samples.length > 80) clock.samples.shift();
@@ -1700,10 +1714,10 @@ function applyHost(h) {
   }
   const mode = h.mode === '2v2' ? '2v2' : '1v1';
   if (!G || G.mode !== mode) G = newMatchState(mode, 4, 1);
+  G.city=validCity(h.city);
   G.len = clamp(h.len | 0, 1, 9); G.diff = clamp(h.diff | 0, 0, 2); G.pts = clamp(h.pts | 0, 0, 64);
-  // (the line-up, h.sl, comes only in some frames: a frame without it keeps the one we have)
   if (Array.isArray(h.tr) && Net.tour && h.tr[0] === Net.tour.id) G.tour = Net.tour;
-  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '', tu: typeof s[4] === 'string' ? s[4] : '', h: heroOk(s[5]) ? s[5] : -1 }));
+  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '', tu: typeof s[4] === 'string' ? s[4] : '', cap:s[6]===true, h: heroOk(s[5]) ? s[5] : -1 }));
   const prevPhase = G.phase;
   G.phase = ['lobby', 'serve', 'rally', 'point', 'over'].includes(h.ph) ? h.ph : 'lobby';
   if (Array.isArray(h.sc)) G.score = { p: [h.sc[0] | 0, h.sc[1] | 0], g: [h.sc[2] | 0, h.sc[3] | 0], tb: !!h.sc[4] };
@@ -1730,6 +1744,7 @@ function applyHost(h) {
   const sh = h.shot;
   if (sh && Array.isArray(sh.p) && Array.isArray(sh.v)) {
     const cur = G.shot;
+    if (pendingLocal && cur && cur.s === sh.s && cur.by === sh.by && cur.t0 === sh.t0) pendingLocal = null;
     if (pendingLocal && sh.s >= pendingLocal.s && !(sh.s === pendingLocal.s && sh.by === pendingLocal.by)) {
       // my swing lost: say so instead of the ball silently changing course
       // (told a moment later: the host may still give the ball back to me if my contact came first)
@@ -1767,11 +1782,11 @@ function sendClient(force) {
   if (!force && t - Net.lastSend < 0.05) return;
   Net.lastSend = t;
   const p = mySlot >= 0 && players[mySlot];
-  const c = { n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()), r: prog.racket, h: prog.hero };
+  const c = { cap:prog.cap, n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()), r: prog.racket, h: prog.hero };
   if (p) { c.x = r2(p.x); c.z = r2(p.z); }
   if (Net.myHit && G && Net.myHit.s > G.seq - 1) {
     const h = Net.myHit;
-    c.hit = { s: h.s, t0: h.t0, p: h.p, v: h.v, sp: h.sp, tp: h.tp, sd: h.sd, kind: h.kind, fx: h.fx, sv: h.sv, bx: h.bx };
+    c.hit = { s: h.s, t0: h.t0, p: h.p, v: h.v, sp: h.sp, tp: h.tp, st: h.st, sd: h.sd, kind: h.kind, fx: h.fx, sv: h.sv, bx: h.bx };
   }
   Net.game.presence({ c }, !!force).catch(() => {});
 }
@@ -1785,7 +1800,7 @@ function sendHost(now, force) {
 }
 
 // ---------------------------------------------------------------- UI
-const screens = ['locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news', 'nameGate', 'tours', 'tcreate', 'tour'];
+const screens = ['setup','career','locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news', 'nameGate', 'tours', 'tcreate', 'tour'];
 let settingsFrom = 'menu';
 function show(id) {
   if (id === 'menu' && nameGate.required) { openNameGate(true); return false; }   // a name comes before anything else
@@ -1862,6 +1877,7 @@ function onMsg(m) {
     if (m.k === 'point' && mySlot >= 0) big = mine ? 'ОЧКО!' : 'МИНУС';
     if (m.k === 'game' && mySlot >= 0) big = mine ? 'ГЕЙМ!' : 'ГЕЙМ ИМ';
     toast(big, m.b, style);
+    scene.cheer(m.k==='point'?0.74:1.15);
     sound.score(mine);
     sound.play('cheer', m.k === 'point' ? 0.45 : 0.85, 1);
     if (m.k === 'por3' || m.p3) { scene.shake(0.3); flash(); }
@@ -2022,6 +2038,8 @@ function skipIntro() {
 
 let swipeHelpT = 0;
 function enterGame() {
+  scene.setVenue(G.city);
+  replay.reset();
   inGame = true; paused = false; frameClock.resetSimulation(performance.now());
   if (!stats) stats = newStats(); perfStreak = 0;
   buildPlayers();
@@ -2065,9 +2083,15 @@ function coachTick(now) {
   else if (coach.step === 'kinds' && t > 4.5) { coachHide(); coach = null; S.tut = true; store.set('tut1', true); }
 }
 
-function startOffline() {
+function startOffline(stage) {
   online = false; isHost = true; Net.code = '';
-  G = newMatchState(S.mode, S.len, S.diff);
+  const fixture=stops[stage];
+  G = fixture?newMatchState(fixture.mode,2,fixture.diff):newMatchState(S.mode, S.len, S.diff);
+  if(fixture){G.stage=stage;G.pts=fixture.pts;G.city=fixture.city;
+    const opponent=G.slots[teamSlots(1)[0]];
+    opponent.h=8+((Math.floor(stage/2)+(prog.hero===8+Math.floor(stage/2)?1:0))%3);
+    opponent.n=HEROES[opponent.h].n;
+  }
   G.slots[0] = { k: 'human', peer: 'me', n: myName() };
   mySlot = 0; fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
   startMatch();
@@ -2094,6 +2118,7 @@ function reportStatus() {
 setInterval(reportStatus, 1000);
 document.addEventListener('visibilitychange', reportStatus);
 function exitToMenu() {
+  replay.reset();
   inGame = false; paused = false; G = null; traj = null; coach = null; coachHide();
   players.forEach((p) => scene.removePlayer(p.mesh)); players = [];
   scene.setBall([0, 0, 0], false); scene.setLanding(null); scene.setTiming(null); scene.setPower(null);
@@ -2107,8 +2132,8 @@ function exitToMenu() {
 const nameGate = { required: false, seq: 0, timer: 0, lastErr: '', ok: false, from: 'menu' };
 function renderNameChip() {
   const n = account.name;
-  $('nameLbl').textContent = n || 'Выбери имя';
-  $('nameSub').textContent = account.owner ? 'Владелец игры' : account.state === 'ok' ? 'Твоё имя в игре · сменить' : account.state === 'offline' ? 'Нет связи с сервером' : 'Нажми, чтобы выбрать';
+  $('nameLbl').textContent = n || 'Гость';
+  $('nameSub').textContent = account.owner ? 'Владелец игры' : account.state === 'ok' ? 'Твоё имя в игре · сменить' : account.state === 'offline' ? 'Нет связи с сервером' : 'Задать имя';
   $('nameBtn').classList.toggle('owner', account.owner);
 }
 function openNameGate(required) {
@@ -2167,7 +2192,8 @@ function ngDone() {
   const was = nameGate.required;
   nameGate.required = false;
   renderNameChip();
-  show(was ? 'menu' : nameGate.from);
+  if(nameGate.from==='tours')$('playTours').click();
+  else show(was ? 'menu' : nameGate.from);
   if (was) alertLike('Привет, ' + account.name + '!');
 }
 // ---- Telegram: link this account, or sign in on a new device, with a one-time code confirmed in the bot ----
@@ -2266,7 +2292,7 @@ function setupNameGate() {
   $('ngKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') ngSubmit(); });
   $('ngOk').addEventListener('click', ngSubmit);
   $('tgAct').addEventListener('click', tgAction);
-  $('ngBack').addEventListener('click', () => show(nameGate.from));
+  $('ngBack').addEventListener('click', () => show(['tours','online'].includes(nameGate.from) ? 'menu' : nameGate.from));
   $('ngSkip').addEventListener('click', () => { nameGate.required = false; if (!account.name) S.name = 'Игрок'; show('menu'); });
   account.onChange(renderNameChip);
   renderNameChip();
@@ -2275,7 +2301,7 @@ function setupNameGate() {
 async function startAccount() {
   const st = await account.init();
   S.name = account.name || S.name;
-  if (st === 'need') { if (inGame) nameGate.required = true; else openNameGate(true); }
+  renderNameChip();
 }
 
 // ---------------------------------------------------------------- release updates & what's new
@@ -2431,6 +2457,11 @@ function showResults() {
   $('rematchBtn').classList.toggle('hidden', (online && !isHost) || !!G.tour);
   $('toTourBtn').classList.toggle('hidden', !G.tour);
   setStatus('res', G.tour ? (mySlot >= 0 ? '+' + a + ' ' + plural(a, 'очко', 'очка', 'очков') + ' в таблицу турнира' : 'Результат записан в турнир') : online && !isHost ? 'Реванш запускает хост' : '');
+  if(Number.isInteger(G.stage)) {
+    G.ranking??=tourUI.finish(G.stage,mine);
+    setStatus('res',G.ranking);
+  }
+  $('watchReplay').classList.toggle('hidden',replay.count<3 || online);
   if (G.tour) reportTourResult();
   show('results');
 }
@@ -2577,7 +2608,8 @@ function setupInput() {
   };
   addEventListener('keydown', (e) => {
     keys[e.code] = true;
-    if (!inGame) return;
+    if(replay.playing){if(e.code==='Escape')endReplay();return;}
+    if (!inGame || G?.phase==='over') return;
     if (e.code === 'Space') { registerSwipe([[0, 0, 0], [0, 0, 60]]); e.preventDefault(); }
     if (e.code === 'KeyJ') registerSwipe([[0, 0, 0], [-60, -90, 60], [-90, -200, 120]]);
     if (e.code === 'KeyK') registerSwipe([[0, 0, 0], [0, -120, 60], [0, -240, 110]]);
@@ -2629,7 +2661,14 @@ function togglePause() {
 }
 
 // ---------------------------------------------------------------- loop
+function endReplay(){
+  replay.stop(scene);$('skipReplay').classList.add('hidden');show('results');
+}
 function frame(f) {
+  if(replay.playing){
+    if(!replay.advance(f.dt,scene,myTeam()))endReplay();
+    return f.dt;
+  }
   const { t, dt, hitch, gap, median } = f;
   window.__pfHitchMs = f.hitchMs;
   if (hitch) window.__pfStallAt = t;
@@ -2642,13 +2681,17 @@ function frame(f) {
   if (online && !isHost && G && G.phase === 'lobby') { sendClient(false); guestLobbyWatch(); }
   if (online && !isHost) tellLostHit();
   if (!inGame || !G || G.phase === 'lobby') return;
+  if (G.phase === 'over' && lastPhase === 'over') {
+    if (online && isHost && localNow() - Net.lastSend > 1) sendHost(hostNow(), true);
+    return null;
+  }
   const frozen = paused && !online;
   const lost = frozen ? 0 : frameClock.lostSeconds(f, online);
   pauseAccum += lost;
   const rdt = Math.max(0, dt - lost);
   if (!frozen) {
     const now = hostNow();
-    if (players.length && playersNeedRebuild()) rebuildKeep();
+    if (online && players.length && playersNeedRebuild()) rebuildKeep();
     if (isHost && online) processClientHits();
     if (isHost) hostUpdate(now);
     if (G.rid !== lastRid) { lastRid = G.rid; onNewRally(); }
@@ -2659,6 +2702,7 @@ function frame(f) {
     updateBallDebt(realDt, now);
     processEvents(now - ballDebt);
     renderBall(now);
+    if(!online && !G.practice && G.phase==='rally' && G.shot)replay.capture(now,G.rid,players,drawnBall.b,G.shot);
     coachTick(now);
     phaseWatch();
     hud(now);
@@ -2692,8 +2736,9 @@ async function boot() {
   }
   setupNameGate();
   initTours({ show, play: playTourMatch, alert: alertLike });
-  seg('modeSeg', S.mode, (v) => { S.mode = v; store.set('mode', v); const om = $('onlineMode'); if (om) om.textContent = v === '2v2' ? '2 на 2' : '1 на 1'; });
-  if ($('onlineMode')) $('onlineMode').textContent = S.mode === '2v2' ? '2 на 2' : '1 на 1';
+  const chooseFormat = v => { S.mode = v; store.set('mode', v); quickMode(v); roomMode(v); };
+  const quickMode = seg('modeSeg', S.mode, chooseFormat);
+  const roomMode = seg('modeOnline', S.mode, chooseFormat);
   seg('diffSeg', S.diff, (v) => { S.diff = +v; store.set('diff', +v); });
   // the menu and the lobby pick the same set length: each repaints the other
   let setLenMenu = null, setLenLobby = null;
@@ -2710,8 +2755,26 @@ async function boot() {
   $('sndBtn').addEventListener('click', () => { S.sound = !S.sound; store.set('sound', S.sound); sound.setEnabled(S.sound); sndLbl(); });
   document.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
 
+  tourUI=mountTour({store,show,play:startOffline});
+  const hatButton=$('hatSwitch');
+  function capLabel(){
+    hatButton.setAttribute('aria-pressed',String(prog.cap));
+    hatButton.firstElementChild.textContent=prog.cap?'Снять кепку Fuego':'Надеть кепку Fuego';
+  }
+  capLabel();
+  hatButton.onclick=()=>{prog.cap=!prog.cap;store.set('cap',prog.cap);capLabel();};
+  $('watchReplay').onclick=()=>{
+    if(!G || G.phase!=='over'||!replay.begin(scene))return;
+    show(null);
+    for(const id of ['touch','hud'])$(id).classList.add('hidden');
+    $('skipReplay').classList.remove('hidden');
+  };
+  $('skipReplay').onclick=()=>endReplay();
   $('playBots').addEventListener('click', () => { sound.unlock(); startOffline(); });
   $('playOnline').addEventListener('click', () => { sound.unlock(); show('online'); });
+  for (const id of ['playOnline','playTours'])$(id).addEventListener('click',e=>{
+    if(!account.name){e.stopImmediatePropagation();openNameGate(false);nameGate.from=id==='playOnline'?'online':'tours';}
+  },true);
   let howFrom = 'menu';
   const openGuide = () => { howFrom = inGame ? 'pause' : !$('settings').classList.contains('hidden') ? 'settings' : 'menu'; show('howto'); $('howto').scrollTop = 0; };
   $('howBtn').addEventListener('click', openGuide);
@@ -2725,7 +2788,7 @@ async function boot() {
   seg('leftySeg', S.lefty ? 1 : 0, (v) => { S.lefty = v === '1'; store.set('lefty', S.lefty); });
   seg('sensSeg', S.sens, (v) => { S.sens = +v; store.set('sens', +v); });
   seg('hapticSeg', S.haptic ? 1 : 0, (v) => { S.haptic = v === '1'; store.set('haptic', S.haptic); if (S.haptic) buzz(20); });
-  const openSettings = (from) => { settingsFrom = from; $('setVer').textContent = verText() + ' · ' + (scene.metrics().backend || 'Three.js').toUpperCase(); show('settings'); };
+  const openSettings = (from) => { settingsFrom = from; $('setVer').textContent = verText() + ' · Fuego Engine · ' + scene.metrics().backend.toUpperCase(); show('settings'); };
   const closeSettings = () => show(settingsFrom);
   $('menuSettings').addEventListener('click', () => openSettings('menu'));
   $('pauseSettings').addEventListener('click', () => openSettings('pause'));
@@ -2768,7 +2831,7 @@ async function boot() {
   $('toTourBtn').addEventListener('click', () => leaveTour());
   $('rematchBtn').addEventListener('click', () => {
     if (online && isHost) { hostStart(); }
-    else if (!online) startOffline();
+    else if (!online) startOffline(G?.stage);
   });
   $('toMenuBtn').addEventListener('click', () => { if (online) leaveOnline(); exitToMenu(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && inGame && !online && !paused) togglePause(); });
@@ -2778,7 +2841,7 @@ async function boot() {
   $('newsBtn').addEventListener('click', () => openNews(false));
   $('newsOk').addEventListener('click', () => show(newsFrom));
   $('newsBack').addEventListener('click', () => show(newsFrom));
-  $('setVer').textContent = verText() + ' · ' + (scene.metrics().backend || 'Three.js').toUpperCase();
+  $('setVer').textContent = verText() + ' · Fuego Engine · ' + scene.metrics().backend.toUpperCase();
   if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, netStats, get isHost() { return isHost; }, get botMem() { return botMem; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); updater.ready(); startAccount(); };
@@ -2792,11 +2855,11 @@ async function boot() {
     .then(warm).then(() => { finish(); if (inGame && players.length) rebuildKeep(); }, (e) => { console.warn('models failed', e); if (lt) lt.textContent = 'Не удалось загрузить 3D-модели: ' + (e && e.message || e); setTimeout(finish, 2500); });
   setTimeout(finish, 120000);
   }
-  const engine = new FuegoEngine({ clock: frameClock, view: scene, update: frame, input });
+  const engine = new FuegoEngine({ clock: frameClock, view: scene, update: frame, input, online: () => online && !!G });
   engine.start();
   window.addEventListener('pagehide', e => {
     if (e.persisted) engine.stop();
-    else engine.dispose();
+    else { engine.dispose(); Net.room?.dispose?.(); }
   });
   window.addEventListener('pageshow', e => { if (e.persisted) engine.start(); });
 }

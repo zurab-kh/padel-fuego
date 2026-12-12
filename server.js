@@ -15,6 +15,7 @@ const ROOT = path.join(__dirname, 'public');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
   '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.mp3': 'audio/mpeg',
+  '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
   '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
 };
 
@@ -202,6 +203,7 @@ function flushLater(ws) {
 function leave(ws, room) {
   const m = rooms.get(room); if (!m || !m.has(ws.peer)) return;
   m.delete(ws.peer); ws.rooms.delete(room);
+  if (ws.pend) for (const key of ws.pend.keys()) if (key.startsWith(room + '|')) ws.pend.delete(key);
   for (const o of m.values()) if (o.pend) o.pend.delete(room + '|' + ws.peer);   // no stale frame after its 'left'
   if (!m.size) rooms.delete(room);
   broadcast(room, { t: 'left', room, peer: ws.peer });

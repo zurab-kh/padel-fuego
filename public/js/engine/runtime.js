@@ -55,27 +55,40 @@ export class FrameClock {
 
 // One owner for RAF, the clock and the active renderer. start/stop are idempotent.
 export class FuegoEngine {
-  constructor({ clock, view, update, input, scheduler = window }) {
+  constructor({ clock, view, update, input, scheduler = window, online = null }) {
     this.clock = clock;
     this.view = view;
     this.scheduler = scheduler;
     this.id = null;
     this.disposed = false;
+    this.online = online;
+    this.watch = null;
     this.frame = () => {
       this.id = scheduler.requestAnimationFrame(this.frame);
+      this.step(true);
+    };
+    this.step = draw => {
       // Poll holds before the frame cap. Touch gestures stay responsive on 120 Hz phones.
       const t = performance.now();
-      input(t);
+      if (draw) input(t);
       const f = clock.tick(t, view.quality() !== 'high');
       if (!f) return;
       const drawDt = update(f);
-      if (drawDt != null) view.render(drawDt, f.hitch ? 0 : f.gap / 1000);
+      if (draw && drawDt != null) view.render(drawDt, f.hitch ? 0 : f.gap / 1000);
     };
   }
   start() {
-    if (!this.disposed && this.id === null) this.id = this.scheduler.requestAnimationFrame(this.frame);
+    if (this.disposed || this.id !== null) return;
+    this.id = this.scheduler.requestAnimationFrame(this.frame);
+    // Keep host adjudication and snapshots alive across missing RAF callbacks.
+    // Never submit substitute frames or count these ticks as displayed FPS.
+    if (this.online) this.watch = this.scheduler.setInterval(() => {
+      if (this.online() && performance.now() - this.clock.last >= 75) this.step(false);
+    }, 40);
   }
   stop() {
+    if (this.watch !== null) this.scheduler.clearInterval(this.watch);
+    this.watch = null;
     if (this.id !== null) this.scheduler.cancelAnimationFrame(this.id);
     this.id = null;
   }

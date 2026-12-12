@@ -1,11 +1,13 @@
 {
   "name": "padel-fuego",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "3D arcade padel for phones — 1v1 / 2v2 online",
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test tests/engine.test.mjs tests/native.test.mjs tests/world.test.mjs tests/rooms.test.mjs",
+    "geometry": "node scripts/geometry.cjs"
   },
   "engines": {
     "node": ">=18"
@@ -13,5 +15,9 @@
   "dependencies": {
     "pg": "^8.23.1",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "three": "0.160.0"
   }
 }

@@ -9,20 +9,24 @@ output{font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}nav{display:
 [aria-current],a:hover,button:hover{background:#ff993b;color:#111927;border-color:#ff993b}button{flex:none}
 @media(max-width:620px){header,footer{padding:10px;font-size:12px}b{font-size:15px}a,button{padding:8px}nav{gap:2px}}
 </style>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"./js/vendor/geometry.js"}}</script>
 <canvas id="arena"></canvas>
-<header><b>FUEGO <i>ENGINE</i></b><nav><a href="?renderer=webgpu">WebGPU</a><a href="?renderer=webgl2">WebGL2</a><a href="?renderer=three">Three.js</a></nav><a href="./">Играть</a></header>
+<header><b>FUEGO <i>ENGINE</i></b><nav><a href="?renderer=webgpu">WebGPU</a><a href="?renderer=webgl2">WebGL2</a></nav><a href="./">Играть</a></header>
 <footer><output>Загружаю арену…</output><button type="button" disabled>Повторить</button></footer>
 <script type="module">
 const status=document.querySelector('output'), button=document.querySelector('button');
 try {
   const {openScene}=await import('./js/scene.js');
-  const scene=await openScene(document.querySelector('canvas'),{quality:'high'});
+  const requested=new URLSearchParams(location.search).get('quality');
+  const quality=['low','mid'].includes(requested)?requested:'high';
+  const scene=await openScene(document.querySelector('canvas'),{quality});
   await scene.loadAssets();
+  const city = Number(new URLSearchParams(location.search).get('city'));
+  scene.setVenue(city);
   scene.setView(0);
   scene.prewarm();
   const players=[[-1.85,7.3],[1.9,-6.8],[2.2,3],[-1.6,-2.8]].map(([x,z],i)=>({
-    model:scene.makePlayer(i%2,['ZU','LUCA','SAM','LEO'][i],!i,i),x,
+    model:scene.makePlayer(i%2,['ZU','LUCA','SAM','LEO'][i],!i,[8,9,10,2][i],!i),x,
     pose:{x,z,yaw:0,speed:0,mvx:0,mvz:0,swing:null,prep:null,split:2,mood:0}
   }));
   const ball=[0,1.8,4], times=[];
@@ -47,7 +51,7 @@ try {
     });
     scene.setBall(ball,true,'',null,'drive',1.2);
     scene.render(dt,0);
-    if(!warm)warm=now;
+    if(!warm){warm=start=now;}
     if(++frame<=35 && now-warm<1000)start=now;
     else times.push(gap);
     const elapsed=now-start,done=elapsed>=10000;
@@ -56,7 +60,9 @@ try {
       const canvas=surface(),backend=canvas.dataset.renderer;
       document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.search==='?renderer='+backend));
       const fps=(times.length*1000/elapsed).toFixed(1),worst=Math.max(...times).toFixed(0);
-      status.textContent=backend.toUpperCase()+' · '+canvas.width+' × '+canvas.height+' · '+fps+' FPS · Макс. '+worst+' мс · '+(done?'Готово':Math.min(10,Math.floor(elapsed/1000))+' / 10 с');
+      const sorted=done?times.slice().sort((a,b)=>a-b):null;
+      const p95=done?' · P95 '+sorted[Math.ceil(sorted.length*0.95)-1].toFixed(1)+' мс':'';
+      status.textContent=backend.toUpperCase()+' · '+quality+' · '+canvas.width+' × '+canvas.height+' · '+fps+' FPS'+p95+' · Макс. '+worst+' мс · '+(done?'Готово':Math.min(10,Math.floor(elapsed/1000))+' / 10 с');
     }
     if(!done)raf=requestAnimationFrame(draw);
   }

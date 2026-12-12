@@ -1,0 +1,108 @@
+@font-face{font-family:Tour;src:url(assets/tour/latin.woff2);font-weight:100 900;font-display:swap}
+@font-face{font-family:Tour;src:url(assets/tour/cyrillic.woff2);font-weight:100 900;font-display:swap;unicode-range:U+0400-052F}
+@font-face{font-family:Anton;src:url(assets/tour/anton.woff2);font-display:swap}
+:root{--accent:#ff6828;--gold:#ffba53;--cyan:#76defd;--ice:#e4ecfc;--night:#040d1d;--line:#b7d3ff29;--muted:#acbcd2;--bg:var(--night);--card:#111e32}
+body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-serif}
+.screen button:focus-visible{outline:3px solid #ffbd52;outline-offset:3px}
+#menu{display:flex;flex-direction:column;justify-content:space-between;overflow:auto;isolation:isolate;--pad:clamp(28px,5.6vw,124px);padding:max(var(--sat),3.7vh) max(var(--sar),4.4vw) max(var(--sab),5.5vh) max(var(--sal),var(--pad));color:white}
+.tour-art{position:fixed;inset:0;z-index:-1;background:linear-gradient(0deg,#020918c9,transparent 25%),linear-gradient(90deg,#01081875,transparent 54%),url(assets/tour/cover.webp) 50% 30%/cover no-repeat,#030c1b}
+.tour-top,.tour-profile,.tour-icons,.venuePicker,.tour-main button{display:flex;align-items:center}
+.tour-top{justify-content:space-between;gap:12px}
+.tour-icons{gap:9px}
+.tour-icons .linkbtn{font-size:0;gap:0;display:flex;justify-content:center;align-items:center;min-height:0;padding:0;width:44px;height:44px;border-radius:50%;border:1px solid #ffffff3d;color:#fff;background:#071022b5;backdrop-filter:blur(12px);transition:background .15s}
+.tour-icons svg.i{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.75}
+.tour-icons button:hover,.venuePicker button:hover{background:#ff6828;color:#09111e}
+#sndLbl{position:absolute;width:1px;height:1px;overflow:hidden}
+.tour-profile{gap:15px}
+#menu #rkBtn,#menu #nameBtn{margin:0;padding:0;background:none;box-shadow:none;border:0;width:auto;min-width:0;display:flex;align-items:center;gap:12px;color:#fff;text-align:left;transform:none}
+#menu #nameBtn{border-left:1px solid #ffffff36;padding-left:17px}
+#menu #nameBtn>svg:first-child,#menu #rkBtn>svg,#menu #rkMini{display:none}
+#menu #nameBtn>svg{width:16px;height:16px;color:#c1cfe0}
+#menu #heroMini{display:block;width:52px;height:52px;object-fit:cover;border-radius:50%;border:2px solid #ff732b;box-shadow:0 0 0 3px #070d18}
+#menu .rk-txt,#menu .nc-txt{display:grid;gap:4px;line-height:1.2}
+#menu .rk-txt b,#menu .nc-txt b{font-size:14px;font-weight:800;max-width:22ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#menu .rk-txt small,#menu .nc-txt small{font-size:10px;color:#bccce0}
+#menu .rk-bar{height:3px;background:#ffffff25}
+#rkFill{background:var(--accent)}
+#menu .tour-profile button:hover b{color:#ff945a}
+.tour-main{display:grid;width:clamp(290px,26vw,450px);gap:clamp(24px,4.7vh,65px);margin:3vh 0 auto;padding-top:clamp(12px,4vh,72px);align-items:start}
+.tour-title{font:400 min(8.7vw,15vh)/.94 Anton,Impact,sans-serif;letter-spacing:-.026em;transform:skewX(-11deg);margin:0 0 0 .11em;text-shadow:0 5px 25px #0004}
+.tour-title em{display:block;font:inherit;color:var(--accent);background:linear-gradient(160deg,#ffb741 0%,#ff641c 43%,#ff3817 91%);background-clip:text;-webkit-text-fill-color:transparent;text-shadow:none}
+.tour-main nav{display:grid;gap:1px}
+.tour-main button{width:100%;text-align:left;gap:18px;position:relative;letter-spacing:.012em;transition:background .17s,transform .17s;padding:0 20px;font-size:clamp(16px,1.3vw,23px);font-weight:750;color:#f6f8ff;height:clamp(44px,6.6vh,76px)}
+.tour-main button svg:last-child{margin-left:auto;width:16px;color:#98a8bd}
+.tour-main .modeChoice{border-bottom:1px solid var(--line);background:linear-gradient(90deg,#051121a6,#05112122)}
+.tour-main .modeChoice svg:first-child{width:21px;color:#b1c6df}
+.tour-main .modeChoice:hover,.tour-main .modeChoice:focus-visible{background:linear-gradient(90deg,#ff6d243d,#09132811);transform:translateX(6px)}
+.tour-main .modeChoice:hover svg{color:#ff8b41}
+.tour-main .court-action{height:clamp(54px,8.2vh,91px);padding:0 23px;font-weight:900;font-size:clamp(17px,1.45vw,27px);text-transform:uppercase;letter-spacing:-.03em;color:#100b0b;background:linear-gradient(106deg,#ff8e31,#ff5a20);clip-path:polygon(3% 0,100% 0,97% 100%,0 100%);margin:0 0 8px -2px;white-space:nowrap}
+.court-action:hover{transform:translateX(5px);filter:brightness(1.13)}
+.tour-main .court-action svg:last-child{color:#271409}
+.tour-venue{position:absolute;bottom:max(5.5vh,var(--sab));right:max(4.5vw,var(--sar))}
+.venuePicker{gap:10px}
+.venuePicker button{color:white;display:grid;place-items:center;border:1px solid #ffffff40;background:#030a18b0;border-radius:50%;width:40px;height:40px;backdrop-filter:blur(9px)}
+.venuePicker button svg{width:17px;height:17px}
+.venuePicker .venueInfo{border-radius:8px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left;width:205px;height:70px;gap:2px;padding:0 15px;position:relative;overflow:hidden;isolation:isolate;color:#fff}
+.venueInfo:before,.venueBanner:before,.fixture:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(85deg,#021022f7,#08152444),var(--pic) center/cover}
+.venueInfo small{font-size:10px;letter-spacing:.16em;font-weight:700;text-transform:uppercase;color:#fff}
+.venueInfo strong{font-size:19px;color:#fff}
+.venuePicker .venueInfo:hover{border-color:var(--accent)}
+.screen:not(#menu):not(#pause),#loading{background:linear-gradient(95deg,#030a18fa,#061323e0 55%,#040c19a8),url(assets/tour/cover.webp) center/cover fixed!important}
+.screen:not(#menu) .screen-inner{gap:14px}
+.screen .h1,.screen .disp{font-family:Tour,Arial,sans-serif;text-transform:uppercase;font-weight:900;letter-spacing:-.04em;line-height:1.04}
+.screen .h1{font-size:clamp(23px,6.7vw,32px);font-style:italic;transform:none;margin:0}
+.screen .glass{background:#0d1b30ed;box-shadow:0 8px 26px #0002;border:1px solid #c5dbff25;border-radius:14px;backdrop-filter:none}
+.screen .btn{font-family:Tour,Arial,sans-serif;font-weight:820;text-transform:uppercase;letter-spacing:0;font-size:15px;border-radius:9px;min-height:49px;box-shadow:none;transform:none;transition:filter .15s}
+.screen .btn>span{transform:none}
+.screen .btn-primary,.screen .seg button.on,#loading .bar i{background:linear-gradient(109deg,#ff9033,#ff631d);color:#110e11;border:none;text-shadow:none;box-shadow:none}
+.screen .btn-primary:before,.screen .btn-primary:after{display:none}
+.screen .btn-secondary{background:#192941;border:1px solid var(--line)}
+.screen .btn:hover,.screen .iconbtn:hover,.fixture:not(:disabled):hover{filter:brightness(1.22)}
+.screen .seg{background:#030b18;border:1px solid var(--line);border-radius:10px;padding:4px;gap:4px}
+.screen .seg button{font-size:13px;font-weight:700;letter-spacing:0;color:#dfeafa;border-radius:6px;min-height:38px}
+.screen .note{color:#becce0}
+.screen .fuego-text,#loading .fuego-text{background:none;color:#ff752a;-webkit-text-fill-color:#ff752a}
+.screen .iconbtn{border-radius:50%}
+.venueBanner{isolation:isolate;position:relative;display:grid;place-items:center;min-height:110px;border-radius:14px;overflow:hidden;border:1px solid var(--line)}
+.venueBanner:before{background:linear-gradient(#050f1e11,#050f1ebb),var(--pic) center/cover}
+.venueBanner .venueInfo{background:none;border:none;backdrop-filter:none;width:164px;align-items:center}
+.venueBanner .venueInfo:before{display:none}
+.venueBanner .venueInfo strong{font-size:23px}
+.config{display:grid;gap:8px}
+.config label,.screen .lk-h{font-weight:750;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:#bdcce1;margin-top:6px}
+#fixtures{display:grid;gap:10px}
+.fixture{isolation:isolate;overflow:hidden;text-align:left;position:relative;display:grid;gap:6px;padding:16px 21px;color:white;border:1px solid var(--line);border-radius:12px}
+.fixture b{font-size:22px;font-weight:850;font-style:italic}
+.fixture small{font-size:12px;font-weight:700}
+.fixture:disabled{filter:grayscale(.85);opacity:.68}
+.fixture.active{border:2px solid var(--accent)}
+#tourStanding{font-weight:650;line-height:1.65;color:#cad9ef}
+#tourStanding strong{font-size:26px;color:#ff8736;font-weight:900}
+#skipReplay{position:fixed;z-index:45;bottom:calc(24px + var(--sab));right:20px;background:#081427eb;border:1px solid var(--line);color:white;padding:13px 20px;border-radius:10px;font-weight:750}
+#skipReplay:before{content:'▶  ПОВТОР';color:#ff8534;margin-right:20px;font-weight:850;font-size:12px}
+@media(min-aspect-ratio:2/1){.tour-main{padding:0;gap:3vh}.tour-title{font-size:min(7vw,13.7vh)}.tour-art{background-position:center 25%}}
+@media(max-aspect-ratio:13/10){
+ .tour-art{background-position:62% 0}.tour-venue{right:3.5vw}.tour-main{width:34vw;min-width:267px}.tour-title{font-size:11.2vw}
+}
+@media(max-aspect-ratio:9/10),(max-width:660px) and (orientation:portrait){
+ #menu{padding:max(16px,var(--sat)) 6vw max(14px,var(--sab));gap:0;min-height:0}
+ .tour-art{background:linear-gradient(0deg,#030b19 39%,transparent 69%,#02091588 100%),url(assets/tour/cover.webp) 77% top / auto 58% no-repeat,#030b19}
+ .tour-icons{gap:5px}.tour-icons .linkbtn{width:36px;height:36px}.tour-icons svg.i{width:17px;height:17px}
+ #menu #nameBtn{display:none}#menu #heroMini{width:39px;height:39px}#menu .rk-txt b{font-size:11px;max-width:29vw}#menu .rk-txt small{font-size:9px}
+ .tour-main{margin:0;flex:1;justify-content:space-between;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;width:100%;padding-top:6vh;gap:18px}
+ .tour-title{font-size:clamp(46px,14vw,100px);align-self:start;margin-left:2vw}
+ .tour-main nav{align-self:end;margin-top:13vh}
+ .tour-main button{height:clamp(40px,6.15vh,62px);font-size:16px}
+ .tour-main .court-action{height:clamp(46px,7.3vh,76px);font-size:18px}
+ .tour-venue{position:static;margin-top:2vh;display:flex;justify-content:center}.tour-venue .venueInfo{height:54px;width:54vw}.venueInfo strong{font-size:16px}
+}
+@media(orientation:landscape) and (max-height:600px){
+ #menu{padding:3vh 5vw}.tour-main{padding:0;width:max(220px,30vw);margin:2vh 0 0;gap:3vh}.tour-title{font-size:13vh}
+ .tour-main button{height:9vh;font-size:14px}.tour-main .court-action{height:11vh;font-size:15px;gap:9px;margin-bottom:3px}
+ .tour-main .modeChoice svg:first-child{width:17px}.tour-icons .linkbtn{height:34px;width:34px}
+ #menu #heroMini{width:35px;height:35px}#menu .rk-txt b,#menu .nc-txt b{font-size:11px}
+ .tour-venue .venueInfo{height:50px;width:144px}.venueInfo strong{font-size:15px}
+}
+@media(prefers-reduced-motion:no-preference){.tour-main{animation:panelIn .24s ease-out both}}
+
+#tourPlay{position:sticky;bottom:0;z-index:2;box-shadow:0 10px 24px #020711aa}

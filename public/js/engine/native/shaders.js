@@ -15,13 +15,18 @@ const lighting = `
   float q = cam.right.w;
   vec3 emission = obj.glow.rgb;
   if (obj.flags.w>0.5) { emission = emission * pixel.rgb; }
-  if (mode == 4.0) {
+  if (mode==5.0) {
+    lit=base*(1.0+cam.arena.y*0.52);
+  } else if (mode == 4.0) {
     float edge = abs(dot(n,eye));
     opacity = smoothstep(0.0,0.87,uv.y)*(1.0-smoothstep(0.97,1.0,uv.y))*edge*edge*0.095;
   } else if (mode > 0.0) {
     float rough = clamp(obj.surface.x,0.08,1.0);
     float metal = obj.surface.y;
     if (mode == 2.0) {
+      if(cam.arena.x==0.0){base=base*vec3(1.0,0.83,0.9);}
+      if(cam.arena.x==1.0){base=base*vec3(0.98,0.56,1.22);}
+      if(cam.arena.x==2.0){base=base*vec3(0.95,1.1,0.52);}
       float line = smoothstep(0.13,0.75,base.r);
       emission = emission + vec3(0.57,0.81,0.92)*line;
       if (q>0.0) {
@@ -43,6 +48,11 @@ const lighting = `
     vec3 sky = mix(vec3(0.075,0.065,0.11),vec3(0.33,0.43,0.56),n.y*0.5+0.5);
     vec3 radiance = sky + vec3(1.04,0.92,0.79)*max(dot(n,sun),0.0)*visibility;
     radiance = radiance + vec3(0.24,0.35,0.49)*max(dot(n,normalize(vec3(6.0,7.0,11.0))),0.0);
+    if(cam.arena.x==0.0) {
+      radiance=radiance*vec3(1.11,0.89,0.83)+vec3(0.38,0.11,0.04)*max(0.0,-n.z);
+    } else if(cam.arena.x==2.0) {
+      radiance=radiance*1.13+vec3(0.17,0.16,0.12);
+    }
     vec3 gloss = vec3(0.0);
     if (q>1.5) {
       for (int i=0;i<4;i++) {
@@ -72,6 +82,19 @@ const lighting = `
       lit = lit + vec3(0.16,0.24,0.35)*fres + base*0.19;
     }
   }
+  if(obj.surface.z==0.0 && abs(obj.surface.w)>4.0) {
+    float plane=obj.surface.w;
+    vec3 ray=world-cam.eye.xyz;
+    float t=0.0;
+    if(abs(plane)>8.0){t=(plane-cam.eye.z)/ray.z;}
+    else {t=(plane-cam.eye.x)/ray.x;}
+    vec3 hit=cam.eye.xyz+ray*t;
+    if(t<0.0 || t>1.0 || hit.y<0.0 || hit.y>3.0){discard;}
+    if(abs(plane)>8.0) {if(abs(hit.x)>5.0){discard;}}
+    else {if(abs(hit.z)<6.0 || abs(hit.z)>10.0){discard;}}
+    opacity=0.17*(1.0-smoothstep(2.55,3.0,hit.y));
+    lit=lit*vec3(0.7,0.84,0.94);
+  }
   float dist = length(world-cam.eye.xyz);
   float fog = smoothstep(14.0,42.0,dist)*obj.opts.y*0.19;
   return vec4(mix(lit,vec3(0.022,0.038,0.088),fog)+emission,opacity);
@@ -90,6 +113,16 @@ const vertex = `
   if (obj.flags.x>0.5) {
     float wave = 0.79+0.21*sin(obj.cloth.w+position.y*35.0+position.x*16.0);
     wp = wp + vec4(obj.cloth.xyz*(color.x*wave)+obj.hair.xyz*color.y,0.0);
+  }
+  if (obj.surface.z==0.0 && abs(obj.surface.w)>4.0) {
+    if (abs(obj.surface.w)>8.0) {wp.z=2.0*obj.surface.w-wp.z;}
+    else {wp.x=2.0*obj.surface.w-wp.x;}
+  }
+  if (obj.flags.y==5.0) {
+    float wave = sin(wp.x*3.1+wp.z*1.7+cam.eye.w*5.2);
+    float cheer = cam.arena.y*(0.6+0.4*wave);
+    wp.y=wp.y+color.x*(wave*0.024+cheer*0.34);
+    wp.x=wp.x+color.x*sin(cam.eye.w*3.0+wp.z)*0.043;
   }
   if (obj.surface.z>0.0) {
     wp = wp + vec4(cam.right.xyz*(tex.x-0.5)*obj.surface.z + cam.up.xyz*(tex.y-0.5)*obj.surface.w,0.0);
@@ -124,7 +157,7 @@ const finish = `
 
 // Both backends use the same std140 layout. Slots are padded to 256 bytes.
 const blocks = `
-layout(std140) uniform Camera { mat4 vp; mat4 light; vec4 eye; vec4 right; vec4 up; } cam;
+layout(std140) uniform Camera { mat4 vp; mat4 light; vec4 eye; vec4 right; vec4 up; vec4 arena; } cam;
 layout(std140) uniform ObjectData { mat4 model; mat4 inverseT; vec4 color; vec4 glow; vec4 uv; vec4 flags; vec4 surface; vec4 opts; vec4 cloth; vec4 hair; } obj;
 `;
 const head = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
@@ -192,7 +225,7 @@ function wg(body) {
 }
 
 export const gpuScene = `
-struct Camera { vp:mat4x4f, light:mat4x4f, eye:vec4f, right:vec4f, up:vec4f }
+struct Camera { vp:mat4x4f, light:mat4x4f, eye:vec4f, right:vec4f, up:vec4f, arena:vec4f }
 struct Item { model:mat4x4f, inverseT:mat4x4f, color:vec4f, glow:vec4f, uv:vec4f, flags:vec4f, surface:vec4f, opts:vec4f, cloth:vec4f, hair:vec4f }
 struct Rig { pose:array<mat4x4f,32> }
 @group(0) @binding(0) var<uniform> cam:Camera;
