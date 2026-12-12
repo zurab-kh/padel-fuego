@@ -46,7 +46,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
   await t.test('manifest contains both native backends and all tour assets',async()=>{
     assert.equal(await (await fetch(url+'/healthz')).text(),'ok');
     const m=await (await fetch(url+'/asset-manifest.json')).json();
-    for(const f of ['js/engine/native/webgl.js','js/engine/native/webgpu.js','js/engine/core/index.js','js/engine/core/glb.js','js/engine/core/motion.js','js/vendor/meshopt.js','assets/models/studio/head0.glb',
+    for(const f of ['js/news.js','changelog.json','js/engine/native/webgl.js','js/engine/native/webgpu.js','js/engine/core/index.js','js/engine/core/glb.js','js/engine/core/motion.js','js/vendor/meshopt.js','assets/models/studio/head0.glb',
       'tour.css','assets/models/head0.glb','assets/models/head1.glb','assets/models/head2.glb','assets/models/cap.glb',
       ...['miami','barcelona','dubai','cover'].map(n=>'assets/tour/'+n+'.webp')]){
       const asset=m.files['/'+f];
@@ -72,7 +72,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'3.1.0');
+    assert.equal(release.label,'3.1.1');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
@@ -209,4 +209,31 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     await until(()=>!states[1].h.sl[0][0] && states[1].h.seq>0,'bot takes over');
     assert.equal(states[1].id,id);assert.equal(states[1].h.city,2);
   });
+});
+
+import {shouldWelcome} from '../public/js/news.js';
+import {readFileSync} from 'node:fs';
+
+test('release reader offers a feature once on a normal visit and leaves invites and games alone',()=>{
+  const entry={id:'feature',welcome:true};
+  const menu={menu:true,playing:false,invite:false};
+  for(const seen of ['', 'older'])assert.equal(shouldWelcome(entry,seen,menu),true);
+  assert.equal(shouldWelcome(entry,entry.id,menu),false);
+  for(const state of [{menu:false},{invite:true},{playing:true}])
+    assert.equal(shouldWelcome(entry,'older',{...menu,...state}),false);
+  assert.equal(shouldWelcome({...entry,welcome:false},'',menu),false);
+  assert.equal(shouldWelcome(null,'',menu),false);
+});
+
+test('installed notes include a complete engine issue, installer highlights and all earlier releases',()=>{
+  const log=JSON.parse(readFileSync('public/changelog.json','utf8'));
+  const entry=log.find(e=>e.id==='2026-12-12-fuego-engine');
+  assert.equal(log[0].v,JSON.parse(readFileSync('package.json','utf8')).version);
+  assert.equal(new Set(log.map(e=>e.id)).size,log.length);
+  assert.match(entry.title,/Fuego Engine/);
+  assert.ok(entry.welcome && entry.added.length>0 && entry.added.length<=5);
+  assert.equal(entry.sections.length,10);
+  assert.equal(entry.sections.flatMap(s=>s.items).length,40);
+  assert.ok(log.length-log.indexOf(entry)-1>=53);
+  assert.ok(log.some(e=>e.id==='2026-11-30-a'));
 });

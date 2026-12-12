@@ -8,7 +8,7 @@
 //      changed (the rest are copied from the installed cache) with byte-level progress, while the release notes
 //      of what is coming appear one by one; the game's own boot waits on `updater.gate` and loads nothing;
 //   3. switch the service worker to the new cache, exit the overlay and reload into the new version, which greets
-//      the player with an "Updated" banner that opens the full What's new.
+//      the player with the full feature issue or an update banner for a regular release.
 // The open app keeps checking (every minute, on returning to the tab or window). During a match the update waits
 // for the menu. First visit: the game is cached for offline play quietly, reusing what the browser just loaded.
 const ls = {
@@ -138,7 +138,7 @@ const ui = {
 // ---------------------------------------------------------------- engine
 function createUpdater() {
   const swOK = 'serviceWorker' in navigator && 'caches' in window && (location.protocol === 'https:' || /[#&]sw\b/.test(location.hash));
-  let updating = false, running = false, deferred = null, reg = null, busy = () => false, inMatch = () => false, onDeferred = null, onNews = null, justUpdated = false, polling = false;
+  let updating = false, running = false, deferred = null, reg = null, busy = () => false, inMatch = () => false, onDeferred = null, onNews = null, onWelcome = null, justUpdated = false, polling = false;
   let lastMove = 0;
   let gateResolve; const gate = new Promise((r) => { gateResolve = r; });
 
@@ -405,21 +405,23 @@ function createUpdater() {
     early,
     // called by the game once it can take over: callbacks, and the open-app checks
     start(opts = {}) {
-      busy = opts.busy || busy; inMatch = opts.inMatch || busy; onDeferred = opts.onDeferred || null; onNews = opts.onNews || null;
+      busy = opts.busy || busy; inMatch = opts.inMatch || busy; onDeferred = opts.onDeferred || null; onNews = opts.onNews || null; onWelcome=opts.onWelcome||null;
       if (polling) return; polling = true;
       setInterval(() => { if (!document.hidden) check('poll'); }, 60000);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) check('visible'); });
       addEventListener('focus', () => check('focus'));
       addEventListener('online', () => check('online'));
     },
-    // the menu is on screen: greet a fresh install with the banner
+    // Use the installed notes offline. A feature issue opens once on a normal menu visit.
     async ready() {
       await ui.release();
-      if (!justUpdated) return;
-      justUpdated = false;
-      const list = await changelog();
-      const fresh = unseen(list);
-      ui.banner(fresh[0] ? fresh[0].title : '', () => onNews && onNews());
+      const updated=justUpdated;
+      justUpdated=false;
+      const list=await changelog(true);
+      const fresh=unseen(list);
+      if(!fresh.length)return;
+      if(fresh[0].welcome){ onWelcome?.(list);return; }
+      if(updated && !busy())ui.banner(fresh[0].title,()=>onNews?.(list));
     },
     resume() { if (deferred && !busy()) { deferred = null; check('resume'); } },
     check,

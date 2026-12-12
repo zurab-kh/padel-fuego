@@ -12,6 +12,7 @@ import { chooseShot } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { openScene } from './scene.js';
 import { Sound } from './audio.js';
+import {renderNews,shouldWelcome} from './news.js';
 import { updater } from './update.js';
 import { RACKETS, racketById, levelOf, matchXP, STAT_NAMES, paintRacketCard } from './rackets.js';
 import { account } from './account.js';
@@ -1261,6 +1262,7 @@ function inviteOf(url) {
   return null;
 }
 let urlInvite = inviteOf(location.href);
+const startedFromInvite=!!urlInvite;
 if (urlInvite) try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* ignore */ }
 let pendingJoin = '', lastInviteKey = '', lastInviteAt = 0;
 const inviteKey = (inv) => (inv.room ? 'r' + inv.room : 't' + inv.t);
@@ -2352,45 +2354,46 @@ async function startAccount() {
 }
 
 // ---------------------------------------------------------------- release updates & what's new
-let newsPending = false, newsFrom = 'menu';
+let newsFrom = 'menu';
 // "Версия 1.1 · сборка 3f9a2c" — the number players talk about, and the exact build for bug reports
 const verText = () => {
   const n = updater.label, b = (updater.version || '').slice(0, 6);
   return n ? 'Версия ' + n + (b ? ' · сборка ' + b : '') : b ? 'Сборка ' + b : '';
 };
-async function openNews(fresh) {
-  let list = [];
-  try { list = await (await fetch('changelog.json', { cache: 'no-cache' })).json(); } catch (e) { return; }
-  if (!Array.isArray(list) || !list.length) return;
-  const seen = store.get('seenNews', '');
-  let idx = list.findIndex((e) => e.id === seen);
-  const show3 = fresh ? list.slice(0, idx > 0 ? Math.min(idx, 4) : 1) : list.slice(0, 4);
-  const box = $('newsList'); box.textContent = '';
-  for (const e of show3) {
-    const card = document.createElement('div'); card.className = 'news glass' + (fresh ? ' fresh' : '');
-    const when = document.createElement('div'); when.className = 'when'; when.textContent = (e.v ? 'Версия ' + e.v + ' · ' : '') + String(e.date || '');
-    const h = document.createElement('h3'); h.textContent = String(e.title || '');
-    card.append(when, h);
-    for (const [key, label, cls] of [['added', 'Новое', 'g-add'], ['improved', 'Улучшено', 'g-imp'], ['fixed', 'Исправлено', 'g-fix']]) {
-      if (!Array.isArray(e[key]) || !e[key].length) continue;
-      const gt = document.createElement('div'); gt.className = 'gt'; gt.textContent = label;
-      const ul = document.createElement('ul'); ul.className = cls;
-      for (const it of e[key]) { const li = document.createElement('li'); li.textContent = String(it); ul.appendChild(li); }
-      card.append(gt, ul);
-    }
-    box.appendChild(card);
+async function openNews(available) {
+  let list=available;
+  if (!list) {
+    try { list=await (await fetch('changelog.json',{cache:'no-cache'})).json(); }
+    catch { toast('', 'Не удалось загрузить историю обновлений', 'cyan');return; }
+    if ($('settings').classList.contains('hidden'))return;
   }
-  store.set('seenNews', list[0].id);
-  newsPending = false;
-  $('newsVer').textContent = verText();
-  newsFrom = inGame ? 'pause' : $('settings').classList.contains('hidden') ? 'menu' : 'settings';
+  if(!Array.isArray(list)||!list.length)return;
+  newsFrom=$('settings').classList.contains('hidden')?'menu':'settings';
+  renderNews($('news'),list);
+  $('newsOk').textContent=newsFrom==='menu'?'В меню':'Готово';
+  $('newsVer').textContent=verText();
   show('news');
+  $('newsList').focus({preventScroll:true});
+  store.set('seenNews',list[0].id);
+}
+function offerNews(list) {
+  if(!shouldWelcome(list[0],store.get('seenNews',''),{
+    menu:!$('menu').classList.contains('hidden')&&!studio?.active&&!nameGate.required,
+    playing:inGame||online||!!Net.game,
+    invite:startedFromInvite||!!pendingJoin||!!lastInviteKey
+  }))return;
+  openNews(list);
+}
+function closeNews() {
+  show(newsFrom);
+  if(newsFrom==='settings')$('newsBtn').focus({preventScroll:true});
 }
 updater.start({
   inMatch: () => inGame || !!Net.game,
   busy: () => inGame || online || !!Net.game || !$('nameGate').classList.contains('hidden') || !$('tcreate').classList.contains('hidden'),
   onDeferred: () => toast('', 'Новая версия установится после матча', 'cyan'),
-  onNews: () => openNews(true),
+  onNews: list => { if(!inGame && !$('menu').classList.contains('hidden'))openNews(list); },
+  onWelcome:offerNews,
 });
 
 // ---- rackets UI ----
@@ -2664,6 +2667,7 @@ function setupInput() {
     }
   };
   addEventListener('keydown', (e) => {
+    if(!$('news').classList.contains('hidden')){if(e.code==='Escape')closeNews();return;}
     keys[e.code] = true;
     if(replay.playing){if(e.code==='Escape')endReplay();return;}
     if (!inGame || G?.phase==='over') return;
@@ -2900,9 +2904,9 @@ async function boot() {
 
   const input = setupInput();
   initRoom();
-  $('newsBtn').addEventListener('click', () => openNews(false));
-  $('newsOk').addEventListener('click', () => show(newsFrom));
-  $('newsBack').addEventListener('click', () => show(newsFrom));
+  $('newsBtn').addEventListener('click', () => openNews());
+  $('newsOk').addEventListener('click', closeNews);
+  $('newsBack').addEventListener('click', closeNews);
   $('setVer').textContent = verText() + ' · Fuego Engine · ' + scene.metrics().backend.toUpperCase();
   if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, netStats, get isHost() { return isHost; }, get botMem() { return botMem; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');

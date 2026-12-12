@@ -578,18 +578,7 @@ html.pf-carry #upd.hidden{display:flex}
 [data-lay=land] .upd-pct{font-size:64px;height:56px}
 @media (max-height:520px){.upd-logo{font-size:38px;margin-bottom:0}.upd-title{font-size:19px}.upd-notes li{padding:8px 10px 8px 26px;font-size:12.5px}.upd-notes li:nth-child(n+5){display:none}}
 /* What's new */
-.news-list{display:flex;flex-direction:column;gap:12px}
-.news{border-radius:22px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
-.news .when{font-size:12px;color:var(--muted)}
-.news h3{margin:0;font-size:24px;line-height:1.05;font-family:Anton,Anton,Impact,sans-serif;letter-spacing:.02em;text-wrap:balance}
-.news ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
-.news li{position:relative;padding-left:18px;font-size:14px;line-height:1.4;color:#d9e2fa;text-wrap:pretty}
-.news li::before{content:"";position:absolute;left:2px;top:.55em;width:8px;height:8px;border-radius:50%}
-.news .g-add li::before{background:var(--fuego)}
-.news .g-imp li::before{background:var(--cyan)}
-.news .g-fix li::before{background:var(--good)}
-.news .gt{font-size:12px;font-weight:700;color:var(--text);margin:2px 0 -2px}
-.news.fresh{box-shadow:0 0 0 1px rgba(255,122,26,.45),0 10px 40px rgba(255,45,138,.12)}
+
 .ver{font-size:11px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}
 #pause{z-index:30;background:rgba(4,6,15,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);justify-content:center}
 #loading{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px}
@@ -970,14 +959,18 @@ html.pf-carry #upd.hidden{display:flex}
 </div>
 
 <!-- WHAT'S NEW -->
-<section class="screen hidden" id="news" style="background:var(--bg)">
-  <div class="screen-inner">
-    <div class="head"><button class="iconbtn glass" id="newsBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">ЧТО НОВОГО</div></div>
-    <div class="news-list" id="newsList"></div>
-    <div class="spacer"></div>
-    <button class="btn btn-primary" id="newsOk"><span>Понятно</span></button>
-    <div class="ver" id="newsVer"></div>
-  </div>
+<section class="screen hidden" id="news" aria-labelledby="newsHeading">
+  <header class="release-head">
+    <button class="iconbtn glass" id="newsBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+    <h1 id="newsHeading">Что нового</h1>
+    <button id="newsOk">В меню</button>
+  </header>
+  <nav class="release-tabs" aria-label="Разделы обновления">
+    <button id="newsLatest" aria-pressed="true">Обзор</button>
+    <button id="newsArchive" aria-pressed="false">История обновлений</button>
+  </nav>
+  <div id="newsList" tabindex="0" role="region" aria-label="Изменения в игре"></div>
+  <div id="newsVer"></div>
 </section>
 
 <!-- SETTINGS -->

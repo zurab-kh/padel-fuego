@@ -47,7 +47,7 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
 .venueInfo small{font-size:10px;letter-spacing:.16em;font-weight:700;text-transform:uppercase;color:#fff}
 .venueInfo strong{font-size:19px;color:#fff}
 .venuePicker .venueInfo:hover{border-color:var(--accent)}
-.screen:not(#menu):not(#pause),#loading{background:linear-gradient(95deg,#030a18fa,#061323e0 55%,#040c19a8),url(assets/tour/cover.webp) center/cover fixed!important}
+.screen:not(#menu):not(#pause):not(#news),#loading{background:linear-gradient(95deg,#030a18fa,#061323e0 55%,#040c19a8),url(assets/tour/cover.webp) center/cover fixed!important}
 .screen:not(#menu) .screen-inner{gap:14px}
 .screen .h1,.screen .disp{font-family:Tour,Arial,sans-serif;text-transform:uppercase;font-weight:900;letter-spacing:-.04em;line-height:1.04}
 .screen .h1{font-size:clamp(23px,6.7vw,32px);font-style:italic;transform:none;margin:0}
@@ -156,3 +156,67 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
 }
 
 .leagueCard p.note{margin:0 0 14px;line-height:1.45;text-align:left;color:#c5d3eb}
+
+/* Release reader. Keep navigation outside the scrollport, even on a short phone. */
+#news.screen{
+  --news-width:780px;--pad:clamp(16px,4vw,36px);
+  background:#061122!important;overflow:hidden;align-items:center;
+  padding:max(8px,var(--sat)) max(0px,env(safe-area-inset-right)) var(--sab) max(0px,env(safe-area-inset-left));
+  gap:0;color:#f6f9ff;text-align:left;
+}
+#news>*{width:100%;max-width:var(--news-width);box-sizing:border-box}
+#news .release-head,#news .release-tabs{display:flex;flex:none;align-items:center;padding:0 var(--pad)}
+.release-head{gap:12px;min-height:54px}
+#newsHeading{font-size:clamp(18px,4.9vw,25px);font-weight:850;font-style:italic;letter-spacing:-.04em;text-transform:uppercase;margin:0}
+#newsBack{width:38px;height:38px;flex:none}
+#newsOk{margin-left:auto;background:#ff792f;color:#081324;min-height:40px;padding:0 18px;font-size:14px;font-weight:800;border:0;border-radius:22px}
+.release-tabs{gap:24px;border-bottom:1px solid #263549}
+.release-tabs button{font-size:13px;font-weight:720;min-height:43px;padding:0;color:#aabed9;background:none;border:0;border-bottom:3px solid transparent}
+.release-tabs button[aria-pressed=true]{color:white;border-color:#ff7a30}
+#newsList{min-height:0;flex:1;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#405371 #061122;outline:none}
+#newsList:focus-visible{box-shadow:inset 0 0 0 1px #ff792f77}
+.release-lead{
+  background:linear-gradient(0deg,#061122 0%,transparent 42%),linear-gradient(90deg,#030b1afc,#041024ac 38%,#03102816 75%),url(assets/tour/cover.webp) 73% 31%/cover;
+  min-height:clamp(205px,36vw,266px);box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:22px var(--pad) 14px;align-items:flex-start
+}
+.release-lead small,.release-old small,#newsVer{font-size:12px;font-weight:600;letter-spacing:.01em;color:#acbfd9}
+.release-lead small{color:white;text-shadow:0 1px 5px #040817}
+.release-lead h2{margin:12px 0 14px;font-size:clamp(28px,6vw,46px);font-weight:950;letter-spacing:-.055em;font-style:italic;line-height:1;text-transform:uppercase}
+.release-lead h2 span{display:block;font-size:clamp(42px,12vw,76px);line-height:.88;text-shadow:0 4px 15px #05091233}
+.release-lead h2 span+span{color:#ff782d}
+.release-lead strong{font-size:clamp(14px,3.8vw,19px);font-weight:750;letter-spacing:-.02em;text-shadow:0 1px 5px #040817}
+.release-copy,.release-history{padding:0 var(--pad) 28px}
+.release-intro{font-size:clamp(16px,3vw,19px);line-height:1.5;margin:6px 0 24px;color:#f2f6ff;font-weight:530;letter-spacing:-.01em}
+.release-section,.release-old{border-top:1px solid #273952}
+.release-section{padding:22px 0}
+.release-copy h3{display:flex;align-items:baseline;gap:12px;line-height:1.14;font-size:clamp(19px,4.8vw,25px);font-weight:800;letter-spacing:-.03em;margin:0 0 16px;text-wrap:balance}
+.chapter-number{font-style:italic;color:#ff813f;font-weight:850;font-size:.81em;font-variant-numeric:tabular-nums}
+.release-copy ul{list-style:none;padding:0;margin:0;display:grid;gap:13px}
+.release-copy li{position:relative;padding-left:17px;font-size:clamp(15px,2.4vw,17px);color:#d2def2;line-height:1.55;text-wrap:pretty;overflow-wrap:anywhere}
+.release-copy li::before{content:"";position:absolute;left:1px;top:.62em;width:6px;height:6px;background:#48d2f3;border-radius:50%}
+.release-copy .g-add li::before{background:#ff813f}
+.release-copy .g-fix li::before{background:#60e5a5}
+.release-old:first-child{border-top:0}
+.release-old summary{display:flex;flex-direction:column;position:relative;padding:16px 32px 16px 0;list-style:none;gap:5px;cursor:pointer}
+.release-old summary::-webkit-details-marker{display:none}
+.release-old summary:after{content:"+";position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:24px;color:#ff813f}
+.release-old[open] summary:after{content:"−"}
+.release-old strong{font-size:17px;line-height:1.3}
+.release-old .release-copy{padding:0 0 22px}
+.release-old .release-copy h3{font-size:14px;letter-spacing:0;margin:14px 0 9px}
+.release-old .release-copy li{font-size:15px}
+#newsVer{text-align:center;flex:none;padding:8px 0;border-top:1px solid #203249;font-size:11px}
+@media(max-height:500px){
+  #news.screen{padding-top:var(--sat)}
+  .release-head{min-height:44px}
+  .release-tabs button{min-height:35px}
+  #newsVer{display:none}
+  .release-lead{min-height:168px;background-position:50%,50%,68% 20%;padding-block:14px}
+  .release-lead h2 span{font-size:44px}
+}
+@media(max-width:355px){
+  #newsOk{font-size:13px;padding:0 12px}
+  .release-head{gap:7px}
+  .release-tabs{gap:16px}
+  .release-tabs button{font-size:12px}
+}
