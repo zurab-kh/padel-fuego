@@ -161,6 +161,10 @@ export function plantLegs(pm,st,dt,yaw,jump){
     for(const l of s.legs)l.goal.y+=pm.lift;
   }
   hips.quaternion.slerp(s.pelvis,stand*(preview?0.86:0.56));
+  if(pm.swingRig?.pelvis){
+    hips.rotateY(pm.swingRig.pelvis);
+    hips.updateMatrixWorld(true);
+  }
   hips.getWorldPosition(hip);
   const startX=hip.x,startZ=hip.z;
   goal.set(sway,0,-0.05).applyQuaternion(heading);

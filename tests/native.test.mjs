@@ -102,3 +102,16 @@ test('secondary motion stays bounded and settles when the player stops',()=>{
   motionMasks(0.96,-0.05,0,1,weights,0);
   assert.ok(weights[1]>0.5);
 });
+
+test('jersey twist drives a delayed hem at rest and resets without widening the draw block',()=>{
+  for(const hz of [30,60,120]){
+    const m=makeMotion();
+    advanceMotion(m,1/hz,0,0,0,0,0,12);
+    assert.ok(m.offset[7]>m.hem);
+    for(let i=0;i<hz/2;i++)advanceMotion(m,1/hz,0,0,0,0,0,12);
+    assert.ok(m.hem>.003 && m.hem<.014 && m.offset[1]>0);
+    assert.equal(m.offset.length,8);
+    advanceMotion(m,.5,0,0,0,0,0);
+    assert.equal(m.hem,0);assert.equal(m.hemV,0);
+  }
+});

@@ -23,7 +23,8 @@ export function packVertices(o, out) {
     if(/Spine|Hips/.test(name))return 1;
     if(/Head/.test(name))return 2;
     if(/ForeArm$/.test(name))return 3;
-    if(/Arm$|UpLeg$/.test(name))return 4;
+    if(/UpLeg$/.test(name))return 5;
+    if(/Arm$/.test(name))return 4;
     return /Leg$/.test(name)?3:0;
   }) : null;
   out ??= new Float32Array(STRIDE * n * copies);
@@ -42,7 +43,7 @@ export function packVertices(o, out) {
       out[k+10]=a.color?.getZ(i) ?? 1;
       out[k+11]=a.color?.itemSize===4 ? a.color.getW(i) : 1;
       if (a.skinWeight) {
-        let torso=0, head=0, proximal=0, distal=0;
+        let thigh=0, torso=0, head=0, proximal=0, distal=0;
         for (let c=0;c<4;c++) {
           out[k+12+c]=a.skinIndex[channels[c]](i);
           out[k+16+c]=a.skinWeight[channels[c]](i);
@@ -50,10 +51,16 @@ export function packVertices(o, out) {
           if(type===1)torso+=out[k+16+c];
           if(type===2)head+=out[k+16+c];
           if(type===3)distal+=out[k+16+c];
-          if(type===4)proximal+=out[k+16+c];
+          if(type===5)thigh+=out[k+16+c];
+          if(type===4 || type===5)proximal+=out[k+16+c];
         }
         if(skin && a.shoe){out[k+10]=a.shoe.getX(i);out[k+11]=a.shoe.getY(i);}
         if(skin) motionMasks((out[k+1]-box.min.y)/height,out[k+2]/height,torso,head,out,k+8);
+        // Negative fabric weights mark shorts. Pin the waist and knees.
+        if(skin && thigh>0){
+          const y=(out[k+1]-box.min.y)/height;
+          if(y<.49)out[k+8]=-thigh*Math.max(0,Math.min(1,(y-.322)*24,(.49-y)*10));
+        }
         // Share the hair lane: only elbow/knee blends carry negative values.
         if(skin && distal*proximal>0)out[k+9]=-4*distal*proximal;
       }

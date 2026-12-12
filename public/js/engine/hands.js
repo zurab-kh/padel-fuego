@@ -104,9 +104,9 @@ export function animateHands(pm,s,dt){
     const {right,d,j,axis}=bone.userData.digit;
     // Right-hand rest geometry already wraps the handle. Only release
     // outward from that stop. The free hand opens during the take-back.
-    const curl=right?-.09*(1-pm.curls[d]):.14+.08*s.through-.12*s.load+.06*s.serveReady+.04*(s.run||0);
+    const curl=right?-.09*(1-pm.curls[d]):.14+.08*s.through-.12*s.load+.06*s.serveReady+.04*(s.run||0)+s.twoHand*(.28+.12*pulse);
     const weight=d===4?.65:1.13-d*.11;
-    const angle=Math.max(-.12,Math.min(.29,curl*weight*(j===1?1.12:j===2?.62:1)));
+    const angle=Math.max(-.12,Math.min(.29+(right?0:.23*s.twoHand),curl*weight*(j===1?1.12:j===2?.62:1)));
     bone.quaternion.setFromAxisAngle(axis,angle);
   }
 }

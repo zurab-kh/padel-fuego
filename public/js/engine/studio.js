@@ -8,19 +8,19 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
   let mode=0,model=null,time=0,venue=-1,lag=0,index=0,frozen=false;
   const freeze=el('freezeStroke');
   const shots=[
-    ['Форхенд','drive',1,1],['Бэкхенд','drive',1,-1],['Подача','serve',.85,1],
+    ['Форхенд','drive',1,1],['Бэкхенд','drive',1,-1,false],['Подача','serve',.85,1],
     ['Смэш','smash',2.12,1],['Резаный','slice',.78,-1],['С лёта','volley',1.25,1],
     ['Свеча','lob',.84,1],['Укороченный','drop',1,-1],['Бандеха','bandeja',1.96,1],
     ['Вибора','vibora',1.98,1],['Чикита','chiquita',.78,1],['Бахада','bajada',1.45,1],
-    ['Por 3','por3',2.12,1]
-  ].map(([label,kind,h,side])=>{
+    ['Por 3','por3',2.12,1],['Двуручный бэкхенд','drive',1,-1,true]
+  ].map(([label,kind,h,side,twoHanded])=>{
     const over=h>1.75;
     const cp=[-side*(over?.2:kind==='serve'?.32:side<0?.58:.69),h,4.35];
     const incoming=kind==='serve'?[0,.7,0]:[0,over?-3:-.2,-12];
     const impact=collideBlade({player:{x:0,z:4},team:1,kind,aim:0,power:.6,
       from:cp.map((x,i)=>x-incoming[i]*C.DT),to:cp,predicted:cp,dt:C.DT,radius:C.RS});
     const result=makeShot({team:1,kind,p:cp,impact,aim:0,power:.6,rnd:()=>.5});
-    return {label,kind,h,side,over,cp:result.p,incoming,contact:result.contact,velocity:result.v,top:result.tp};
+    return {label,kind,h,side,twoHanded,over,cp:result.p,incoming,contact:result.contact,velocity:result.v,top:result.tp};
   });
   const ball=[0,0,0];
   function sample(t,dt,renderBall=true){

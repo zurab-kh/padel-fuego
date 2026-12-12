@@ -1,6 +1,7 @@
 import {Vector3, Quaternion, Matrix4} from './core/index.js';
-import {aimBone,solveLimb} from './limb.js';
+import {aimBone,solveLimb,clearRibs} from './limb.js';
 import {CENTRE,contactAngles} from './blade.js';
+import {transfer} from './transfer.js';
 import {strokes} from './strike.js';
 
 export const SWEET_SPOT=CENTRE;
@@ -78,6 +79,7 @@ export function windUp(pm,st,dt){
   // Let the striking shoulder lead on the backhand and chase a low ball
   // with the hips, instead of asking the wrist to make up the distance.
   s.shift=sign*(s.load*(technique?.balance??.041)+s.contact*(sign<0?.103:.036))-(s.through*.034*sign);
+  transfer(s,st,dt);
   return s;
 }
 
@@ -116,6 +118,8 @@ function facePose(pm,st,s,sign){
   yaw=mix(mix(-1.35-(pm.yaw||0),-.68,ready),yaw,w);
   pitch=mix(mix(.05,.22,ready),pitch,w);
   tilt=mix(mix(.42+Math.min(.2,st.speed*.024||0),.92,ready),tilt,w);
+  yaw+=side*s.lag;
+  tilt+=s.lag*.64;
   yaw+=.18*(s.pump||0);
   tilt+=.12*(s.pump||0);
   if(st.preview){yaw=-.53;pitch=.04;tilt=.42;}
@@ -173,6 +177,11 @@ function driveHand(pm,st,s,sign,dt){
       high?-.12:short?.355:.025),back);
     upper.lerp(delta.set(-side*(short?.03:.26)*(pm.style?.follow??1)-.1,
       high?-.32:s.kind==='slice'?-.4:short?-.17:.035,short?.48:.39),follow);
+    // Keep the crossed forearm in front of the sternum on a backhand.
+    if(side<0){upper.x+=.297*back;upper.z+=.255*back;}
+    upper.x+=side*(.064*s.wide-.115*s.compact)*back;
+    upper.y+=(-.108*s.low+.07*s.compact)*back+.072*s.low*follow;
+    upper.z+=.14*s.compact*back+.08*s.wide*follow;
     goal.lerp(upper,w);
   }
   goal.x*=sign;goal.z*=-sign;
@@ -209,6 +218,12 @@ function driveHand(pm,st,s,sign,dt){
     offset.copy(s.lever).applyQuaternion(orientation);
     goal.lerp(target.sub(offset),contact);
   }
+  if(side<0 && w>.01 && b.LeftArm){
+    b.LeftArm.getWorldPosition(upper).lerp(shoulder,.5);
+    const depth=sign*(upper.z-goal.z);
+    const pad=ease(-t/.033);
+    goal.z-=sign*Math.max(0,.260-depth)*w*pad;
+  }
   // Limit late network arrivals in shoulder space, without slowing a
   // correctly anticipated contact. A teleport resets pose history.
   delta.subVectors(goal,shoulder);
@@ -243,6 +258,7 @@ function driveHand(pm,st,s,sign,dt){
     const swivel=Math.min(.96,limit);
     if(tangent.lengthSq()>.01)pole.lerp(tangent.applyAxisAngle(ray,clamp(angle,-swivel,swivel)),lower);
   }
+  if(side<0)pole.lerp(upper.set(sign*.37,-.35,-sign*.92),w*ease(-t/.05));
   pole.normalize();
   if(continuous)pole.lerp(s.pole,Math.exp(-dt*37));
   s.pole.copy(pole);
@@ -259,6 +275,7 @@ function driveHand(pm,st,s,sign,dt){
     const rate=(w>.1?15:9)*dt;
     pole.copy(tangent).applyAxisAngle(ray,clamp(swivel,-rate,rate));
   }
+  clearRibs(arm,b.LeftArm,fore,hand,goal,pole);
   s.bend.copy(pole);
   solveLimb(arm,fore,hand,goal,pole,1);
   hand.getWorldPosition(wrist);fore.getWorldPosition(elbow);
@@ -333,19 +350,36 @@ export function swingArms(pm,st,dt){
   }
   goal.add(shoulder);
   // Non-dominant hand steadies the throat until the take-back.
-  const braceWeight=s.support*(1-s.weight);
+  const braceWeight=s.support*(1-s.weight)*(1-s.twoHand);
   if(braceWeight>.001){
     target.set(0,.134,0);
     pm.paddle.localToWorld(target);
     goal.lerp(delta.set(-sign*.092,-.008,sign*.057).add(target),braceWeight);
   }
+  const grip=s.twoHand;
+  if(grip>.001){
+    // Solve against the final, post-recoil handle. Calibrate the wrist
+    // offset to this skeleton's hand length, including model scale.
+    target.set(0,.106,0);
+    pm.paddle.localToWorld(target);
+    const tip=b.LeftHand.children.find(c=>c.isBone);
+    b.LeftHand.getWorldPosition(wrist);
+    const span=tip?tip.getWorldPosition(delta).distanceTo(wrist)*.55:.075;
+    // Approach from the outside and behind, moving toward the shoulder
+    // on deep balls so shorter forearms still reach the grip.
+    tangent.subVectors(shoulder,target).normalize();
+    tangent.addScaledVector(delta.set(-sign*.75,.13,sign*.55),.66).normalize();
+    goal.lerp(delta.copy(target).addScaledVector(tangent,span),grip);
+    pole.lerp(delta.set(-sign*.85,-.63,sign*.52),grip);
+  }
+  clearRibs(b.LeftArm,b.RightArm,b.LeftForeArm,b.LeftHand,goal,pole);
   const blend=st.preview?1:mix(.86,.94,s.run||0);
-  solveLimb(b.LeftArm,b.LeftForeArm,b.LeftHand,goal,pole,mix(blend,1,Math.max(s.weight,braceWeight))*(1-(pm.celeW||0)));
-  if(braceWeight>.001){
+  solveLimb(b.LeftArm,b.LeftForeArm,b.LeftHand,goal,pole,mix(blend,1,Math.max(grip,s.weight,braceWeight))*(1-(pm.celeW||0)));
+  if(Math.max(grip,braceWeight)>.001){
     const tip=b.LeftHand.children.find(c=>c.isBone);
     if(tip){
       b.LeftHand.getWorldPosition(wrist);
-      aimBone(b.LeftHand,tip,tangent.subVectors(target,wrist).normalize(),braceWeight);
+      aimBone(b.LeftHand,tip,tangent.subVectors(target,wrist).normalize(),Math.max(grip,braceWeight));
     }
   }
 }

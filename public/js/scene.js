@@ -496,6 +496,7 @@ export function createScene(canvas, opts = {}) {
   // bone textures). The model's geometry and materials are shared with the loaded hero, so they stay.
   function removePlayer(pm) {
     if (!pm) return;
+    localPortraits.delete(pm);
     scene.remove(pm.g); if (pm.paddle && pm.paddle.parent === scene) scene.remove(pm.paddle); if (pm.swoosh) scene.remove(pm.swoosh.m);
     if (pm.mixer) { pm.mixer.stopAllAction(); if (pm.model) pm.mixer.uncacheRoot(pm.model); }
     if (pm.label) { pm.label.material.map && pm.label.material.map.dispose(); pm.label.material.dispose(); }
@@ -505,7 +506,25 @@ export function createScene(canvas, opts = {}) {
     if (pm.model) pm.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose(); });
   }
 
-  function makePlayer(team, name, isMe, variant = 0,cap=false) { return assets.ok ? makeRealPlayer(team, name, isMe, variant,cap) : makeSimplePlayer(team, name, isMe); }
+  // Only the local athlete gets the close-up mesh in a live match.
+  const localPortraits=new Map();
+  function updatePortraits(){
+    const full=quality==='high' && budget.scale>=.92;
+    for(const [pm,id] of localPortraits){
+      const part=pm.model.userData.portrait;
+      if(full && !pm.highPortrait && !pm.loadingPortrait)enhancePortrait(pm,id);
+      if(pm.highPortrait)part.geometry=full?pm.highPortrait:pm.basePortrait;
+    }
+  }
+  function makePlayer(team,name,isMe,variant=0,cap=false){
+    if(!assets.ok)return makeSimplePlayer(team,name,isMe);
+    const pm=makeRealPlayer(team,name,isMe,variant,cap);
+    if(isMe && pm.model.userData.portrait){
+      pm.basePortrait=pm.model.userData.portrait.geometry;
+      localPortraits.set(pm,variant);updatePortraits();
+    }
+    return pm;
+  }
 
   // ---------- Realistic rigged players (Meshy models, Mixamo skeleton) ----------
   const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {}, loco: {}, cele: null, rest: null };
@@ -689,9 +708,16 @@ export function createScene(canvas, opts = {}) {
         .catch(()=>{portraitCache.delete(idx);return null});
       portraitCache.set(idx,job);
     }
+    pm.loadingPortrait=true;
     portraitCache.get(idx).then(geo=>{
+      pm.loadingPortrait=false;
       if(!geo || !pm.g.parent)return;
-      // Use a new draw node so the live match retains its shared low-poly mesh.
+      if(pm.basePortrait){
+        pm.highPortrait=geo;
+        updatePortraits();
+        return;
+      }
+      // The studio keeps the detail mesh until the preview closes.
       const detail=part.clone();
       detail.geometry=geo;
       part.parent.add(detail);part.parent.remove(part);
@@ -1056,7 +1082,7 @@ export function createScene(canvas, opts = {}) {
 
   function shake(a) { if (reducedMotion.matches) return; shakeAmp = Math.max(shakeAmp, a); }
   function zoomPunch(a) { if (reducedMotion.matches) return; punch = Math.max(punch, a); }
-  function setQuality(q) { if (q !== quality) { quality = q; budget.reset(); applyQuality(); } }
+  function setQuality(q) { if (q !== quality) { quality = q; budget.reset(); applyQuality(); updatePortraits(); } }
 
   // cinematic camera: match intro fly-over
   let introT = -1, introDur = 0, dbgCam = null;
@@ -1102,7 +1128,7 @@ export function createScene(canvas, opts = {}) {
   let adOff = 0;
   const lookS = new Fuego.Vector3();
   function render(dt, realDt = dt) {
-    if (!dbgCam && budget.measure(realDt)) resize();   // the real frame time independent of hit-stop
+    if (!dbgCam && budget.measure(realDt)) {resize();updatePortraits();}   // the real frame time independent of hit-stop
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     fenceUpdate(Math.min(dt, 0.05));
@@ -1180,7 +1206,7 @@ export function createScene(canvas, opts = {}) {
     turf.dispose();
     for(const sky of Object.values(skies))sky?.dispose();
     for(const job of portraitCache.values())job.then(geo=>geo?.dispose());
-    portraitCache.clear();
+    portraitCache.clear();localPortraits.clear();
     arena.dispose();
     display?.dispose();
     const resources = new Set();

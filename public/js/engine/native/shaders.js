@@ -241,6 +241,23 @@ const lighting = `
       float strip=1.0-smoothstep(0.002,0.018,abs(refl.y-0.18));
       float grill=0.68+0.32*cos(refl.x*62.0+refl.z*32.0);
       env=env+led*strip*grill*0.46;
+      // Intersect the reflected view ray with the playing surface. The
+      // markings follow the camera without an extra reflection target.
+      if(q>0.0 && refl.y< -0.02){
+        float runFloor=world.y/(-refl.y);
+        vec2 court=abs(world.xz+runFloor*refl.xz);
+        float mask=(1.0-smoothstep(4.96,5.04,court.x))*(1.0-smoothstep(9.9,10.1,court.y));
+        float distanceLine=min(abs(court.y-6.95),court.x+max(0.0,court.y-6.95));
+        float mark=1.0-smoothstep(0.014,0.041+runFloor*0.003,distanceLine);
+        vec3 blue=mix(vec3(0.035,0.30,0.52),vec3(0.035,0.39,0.38),step(2.5,cam.arena.x));
+        env=mix(env,blue+vec3(0.50)*mark,mask*0.58);
+      }
+      if(q>1.0 && world.z*refl.z< -0.01){
+        float netRun=-world.z/refl.z;
+        float netX=abs(world.x+refl.x*netRun);
+        float rail=abs(world.y+refl.y*netRun-0.88-0.008*netX);
+        env=env+led*(1.0-smoothstep(0.01,0.052,rail))*0.26*step(netX,5.0);
+      }
       lit = env*(0.76+fres*0.46) + gloss + vec3(0.05,0.22,0.30)*rim;
       opacity = 0.058+0.30*fres+0.06*rim+0.11*min(1.0,length(gloss));
     }
@@ -266,15 +283,25 @@ const lighting = `
       float sheen=pow(max(0.0,1.0-axis*axis),14.0)*halfDot*(1.0-clothMask);
       float strands=0.85+0.15*sin(uv.x*398.0+sin(uv.y*52.0));
       lit=lit+closeup*(rimLight*dark*sheen*strands*0.19+base*warm*(1.0-nv)*0.23);
+      if(q>1.0 && closeup>0.001){
+        // UV-locked micro detail on the rig. The portrait uses vertex
+        // colours, so keep its soft secondary lobe independent of UVs.
+        float grain=sin(uv.x*1287.0+sin(uv.y*117.0))*cos(uv.y*936.0);
+        float fiberLine=sin(uv.x*723.0+sin(uv.y*59.0)*2.1);
+        float edgeLight=pow(1.0-nv,2.0)*wrap;
+        vec3 scatter=vec3(0.21,0.061,0.025)*edgeLight;
+        float fine=0.025*grain*warm+0.052*dark*sheen*fiberLine;
+        lit=lit+closeup*(warm*scatter+base*fine+rimLight*dark*sheen*0.085);
+      }
       if(mode==7.0){
         float fabric=tint.b;
         float thread=sin((uv.x+uv.y)*1060.0)*sin((uv.y-uv.x)*1100.0);
         float nearFade=1.0-smoothstep(2.0,4.0,length(world-cam.eye.xyz));
-        float tension=dot(obj.cloth.xyz,n)*115.0;
+        float tension=dot(obj.cloth.xyz,n)*115.0+obj.hair.w*71.0;
         float pleat=uv.y*89.0+sin(uv.x*43.0)*2.1+tension;
         float folds=sin(pleat)*0.075+cos(pleat*2.0)*0.032;
         lit=lit+base*fabric*(0.12*pow(1.0-halfDot,3.0)+0.04*cos(pleat));
-        lit=lit*(1.0+fabric*nearFade*(thread*0.036+folds))+fabric*rimLight*fres*0.13;
+        lit=lit*(1.0+fabric*nearFade*(thread*0.051+folds))+fabric*rimLight*fres*0.13;
       }
     }
     if (obj.flags.x>0.5) {
@@ -340,7 +367,18 @@ const vertex = `
   vec4 wp = obj.model * inst * pos;
   if (obj.flags.x>0.5) {
     float wave = 0.79+0.21*sin(obj.cloth.w+position.y*35.0+position.x*16.0);
-    wp = wp + vec4(obj.cloth.xyz*(color.x*wave)+obj.hair.xyz*max(0.0,color.y),0.0);
+    float textile=abs(color.x);
+    vec3 travel=obj.cloth.xyz*wave;
+    if(color.x<0.0){travel=travel*0.53;}
+    if(cam.right.w>0.0 && textile>0.001){
+      float bias=sin(position.x*14.0+position.z*7.0);
+      float pleat=sin(position.y*73.0+position.x*26.0+obj.cloth.w);
+      float tension=obj.hair.w*bias;
+      float wrinkle=0.11*pleat*length(travel)+tension*0.46;
+      vec3 clothN=(obj.inverseT*localN).xyz;
+      travel=travel+clothN*wrinkle+vec3(0.0,tension*0.4,0.0);
+    }
+    wp = wp + vec4(travel*textile+obj.hair.xyz*max(0.0,color.y),0.0);
     if(color.y<0.0 && cam.right.w>0.0){
       // Restore up to 9 mm of volume when linear skinning collapses
       // normals on the inside of a bend. Rigid hands and shoes stay pinned.
@@ -373,7 +411,7 @@ const vertex = `
   }
   vec4 worldN = obj.inverseT*inst*localN;
   vec4 paint = instanceColor*mix(vec4(1.0),color,obj.opts.w);
-  if(obj.flags.x>0.5 && obj.opts.w<0.5){paint=vec4(color.z,color.w,color.x,1.0);}
+  if(obj.flags.x>0.5 && obj.opts.w<0.5){paint=vec4(color.z,color.w,abs(color.x),1.0);}
   vec2 coords = tex*obj.uv.xy+obj.uv.zw;
 `;
 

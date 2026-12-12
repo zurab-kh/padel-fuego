@@ -138,7 +138,8 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       _yawQ.setFromAxisAngle(_upAx, base + pm.yaw);
       pm.body.quaternion.copy(_leanQ).multiply(_yawQ);
     }
-    advanceMotion(pm.motion,dt,pm.ax||0,pm.az||0,pm.pvx||0,pm.pvz||0,pm.yawV||0);
+    advanceMotion(pm.motion,dt,pm.ax||0,pm.az||0,pm.pvx||0,pm.pvz||0,pm.yawV||0,
+      swing.side*(swing.through*6-swing.load*5+swing.contact*(swing.over?14:8)));
     // locomotion blend: idle / walk / run / sprint (Meshy) + mocap ready, shuffle L/R, backpedal
     const W = pm._W || (pm._W = {}), LW = pm._LW || (pm._LW = {});   // reused every frame (no garbage)
     W.idle = 1 - smooth(0.25, 1.3, sp); W.walk = tri(sp, 0.4, 1.5, 2.8); W.run = tri(sp, 2.0, 3.6, 5.2); W.sprint = smooth(4.0, 5.6, sp);
@@ -268,7 +269,10 @@ export function createBodyController(assets,rtClip,updateSwoosh){
     pm.reachX = (pm.reachX || 0) + (rx - (pm.reachX || 0)) * damp(18, dt);
     pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * damp(18, dt);
     pm.body.position.x = pm.reachX+(pm.team===0?1:-1)*swing.shift;
-    pm.body.position.z = pm.reachZ-(pm.team===0?1:-1)*swing.lean;
+    pm.body.position.z = pm.reachZ-(pm.team===0?1:-1)*(swing.lean-.105*swing.serveSpace);
+    const inertia=.045*(1-swing.contact)*(1-smooth(0,.08,hopT));
+    pm.body.position.x+=swing.brakeX*inertia;
+    pm.body.position.z+=swing.brakeZ*inertia;
     pm.g.updateMatrixWorld(true);
     // ---- knees: get down to a low ball (hips drop, two-bone leg IK keeps both feet planted) ----
     {
@@ -284,15 +288,15 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       if(!swing.over)cr=Math.max(cr,clamp01((1.07-(swing.action?.h??1))/.53)*swing.weight);
       // Extend the knees as the player pushes off, before leaving the floor.
       if(prep?.over && prep.h>1.8)cr*=.25+.75*smooth(.22,.37,prep.dt??.4);
-      pm.crouch = (pm.crouch || 0) + ((cr * 0.16 + pm.style.stance*clamp01(1-sp/2)) - (pm.crouch || 0)) * damp(10, dt);
+      pm.crouch = (pm.crouch || 0) + ((cr * 0.16 + swing.dip + .067*swing.brake + pm.style.stance*clamp01(1-sp/2)) - (pm.crouch || 0)) * damp(10, dt);
       plantLegs(pm,st,dt,base+pm.yaw,hopT);
     }
 
     // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
     const b = pm.bones;
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
-    if(b.Spine)twistBone(b.Spine,swing.twist*.43);
-    if(b.Spine2 || b.Spine1)twistBone(b.Spine2 || b.Spine1,swing.twist*.57);
+    if(b.Spine)twistBone(b.Spine,swing.twist*.43-swing.pelvis*.55+swing.chase*.32);
+    if(b.Spine2 || b.Spine1)twistBone(b.Spine2 || b.Spine1,swing.twist*.57+swing.chase*.68);
     animateHands(pm,swing,dt);
     swingArms(pm,st,dt);
     if(st.preview && b.LeftHand){

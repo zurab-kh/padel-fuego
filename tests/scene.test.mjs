@@ -653,3 +653,90 @@ test('match contact keeps the volley elbow down and extends the arm on a smash',
   }
   scene.dispose();
 });
+
+test('two-handed drives capture the upper grip on both ends and release after impact',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const team of [0,1])for(let id=0;id<14;id++){
+    const pm=scene.makePlayer(team,'',false,id),sign=team?1:-1,cp=[sign*.58,1,4+sign*.35];
+    const plan={kind:'drive',side:-1,h:1,cp,contact:collideBlade({player:{x:0,z:4},team,kind:'drive',aim:0,power:.6,
+      from:[cp[0],1,cp[2]+sign*.05],to:cp,predicted:cp,dt:C.DT,radius:C.RS})};
+    for(let i=-36;i<=26;i++){
+      const t=i/60;
+      scene.posePlayer(pm,{x:0,z:4,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+        prep:t<0?{...plan,dt:-t,w:Math.min(1,(t+.63)/.4)}:null,swing:t>=0?{...plan,t,p:t/.55}:null},1/60);
+      if(i>=-8 && i<=1){
+        const hand=pm.bones.LeftHand,tip=hand.children.find(c=>c.isBone);
+        const palm=hand.getWorldPosition(new Vector3()).lerp(tip.getWorldPosition(new Vector3()),.55);
+        const error=palm.distanceTo(pm.paddle.localToWorld(new Vector3(0,.106,0)));
+        assert.ok(error<.025,'support grip '+id+' frame '+i+' drift '+error);
+      }
+      if(!i)assert.ok(pm.paddle.localToWorld(new Vector3(0,.294,0)).distanceTo(new Vector3(...plan.contact.centre))<.002);
+    }
+    assert.ok(pm.swingRig.twoHand<.01);
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+import {transfer} from '../public/js/engine/transfer.js';
+test('weight transfer absorbs a cut, resets on teleport and reserves the left hand for reachable drives',()=>{
+  for(const hz of [30,60,120]){
+    const s={weight:1,contact:1,kind:'drive',side:-1,shift:0,t:0};
+    const step=(x,dx,h=1)=>{
+      s.action={cp:[x-dx,h,4.35],h};s.shift=0;
+      transfer(s,{x,z:4},1/hz);
+    };
+    for(let i=0;i<20;i++)step(5*i/hz,.55);
+    assert.equal(s.twoHand,1);
+    step(18/hz*5,.55);
+    assert.ok(s.brakeX>.9 && s.brake>0);
+    for(let i=0;i<hz;i++)step(18/hz*5,1.1,.52);
+    assert.equal(s.twoHand,0);
+    assert.ok(s.wide>.99 && s.dip>.06 && s.brake<.002);
+    step(8,.15,1.52);
+    assert.ok(s.compact>.75 && s.brake===0 && s.twoHand===0);
+    step(8,.56);
+    assert.ok(s.twoHand<.4,'instantaneous grip on late packet');
+  }
+});
+
+test('serve leaves room for the elbow and keeps the wrist within its cone',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(let id=0;id<14;id++){
+    const pm=scene.makePlayer(1,'',false,id),cp=[-.32,.85,4.35];
+    const contact=prepareBlade({x:0,z:4},1,'serve',0,.6,cp,C.RS);
+    for(let f=-36;f<=0;f++){
+      const prep={kind:'serve',cp,side:1,sk:1,contact,h:.85,w:Math.min(1,(f+36)/18),dt:-f/60};
+      scene.posePlayer(pm,{x:0,z:4,yaw:0,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:cp,prep},1/60);
+    }
+    const pos=b=>pm.bones[b].getWorldPosition(new Vector3());
+    const centre=pos('LeftArm').lerp(pos('RightArm'),.5);
+    centre.y-=.14;
+    const elbow=pos('RightForeArm'),hand=pos('RightHand');
+    assert.ok(elbow.distanceTo(centre)>.17);
+    const axis=pm.swingRig.foreAxis.clone().applyQuaternion(pm.paddle.getWorldQuaternion(new Quaternion()));
+    assert.ok(hand.sub(elbow).angleTo(axis)<1.07,'serve wrist '+id);
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('high quality local portrait can switch back without replacing a remote mesh',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  scene.setQuality('high');
+  const local=scene.makePlayer(0,'',true,8),remote=scene.makePlayer(1,'',false,8);
+  const original=remote.model.userData.portrait.geometry;
+  for(let n=0;n<10 && local.loadingPortrait;n++)await new Promise(r=>setImmediate(r));
+  assert.ok(local.highPortrait);
+  assert.equal(local.model.userData.portrait.geometry,local.highPortrait);
+  assert.equal(remote.model.userData.portrait.geometry,original);
+  scene.setQuality('mid');
+  assert.equal(local.model.userData.portrait.geometry,local.basePortrait);
+  scene.removePlayer(remote);scene.removePlayer(local);scene.dispose();
+});
