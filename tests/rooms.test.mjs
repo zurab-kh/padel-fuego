@@ -72,7 +72,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'3.2.0');
+    assert.equal(release.label,'3.3.0');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
@@ -227,7 +227,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const r=await group[0].join('pf-pro1'),s=await group[1].join('pf-pro1');
     await until(()=>r.peers().length===2,'party');
     const sl=[[1,me(r),'Orange'],[1,me(s),'Blue']];
-    group[0].arena('start',{sl,room:r.name,city:2,len:2,diff:1});
+    group[0].arena('start',{sl,room:r.name,city:3,len:2,diff:1});
     await until(()=>states[0].h.code==='PRO1' && states[1].h.code==='PRO1','friendly start');
     const id=states[1].id;
     group[2].arena('watch',{code:'PRO1'});
@@ -262,7 +262,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     }
     await r.leave();
     await until(()=>!states[1].h.sl[0][0] && states[1].h.seq>0,'bot takes over');
-    assert.equal(states[1].id,id);assert.equal(states[1].h.city,2);
+    assert.equal(states[1].id,id);assert.equal(states[1].h.city,3);
   });
 });
 

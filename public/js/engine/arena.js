@@ -1,3 +1,4 @@
+import {pavilion} from './pavilion.js';
 import * as F from './core/index.js';
 import { FuegoGLB } from './core/index.js';
 import { canvasTex, seededRandom } from './textures.js';
@@ -126,7 +127,7 @@ export function buildArena(scene) {
   const root = new F.Group();
   scene.add(root);
   const beams = lightShafts(root), seats = stands(root), signs=banners(root);
-  let live = true;
+  let hall,live = true;
   const trophies = new F.Group();
   root.add(trophies);
   // One TripoSR mesh shared by four plinths. Keep optional scenery independent
@@ -155,6 +156,10 @@ export function buildArena(scene) {
   }, undefined, () => console.warn('Fuego Cup unavailable'));
   return {
     venue(city) {
+      if(city===3 && !hall){hall=pavilion();scene.add(hall)}
+      root.visible=city!==3;
+      if(hall)hall.visible=!root.visible;
+      if(!root.visible)return;
       signs.set(city);
       root.scale.y=city===1?0.83:0.68;
       beams.scale.y=1/root.scale.y;

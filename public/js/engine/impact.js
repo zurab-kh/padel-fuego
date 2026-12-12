@@ -55,3 +55,48 @@ export function meetBall(b, paddle, faceY, target, weight) {
   hand.quaternion.copy(inverse.multiply(adjust));
   hand.updateMatrixWorld();
 }
+
+
+// Bound the *final* pose after retargeting and IK. The handle never moves
+// relative to the fingers. Below the speed limits there is no filter delay.
+const wanted=new Quaternion(),relative=new Vector3(),previous=new Vector3();
+function constrain(b,state,step,spin,speed){
+  const hand=b.RightHand,lower=b.RightForeArm;
+  hand.getWorldQuaternion(wanted).normalize();
+  const angle=2*Math.acos(Math.min(1,Math.abs(state.rotation.dot(wanted))));
+  if(angle>spin*step)wanted.slerp(state.rotation,1-spin*step/angle);
+  hand.getWorldPosition(wrist);
+  relative.subVectors(wrist,shoulder);
+  const distance=relative.distanceTo(state.reach);
+  if(distance>speed*step){
+    lower.getWorldPosition(elbow);
+    pole.copy(elbow).addScaledVector(wrist,-0.5).addScaledVector(shoulder,-0.5);
+    previous.copy(state.reach).lerp(relative,speed*step/distance).add(shoulder);
+    solveLimb(b.RightArm,lower,hand,previous,pole,1);
+  }else if(angle<=spin*step)return;
+  lower.getWorldQuaternion(inverse).invert();
+  hand.quaternion.copy(inverse.multiply(wanted)).normalize();
+  hand.updateMatrixWorld(true);
+}
+
+export function settleGrip(pm,dt,active,faceY,target,impact,following){
+  const b=pm.bones,hand=b.RightHand;
+  if(!hand || pm.paddle.parent!==hand)return;
+  b.RightArm.getWorldPosition(shoulder);
+  const state=pm.gripState??(pm.gripState={
+    rotation:hand.getWorldQuaternion(new Quaternion()),
+    reach:hand.getWorldPosition(new Vector3()).sub(shoulder)
+  });
+  const step=Math.min(dt,1/30);
+  const continuous=step>0 && dt<0.16;
+  if(continuous)constrain(b,state,step,active?15:6,active?7.5:3.2);
+  if(impact>0){
+    // When the network skips preparation keep the same limits for the
+    // whole follow-through, not only the first late snapshot.
+    if(!following)state.anticipated=true;
+    meetBall(b,pm.paddle,faceY,target,impact);
+    if(continuous)constrain(b,state,step,19,state.anticipated?Infinity:9);
+  }else state.anticipated=false;
+  hand.getWorldQuaternion(state.rotation).normalize();
+  hand.getWorldPosition(state.reach).sub(shoulder);
+}

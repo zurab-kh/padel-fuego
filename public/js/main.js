@@ -1022,7 +1022,8 @@ function updatePlayers(dt, now, poseDt) {
     if (p.swing) {
       const k = p.swing.kind, over = k === 'smash' || k === 'bandeja' || k === 'vibora' || k === 'por3';
       const el = now - p.swing.t, ph = el / (over ? 0.62 : 0.55);
-      if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
+      if (el > 0.58 && ballComing(t,now)) p.swing=null;
+      else if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
     }
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
@@ -1788,14 +1789,13 @@ function sendHost(now, force) {
 }
 
 // ---------------------------------------------------------------- UI
-const screens = ['profile','setup','career','locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news', 'nameGate', 'tours', 'tcreate', 'tour'];
+const screens = ['profile','setup','career','preview','locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news', 'nameGate', 'tours', 'tcreate', 'tour'];
 let settingsFrom = 'menu';
 function show(id) {
   if(Net.starting && !Net.arena && !Net.tour && id!=='online'){
     Net.starting=false;Net.room?.arena('leave');
   }
-  if(id!=='menu' && studio?.active)studio.close();
-  if(id==='menu' && !nameGate.required)studio?.home();
+  if(id!=='preview' && studio?.active)studio.close();
   if(id==='profile'){
     const record=store.get('history',{});
     $('localName').textContent=myName()+' · '+prog.xp+' XP';
@@ -2344,7 +2344,7 @@ async function openNews(available) {
 }
 function offerNews(list) {
   if(!shouldWelcome(list[0],store.get('seenNews',''),{
-    menu:!$('menu').classList.contains('hidden')&&(!studio?.active||studio.cinema)&&!nameGate.required,
+    menu:!$('menu').classList.contains('hidden')&&!studio?.active&&!nameGate.required,
     playing:inGame||online||!!Net.game,
     invite:startedFromInvite||!!pendingJoin||!!lastInviteKey
   }))return;
@@ -2416,7 +2416,7 @@ function renderLocker() {
   }
 }
 let lockerFrom = 'menu';
-function openLocker() { lockerFrom = inGame && G && G.phase === 'over' ? 'results' : 'menu'; show('locker'); renderLocker(); }
+function openLocker() { $('previewOpen').classList.toggle('hidden',inGame); lockerFrom = inGame && G && G.phase === 'over' ? 'results' : 'menu'; show('locker'); renderLocker(); }
 function awardMatchXP() {
   const box = $('xpBox');
   if (mySlot < 0 || !stats || G.practice) { box.classList.add('hidden'); return; }
@@ -2692,7 +2692,7 @@ function endReplay(){
   replay.stop(scene);$('angleReplay').classList.add('hidden');$('skipReplay').classList.add('hidden');show('results');
 }
 function frame(f) {
-  if(!inGame && studio?.active)return studio.update(f.dt);
+  if(studio?.active)return studio.update(f.dt);
   if(replay.playing){
     if(!replay.advance(f.dt,scene,myTeam()))endReplay();
     return f.dt;
@@ -2781,6 +2781,8 @@ async function boot() {
   league=leagueUI({account,net:Net,show,expired:()=>leaveOnline("Матч завершён"),play:serverFrame,loadout:()=>({hero:prog.hero,cap:prog.cap,r:prog.racket,city:tourUI.city,mode:S.mode})});
   tourUI=mountTour({store,show,play:startOffline});
   studio=createStudio({scene,city:()=>tourUI.city,heroes:HEROES,rackets:()=>RACKETS.filter(rkOpen),prog,store,refresh:renderRkChip});
+  $('previewOpen').onclick=()=>{show('preview');studio.open(1)};
+  $('previewBack').onclick=()=>{show('locker');renderLocker()};
   const hatButton=$('hatSwitch');
   function capLabel(){
     hatButton.setAttribute('aria-pressed',String(prog.cap));

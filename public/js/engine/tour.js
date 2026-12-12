@@ -1,7 +1,8 @@
 export const cities=[
   {name:'Майами',art:'miami',time:'Закат'},
   {name:'Дубай',art:'dubai',time:'Ночь'},
-  {name:'Барселона',art:'barcelona',time:'Утро'}
+  {name:'Барселона',art:'barcelona',time:'Утро'},
+  {name:'Лиссабон',art:'lisboa',time:'Павильон'}
 ];
 export const validCity=x=>Number.isInteger(x)&&x>=0&&x<cities.length?x:0;
 export const stops=[
@@ -33,7 +34,7 @@ export function mountTour({store,show,play}) {
   let chosen=Math.min(progress.cleared,stops.length-1);
   function paint(){
     const a=cities[city];
-    document.documentElement.style.setProperty('--pic','url("assets/tour/'+a.art+'.webp")');
+    document.documentElement.style.setProperty('--pic',city===3?'repeating-linear-gradient(115deg,#33221d 0 8px,#b98853 9px 13px,#ffd697 14px 34px,#6f4528 35px 38px)':'url("assets/tour/'+a.art+'.webp")');
     document.querySelectorAll('[data-venue]').forEach(label=>{
       label.textContent=a.name;
       label.previousElementSibling.textContent='Корт · '+a.time;

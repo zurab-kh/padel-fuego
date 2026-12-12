@@ -1,4 +1,4 @@
-import {meetBall} from './engine/impact.js';
+import {settleGrip} from './engine/impact.js';
 import {aimBone,solveLimb} from './engine/limb.js';
 import { fitShoes,createStance,resetStance,plantLegs } from './engine/footwork.js';
 import { variantStyle } from './engine/stride.js';
@@ -63,13 +63,13 @@ export function createScene(canvas, opts = {}) {
   backdrop.rotation.y = Math.PI*0.25;
   scene.add(backdrop);
   let currentCity=-1;
-  const skies=[];
+  const skies={};
   function setVenue(city=0) {
-    if(![0,1,2].includes(city))city=0;
+    if(![0,1,2,3].includes(city))city=0;
     if(currentCity===city)return;
     currentCity=city;scene.userData.venue=city;
-    const filename=['miami','dubai','barcelona'][city];
-    const sky=skies[city]??(skies[city]=texLoader.load('assets/tour/'+filename+'.webp'));
+    const filename=['miami','dubai','barcelona','barcelona'][city];
+    const sky=skies[filename]??(skies[filename]=texLoader.load('assets/tour/'+filename+'.webp'));
     sky.colorSpace=Fuego.SRGBColorSpace;
     sky.wrapS=Fuego.RepeatWrapping;
     sky.repeat.set(4,1);
@@ -77,8 +77,9 @@ export function createScene(canvas, opts = {}) {
     backdrop.material.map=sky;
     backdrop.material.color.setScalar(city===1?1.08:0.8);
     arena.venue(city);
+    for(const obj of [arenaG,flares,standWall,...adPanels])obj.visible=city!==3;
     ribbon.visible=city===1;
-    ground.material.color.setHex([0x301c27,0x070b1c,0x355868][city]);
+    ground.material.color.setHex([0x301c27,0x070b1c,0x355868,0x33231b][city]);
   }
   function cheer(strength=1){scene.userData.cheer=strength;}
   // Dark arena floor + stands front wall
@@ -97,7 +98,7 @@ export function createScene(canvas, opts = {}) {
   const ribbon = new Fuego.Mesh(new Fuego.CylinderGeometry(25.9, 25.9, 0.14, 96, 1, true), new Fuego.MeshBasicMaterial({ map: ribbonTex, color: new Fuego.Color(2.2, 2.2, 2.2), side: Fuego.BackSide, toneMapped: false }));
   ribbon.position.y = 6.54; scene.add(ribbon);
 
-  setVenue(0);
+
   // Roof truss with floodlights + light beams
   const steel = new Fuego.MeshStandardMaterial({ color: 0x1c2236, roughness: 0.5, metalness: 0.7 });
   const lampMat = new Fuego.MeshBasicMaterial({ color: new Fuego.Color(4, 4, 4), toneMapped: false });
@@ -255,14 +256,15 @@ export function createScene(canvas, opts = {}) {
       g.fillStyle = i === 4 ? '#22d3ff' : gr; g.fillText(wd, x, h / 2 + 3); x += g.measureText(wd).width + 34;
     });
   }, { repeat: true });
-  const boards = [];
+  const boards = [],adPanels=[];
   function adBoard(w, x, z, rotY) {
     const t = adTex.clone(); t.needsUpdate = true; t.repeat.set(w / 13, 1);
     const m = new Fuego.Mesh(new Fuego.PlaneGeometry(w, 0.9), new Fuego.MeshBasicMaterial({ map: t, toneMapped: false, color: 0x8996a9 }));
-    m.position.set(x, 0.45, z); m.rotation.y = rotY; scene.add(m); boards.push(t);
+    m.position.set(x, 0.45, z); m.rotation.y = rotY; scene.add(m); boards.push(t);adPanels.push(m);
   }
   adBoard(23, 0, -14.6, 0); adBoard(23, 0, 14.6, Math.PI); adBoard(29.2, -11.5, 0, Math.PI / 2); adBoard(29.2, 11.5, 0, -Math.PI / 2);
 
+  setVenue(0);
   // Net — a living cloth: 4.5 cm mesh of real strings, simulated as a damped 2D wave field
   const NX = 111, NY = 12;                  // columns / rows of knots
   const netW = 10, netH = C.NET_H - 0.05;    // strings hang below the tape
@@ -1364,7 +1366,13 @@ export function createScene(canvas, opts = {}) {
       _z.normalize();
       pm.paddle.getWorldQuaternion(_pq);
       _cy.set(0, 1, 0).applyQuaternion(_pq); _cz.set(0, 0, 1).applyQuaternion(_pq);
-      if (_cz.dot(_z) < 0) _z.negate();                                                // the face has two sides: take the nearer
+      // Select the closest face to the last displayed grip, not the
+      // uncorrected animation clip, which can flip at the blend boundary.
+      if(pm.gripState){
+        _qa.copy(pm.gripState.rotation).multiply(pm.paddle.quaternion);
+        _v3.set(0,0,1).applyQuaternion(_qa);
+      }else _v3.copy(_cz);
+      if (_v3.dot(_z)<0) _z.negate();
       _x.crossVectors(_y, _z).normalize(); _cx.crossVectors(_cy, _cz).normalize();
       _qa.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
       _qb.setFromRotationMatrix(_m.makeBasis(_cx, _cy, _cz)).invert();
@@ -1385,44 +1393,33 @@ export function createScene(canvas, opts = {}) {
       let cw = 0, cx = 0, cy = 0, cz = 0, tau = 0, cp = null;
       if (sw && sw.cp && sw.t !== undefined && sw.t < 0.3) { cw = 1 - smooth(0.03, 0.3, sw.t); cp = sw.cp; tau = sw.t; }   // let go over the follow-through, not in a blink
       else if (prep && prep.w > 0 && prep.cp && prep.dt !== undefined && prep.dt < 0.22) { cw = 1 - smooth(0, 0.22, prep.dt); cp = prep.cp; tau = -prep.dt; }   // reach for where the ball WILL be met, never for the ball still in flight
-      // the clip's own racket-face velocity (before any IK this frame), smoothed
-      if (pm.paddle.parent === b.RightHand) {
-        pm.paddle.updateMatrixWorld(true);
-        _face.set(0, FACE_Y, 0); pm.paddle.localToWorld(_face);
-        if (pm.fpx !== undefined && dt > 1e-4 && dt < 0.1) {
-          const k = damp(18, dt), lim = 14;
-          const vx = Math.max(-lim, Math.min(lim, (_face.x - pm.fpx) / dt)), vy = Math.max(-lim, Math.min(lim, (_face.y - pm.fpy) / dt)), vz = Math.max(-lim, Math.min(lim, (_face.z - pm.fpz) / dt));
-          pm.fvx = (pm.fvx || 0) + (vx - (pm.fvx || 0)) * k; pm.fvy = (pm.fvy || 0) + (vy - (pm.fvy || 0)) * k; pm.fvz = (pm.fvz || 0) + (vz - (pm.fvz || 0)) * k;
+      // Keep the sweet spot moving through the ball on a continuous path.
+      // Raw clip velocity is unreliable here: wrist IK can change its sign
+      // between the last anticipation frame and the first recorded stroke.
+      if(cp){
+        if(tau>=0 || !pm.cps || Math.hypot(cp[0]-pm.cps[0],cp[1]-pm.cps[1],cp[2]-pm.cps[2])>0.5){
+          pm.cps??=[0,0,0];
+          for(let i=0;i<3;i++)pm.cps[i]=cp[i];
+        }else{
+          const k=damp(24,dt);
+          for(let i=0;i<3;i++)pm.cps[i]+=(cp[i]-pm.cps[i])*k;
         }
-        pm.fpx = _face.x; pm.fpy = _face.y; pm.fpz = _face.z;
-      }
-      if (cp) {
-        // the contact point is smoothed (the bots' intercept estimate is re-solved every frame and wobbles), and a
-        // new one more than half a metre away (a different ball) is taken at once
-        if (tau >= 0 || !pm.cps || Math.hypot(cp[0] - pm.cps[0], cp[1] - pm.cps[1], cp[2] - pm.cps[2]) > 0.5) pm.cps = [cp[0], cp[1], cp[2]];   // the swing's own contact is exact
-        else { const k = damp(14, dt); for (let i = 0; i < 3; i++) pm.cps[i] += (cp[i] - pm.cps[i]) * k; }
-        // a MOVING target that passes through the contact point at the swing's own speed (it was a fixed point:
-        // the racket braked to a stop on the ball and leapt back to the clip on release — a visible hitch)
-        if (tau < 0) {
-          const tc = Math.max(-0.22, tau);
-          cx = pm.cps[0] + (pm.fvx || 0) * tc; cy = pm.cps[1] + (pm.fvy || 0) * tc; cz = pm.cps[2] + (pm.fvz || 0) * tc;
-          pm.cfl = null;
-        } else {
-          // after contact: the clip's own follow-through, shifted by the offset it had at contact (latched on the
-          // swing's first frame) — the racket keeps its recorded path and the offset fades as the pull lets go
-          if (!pm.cfl || tau < pm.cflT) pm.cfl = [pm.cps[0] - _face.x, pm.cps[1] - _face.y, pm.cps[2] - _face.z];
-          pm.cflT = tau;
-          cx = _face.x + pm.cfl[0]; cy = _face.y + pm.cfl[1]; cz = _face.z + pm.cfl[2];
-        }
-      } else pm.cps = null;
+        const stroke=sw||prep, sign=teamSign(pm.team);
+        const short=stroke.kind==='volley'||stroke.kind==='drop';
+        const rise=stroke.over?-2.3:stroke.kind==='slice'?-0.9:short?0.25:1.15;
+        const arc=0.105*Math.tanh(tau/0.105);
+        cx=pm.cps[0]-sign*(stroke.side||1)*arc*(short?0.4:1.25);
+        cy=pm.cps[1]+rise*arc;
+        cz=pm.cps[2]-sign*(stroke.over?4.6:short?2.45:3.55)*arc;
+      }else pm.cps=null;
       // the pull itself eases in (a volley prepared with under 0.22 s to go used to start at full strength and
       // snap the arm in one frame) and lets go a little softer than it arrives
       pm.cwS = (pm.cwS || 0) + (cw - (pm.cwS || 0)) * damp(cw > (pm.cwS || 0) ? 22 : 30, dt);
       if (cw < 0.01 && pm.cwS < 0.02) pm.cwS = 0;
       cw = cp ? pm.cwS : 0;
-      if(cp && Math.abs(tau)<0.085 && pm.paddle.parent===b.RightHand){
+      if(cp && Math.abs(tau)<0.15 && pm.paddle.parent===b.RightHand){
         targetFace.set(cx,cy,cz);
-        impactBlend=1-smooth(0.002,0.085,Math.abs(tau));
+        impactBlend=1-smooth(0.002,0.15,Math.abs(tau));
       }
       contactW = Math.max(cw,impactBlend);
       if (cw > 0.01 && pm.paddle.parent === b.RightHand) {
@@ -1531,7 +1528,7 @@ export function createScene(canvas, opts = {}) {
         }
       }
     }
-    if(impactBlend>0)meetBall(b,pm.paddle,FACE_Y,targetFace,impactBlend);
+    settleGrip(pm,dt,!!(sw || prep?.w>0.1),FACE_Y,targetFace,impactBlend,!!sw);
     pm.paddle.getWorldPosition(_hand); pm.paddle.getWorldQuaternion(_pq);
     _y.set(0, 1, 0).applyQuaternion(_pq);
     _v1.copy(_hand).addScaledVector(_y, 0.16); _v2.copy(_hand).addScaledVector(_y, 0.44);
@@ -1955,7 +1952,7 @@ export function createScene(canvas, opts = {}) {
     window.removeEventListener('orientationchange', settle);
     screen.orientation?.removeEventListener?.('change', settle);
     window.visualViewport?.removeEventListener('resize', resize);
-    for(const sky of skies)sky?.dispose();
+    for(const sky of Object.values(skies))sky?.dispose();
     for(const job of portraitCache.values())job.then(geo=>geo?.dispose());
     portraitCache.clear();
     arena.dispose();

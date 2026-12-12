@@ -60,6 +60,7 @@ test('scene loads the complete roster and blends poses into independent GPU pale
   });
   const draw = createDrawList(gpu);
   for (let start = 0; start < 14; start += 4) {
+    scene.setVenue([0,3,1,2][start/4]);
     const players = Array.from({ length: 4 }, (_, i) =>
       scene.makePlayer(i % 2, 'Player', i === 0, (i + start) % 14, i === 3),
     );
@@ -140,4 +141,43 @@ test('contact distance for 14 players on both ends of the court', async () => {
     assert.ok(Math.max(...distances) < 0.001, kind + ' ' + side + ' ' + Math.max(...distances));
   }
   scene.dispose();
+});
+
+import { Quaternion } from '../public/js/engine/core/index.js';
+
+test('continuous grip through preparation, impact and follow-through',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  const random=Math.random;
+  let seed=3725;
+  Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+  try{
+    for(const hz of [30,60,120])for(const [kind,h,side] of [['drive',1,1],['drive',1,-1],['volley',1.25,1],['smash',2.12,1],['serve',.85,1],['idle',1,1]]){
+      const dt=1/hz;
+      for(let id=0;id<14;id++){
+        const pm=scene.makePlayer(id%2,'',false,id),s=id%2?-1:1,over=kind==='smash';
+        const cp=[s*side*(over?.2:kind==='serve'?.32:.45),h,s*4.65];
+        const plan={kind,h,side,over,cp,w:1};
+        const grip=pm.paddle.quaternion.clone(),anchor=pm.paddle.position.clone();
+        let last=null,pos=null;
+        for(let f=-.75*hz;f<=1.05*hz;f++){
+          const t=f*dt;
+          scene.posePlayer(pm,{x:0,z:s*5,yaw:0,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:cp,
+            prep:f<0&&kind!=='idle'?{...plan,dt:-t,w:Math.min(1,(t+.75)*3)}:null,
+            swing:f>=0&&kind!=='idle'?{...plan,t,p:Math.min(t/(over?.62:.55),1)}:null},dt);
+          const q=pm.paddle.getWorldQuaternion(new Quaternion()),p=pm.paddle.localToWorld(new Vector3(0,.294,0));
+          assert.ok(Math.abs(grip.dot(pm.paddle.quaternion))>.99999 && anchor.distanceTo(pm.paddle.position)<1e-6);
+          if(last){
+            const a=2*Math.acos(Math.min(1,Math.abs(last.dot(q))))*180/Math.PI;
+            assert.ok(a<=19*dt*180/Math.PI+.001,kind+' '+id+' rotation '+a);
+            assert.ok(p.distanceTo(pos)<25*dt,kind+' '+id+' jumped at '+f);
+          }
+          if(f===0&&kind!=='idle')assert.ok(p.distanceTo(new Vector3(...cp))<.001);
+          last=q;pos=p;
+        }
+        scene.removePlayer(pm);
+      }
+    }
+  }finally{Math.random=random;scene.dispose()}
 });

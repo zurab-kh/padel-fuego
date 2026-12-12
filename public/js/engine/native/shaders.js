@@ -45,7 +45,11 @@ const lighting = `
   float q = cam.right.w;
   vec3 emission = obj.glow.rgb;
   if (obj.flags.w>0.5) { emission = emission * pixel.rgb; }
-  if(mode==6.0){
+  if(mode==10.0){
+    float skylight=1.0-smoothstep(-13.15,-12.75,world.x);
+    lit=base*mix(vec3(0.85,0.82,0.69),vec3(3.9,3.35,2.1),skylight);
+    lit=lit*(0.66+0.34*smoothstep(0.0,4.0,world.y));
+  } else if(mode==6.0){
     float dusk=smoothstep(15.0,23.0,world.y);
     vec3 zenith=mix(vec3(0.009,0.014,0.048),vec3(0.17,0.34,0.6),step(1.5,cam.arena.x));
     lit=mix(base,zenith,dusk);
@@ -91,6 +95,7 @@ const lighting = `
       }
     }
     vec3 sun = normalize(vec3(-5.4,17.0,-4.8));
+    if(cam.arena.x==3.0){sun=normalize(vec3(-1.0,0.5,-0.58));}
     float visibility = 1.0;
     if (obj.opts.x>0.5 && q>0.0) {
       vec4 clip = cam.light * vec4(world+n*0.014,1.0);
@@ -109,7 +114,42 @@ const lighting = `
       radiance=radiance*1.13+vec3(0.17,0.16,0.12);
     }
     vec3 gloss = vec3(0.0);
-    if (q>1.5) {
+    if(cam.arena.x==3.0){
+      // Project each west window onto the court, including the round head
+      // and the transoms. Same sun direction as the moving shadow map.
+      float run=world.x+13.2;
+      float elevation=world.y+run*0.50;
+      float bay=abs(fract((world.z-run*0.58)/4.4)-0.5)*4.4;
+      float arch=length(vec2(bay,max(0.0,elevation-9.02)));
+      float aperture=(1.0-smoothstep(1.59,1.87,arch))*smoothstep(1.95,2.12,elevation);
+      float bar=abs(fract(elevation/0.875+0.19)-0.5);
+      float mullion=abs(fract(bay/0.687)-0.5);
+      float grille=0.56+0.44*smoothstep(0.0,0.14,min(bar,mullion));
+      float sunlight=aperture*grille*visibility*max(0.0,dot(n,sun));
+      radiance=vec3(0.36,0.45,0.55)+vec3(2.85,2.02,1.1)*sunlight;
+      radiance=radiance+vec3(0.24,0.16,0.09)*max(0.0,-n.x);
+      if(mode==2.0){
+        base=mix(base*vec3(1.05,0.86,0.59),base,smoothstep(0.15,0.6,base.r));
+        emission=emission*0.36;
+        float perimeter=max(abs(world.x)*0.2,abs(world.z)*0.1);
+        radiance=radiance*(1.0-0.42*smoothstep(0.85,1.0,perimeter));
+        radiance=radiance*(1.0-0.22*(1.0-smoothstep(0.0,0.36,abs(world.z))));
+      }
+      if(mode==1.0 && world.y<0.0 && n.y>0.97){
+        // Honed limestone around the playing surface. Break the reflection
+        // at the grout joints and vary the stone tone from slab to slab.
+        vec2 tile=world.xz*vec2(0.82,1.22);
+        tile.x=tile.x+0.5*fract(floor(tile.y)*0.5)*2.0;
+        vec2 seam=abs(fract(tile)-vec2(0.5));
+        float cement=smoothstep(0.474,0.499,max(seam.x,seam.y));
+        float tinting=fract(sin(dot(floor(tile),vec2(64.5,26.8)))*362.8);
+        float wear=sin(21.3*world.x+sin(7.0*world.z))*sin(38.0*world.z)*0.036;
+        base=vec3(0.205,0.158,0.107)*(0.82+tinting*0.26+wear)*(1.0-0.42*cement);
+        metal=0.0;
+        rough=0.47+0.2*tinting+0.28*cement;
+      }
+      gloss=vec3(1.0,0.81,0.53)*sunlight*pow(max(0.0,dot(refl,sun)),24.0);
+    }else if (q>1.5) {
       for (int i=0;i<4;i++) {
         float sx = 1.0-2.0*float(i&1);
         float sz = 1.0-2.0*float(i>>1);
@@ -129,6 +169,19 @@ const lighting = `
     if(q>1.5 && (mode==3.0 || metal>0.15)) {
       vec3 horizon=panorama(refl,rough);
       env=env*0.52+horizon*horizon*(0.6+0.55*smoothstep(-0.2,0.22,refl.y));
+    }
+    if(cam.arena.x==3.0){
+      float reach=(13.2-world.x*sign(refl.x))/max(abs(refl.x),0.01);
+      float winY=world.y+reach*refl.y;
+      float winZ=abs(fract((world.z+reach*refl.z)/4.4)-0.5)*4.4;
+      float portal=1.0-smoothstep(1.58,1.92,length(vec2(winZ,max(0.0,winY-9.02))));
+      portal=portal*smoothstep(1.94,2.2,winY)*(1.0-smoothstep(20.0,22.0,abs(world.z+reach*refl.z)));
+      env=vec3(0.08,0.062,0.041)+portal*vec3(1.45,1.13,0.63);
+      if(mode==3.0){
+        float lattice=abs(fract(winY/0.875+0.19)-0.5);
+        env=env*(0.6+0.4*smoothstep(0.01,0.09,lattice));
+      }
+      led=vec3(0.73,0.58,0.35);
     }
     vec3 f0 = mix(vec3(0.035),base,metal);
     lit = base*radiance*(1.0-0.7*metal) + env*(f0+vec3(fres*0.36))*(1.0-rough*0.79) + gloss*(f0+vec3(0.23));
@@ -183,6 +236,19 @@ const lighting = `
   }
   float dist = length(world-cam.eye.xyz);
   float fog = smoothstep(14.0,42.0,dist)*obj.opts.y*0.19;
+  if(cam.arena.x==3.0 && mode>0.0){
+    // Scattered light along the camera ray, bounded by the visible surface.
+    float air=0.0;
+    for(int k=0;k<5;k++){
+      vec3 sampleAt=world+eye*dist*((float(k)+0.5)*0.2);
+      float shaft=abs(fract((sampleAt.z-(sampleAt.x+13.2)*0.58)/4.4)-0.5);
+      float fromSill=sampleAt.y+(sampleAt.x+13.2)*0.5;
+      air=air+(1.0-smoothstep(0.25,0.46,shaft))*(1.0-smoothstep(8.7,10.6,fromSill));
+    }
+    float veil=min(0.17,dist*0.0035)*(0.4+air*0.12);
+    lit=mix(lit,vec3(0.67,0.47,0.26),veil);
+    fog=fog*0.5;
+  }
   return vec4(mix(lit,vec3(0.022,0.038,0.088),fog)+emission,opacity);
 `;
 

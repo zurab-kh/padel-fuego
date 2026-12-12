@@ -652,10 +652,7 @@ html.pf-carry #upd.hidden{display:flex}
     </nav>
   </div>
 
-  <div id="studio">
-    <div id="catalog" hidden><button aria-label="Предыдущая модель" id="prevModel">‹</button><strong id="modelName"></strong><button aria-label="Следующая модель" id="nextModel">›</button></div>
-    <div id="views"><button data-look="0" aria-pressed="true">Арт</button><button data-look="1">Игрок 3D</button><button data-look="2">Ракетка 3D</button></div>
-  </div>
+
   <div class="tour-venue"><div class="venuePicker"><button data-step="-1" aria-label="Предыдущий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="venueInfo" data-step="1"><small>Корт</small><strong data-venue></strong></button><button data-step="1" aria-label="Следующий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
 </section>
 <section class="screen hidden" id="setup">
@@ -679,9 +676,16 @@ html.pf-carry #upd.hidden{display:flex}
 <button class="hidden replay-skip" id="skipReplay">К результатам →</button>
 <!-- HOW TO -->
 <!-- RACKETS -->
+<section id="preview" class="screen hidden" aria-label="Примерка"><button class="iconbtn glass" id="previewBack" aria-label="В раздевалку">←</button>
+  <div id="studio">
+    <div id="catalog" hidden><button aria-label="Предыдущая модель" id="prevModel">‹</button><strong id="modelName"></strong><button aria-label="Следующая модель" id="nextModel">›</button></div>
+    <div id="views"><button data-look="1">Игрок 3D</button><button data-look="2">Ракетка 3D</button></div>
+  </div>
+</section>
 <section class="screen hidden" id="locker" style="background:radial-gradient(120% 60% at 50% 0%,#1b1440,var(--bg) 70%)">
   <div class="screen-inner locker">
     <div class="head"><button class="iconbtn glass" id="lockerBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">РАЗДЕВАЛКА</div></div>
+    <button id="previewOpen" class="btn btn-primary"><span>Примерка 3D</span></button>
     <button id="hatSwitch" class="btn btn-secondary" aria-pressed="false"><span>Кепка Fuego</span></button>
     <h2 class="lk-h">Герой</h2>
     <div class="hero-grid" id="heroGrid" role="radiogroup" aria-label="Герой"></div>

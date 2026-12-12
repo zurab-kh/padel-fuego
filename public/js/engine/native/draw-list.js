@@ -85,7 +85,7 @@ export function createDrawList(api) {
   const view = new Float32Array(64), draws=new Float32Array(MAX_DRAWS*64);
   const bones=new Float32Array(MAX_SKINS*BONES*16);
   const frustum=new Float32Array(24);
-  sunMatrix(view,16,-5.4,17,-4.8);
+  let indoor=null;
   const items=[], cache=new WeakMap();
   let camera, palettes;
   const mirrors=[];
@@ -181,6 +181,12 @@ export function createDrawList(api) {
   }
   function collect(scene,cam,quality,time) {
     camera=cam;
+    const hall=scene.userData.venue===3;
+    if(indoor!==hall){
+      indoor=hall;
+      if(hall)sunMatrix(view,16,-16,8,-9.28);
+      else sunMatrix(view,16,-5.4,17,-4.8);
+    }
     scene.updateMatrixWorld(); camera.updateMatrixWorld();
     product(view,0,camera.projectionMatrix.elements,camera.matrixWorldInverse.elements);
     clippingPlanes(frustum,view);
