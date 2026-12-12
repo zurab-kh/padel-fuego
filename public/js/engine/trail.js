@@ -1,26 +1,26 @@
-import * as THREE from 'three';
+import * as F from './core/index.js';
 
 export function createTrail(scene, camera) {
   // FUEGO flame: two camera-facing tapered ribbons following the ball (a wide flame and a hot core), colour-graded
   // white-hot → amber → ember red → gone, gently flickering. Restrained intensity: only the core touches the bloom.
   const FR = 26;
   function makeRibbon(n) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 2 * 4), 4));
+    const g = new F.BufferGeometry();
+    g.setAttribute('position', new F.BufferAttribute(new Float32Array(n * 2 * 3), 3));
+    g.setAttribute('color', new F.BufferAttribute(new Float32Array(n * 2 * 4), 4));
     const idx = []; for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false, fog: false }));
+    const m = new F.Mesh(g, new F.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: F.AdditiveBlending, side: F.DoubleSide, toneMapped: false, fog: false }));
     m.material.forceSinglePass = true;
     m.frustumCulled = false; m.visible = false; scene.add(m);
     return m;
   }
   const flameOuter = makeRibbon(FR), flameCore = makeRibbon(FR), streakRib = makeRibbon(FR);
-  streakRib.material.blending = THREE.NormalBlending;
-  flameOuter.material.blending = THREE.NormalBlending;   // keeps its colour on the bright turf; only the core glows
+  streakRib.material.blending = F.NormalBlending;
+  flameOuter.material.blending = F.NormalBlending;   // keeps its colour on the bright turf; only the core glows
   const history = Array.from({length: 64}, () => new Float64Array(4));
   let count = 0;
-  const _fa = new THREE.Vector3(), _fb = new THREE.Vector3(), _fs = new THREE.Vector3(), _fc = new THREE.Vector3();
+  const _fa = new F.Vector3(), _fb = new F.Vector3(), _fs = new F.Vector3(), _fc = new F.Vector3();
   // colour ramp along the flame (u: 0 at the ball → 1 at the tail): [r,g,b,alpha]
   const rampOuter = [[1.0, 0.8, 0.38, 0.88], [1.0, 0.46, 0.08, 0.72], [0.86, 0.3, 0.05, 0.34], [0.5, 0.16, 0.03, 0.0]];
   const rampCore = [[1.6, 1.45, 1.15, 0.9], [1.3, 0.85, 0.35, 0.55], [0.9, 0.35, 0.1, 0.0], [0.9, 0.35, 0.1, 0.0]];

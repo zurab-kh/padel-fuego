@@ -1,12 +1,12 @@
-import * as THREE from 'three';
+import * as F from './core/index.js';
 
 export function canvasTex(w, h, draw, opts = {}) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   draw(cv.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  if (opts.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  const t = new F.CanvasTexture(cv);
+  t.colorSpace = F.SRGBColorSpace;
+  if (opts.repeat) t.wrapS = t.wrapT = F.RepeatWrapping;
   t.anisotropy = 8;
   return t;
 }

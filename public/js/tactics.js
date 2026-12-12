@@ -74,6 +74,21 @@ export function chooseShot(ctx) {
     if (c.kind === 'por3') score += 0.6;
     // depth: a ball deep in the court keeps the opponents back
     if (c.kind === 'drive' || c.kind === 'slice' || c.kind === 'volley') score += clamp((Math.abs(lz) - 6) / 3, 0, 0.3);
+    // Prefer a cross-court change behind a defender committed to one side.
+    // Defenders at the net can still cut off a slow change of direction.
+    const style=ctx.style;
+    if(style){
+      const soft=c.kind==='drop'||c.kind==='slice'||c.kind==='chiquita'||c.kind==='bandeja';
+      const finish=c.kind==='smash'||c.kind==='volley'||c.kind==='vibora';
+      score+=style.touch*(soft?.16:power>.8?-.085:0);
+      if(finish)score+=style.pressure*.13;
+      if(c.kind==='lob' && oppAtNet.length)score+=style.patience*.21;
+      if(c.kind==='drive' && Math.abs(lz)>7.8)score+=style.patience*.08;
+      if(skill>0 && !soft && c.kind!=='lob'){
+        const wrongFoot=ctx.opps.some(o=>Math.abs(o.x-lx)<2.5 && (o.vx||0)*(lx-o.x)<-1.6);
+        if(wrongFoot)score+=.065*skill;
+      }
+    }
     const r = RISK[c.kind] || [0.03, 0.1];
     score -= (r[0] + r[1] * power * power) * 3 * appetite;
     scored.push({ c: { ...c, power }, score });

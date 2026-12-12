@@ -31,7 +31,7 @@ export function webGL(canvas) {
   }
   const main=program(glScene.vs,glScene.fs);
   const loc=(p,name)=>gl.getUniformLocation(p,name);
-  gl.uniform1i(loc(main,'albedo'),0);gl.uniform1i(loc(main,'fibers'),1);gl.uniform1i(loc(main,'depthMap'),2);gl.uniform1i(loc(main,'skyline'),3);
+  gl.uniform1i(loc(main,'albedo'),0);gl.uniform1i(loc(main,'fibers'),1);gl.uniform1i(loc(main,'depthMap'),2);gl.uniform1i(loc(main,'skyline'),3);gl.uniform1i(loc(main,'detailMap'),4);
   const depth=program(glScene.vs,glScene.depth);
   gl.uniform1i(loc(depth,'shadowPass'),1);
   const post=program(glScene.screen,glScene.post);
@@ -73,7 +73,7 @@ export function webGL(canvas) {
       gl.bindBuffer(UBO,itemData);gl.bufferSubData(UBO,0,draws,0,n*64);
       gl.bindBuffer(UBO,boneData);gl.bufferSubData(UBO,0,bones,0,count*BONES*16);
     },
-    image(t) {
+    image(t,detail) {
       const tex=newTexture(t?.wrapS===1000,true);
       if(t) {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,t.flipY);
@@ -81,7 +81,7 @@ export function webGL(canvas) {
       } else gl.texImage2D(TEX,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
       if(aniso)gl.texParameterf(TEX,aniso.TEXTURE_MAX_ANISOTROPY_EXT,4);
       gl.generateMipmap(TEX);
-      return {tex};
+      return {tex,detail:detail?.tex};
     },
     freeImage:t=>gl.deleteTexture(t.tex)
   });
@@ -136,14 +136,14 @@ export function webGL(canvas) {
     } else {
       gl.bindFramebuffer(FB,t.mainFB);gl.viewport(0,0,t.w,t.h);
       gl.clearColor(0.002,0.004,0.013,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-      bind(1,t.grass);bind(2,t.shadow);
+      bind(4,t.grass);bind(1,t.grass);bind(2,t.shadow);
     }
     for(const p of items) {
       if(cast && (p.mirror || !p.o.castShadow))continue;
       gl.bindBufferRange(UBO,1,itemData,p.slot*256,256);
       gl.bindBufferRange(UBO,2,boneData,p.skin*BONES*64,BONES*64);
       if(!cast) {
-        bind(0,p.texture.tex);
+        bind(0,p.texture.tex);if(p.texture.detail)bind(4,p.texture.detail);
         if(p.cull){gl.enable(gl.CULL_FACE);gl.cullFace(p.cull===1?gl.BACK:gl.FRONT);}
         else gl.disable(gl.CULL_FACE);
         if(p.depth)gl.enable(gl.DEPTH_TEST);else gl.disable(gl.DEPTH_TEST);

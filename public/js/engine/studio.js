@@ -19,6 +19,7 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     model=scene.makePlayer(1,'',false,prog.hero,prog.cap);
     if(model.label)model.label.visible=false;
     if(v===1 && model.stance){
+      scene.enhancePortrait(model,prog.hero);
       // A soft contact patch at each sole uses the existing shadow texture.
       model.shadow.visible=false;
       for(const leg of model.stance.legs){

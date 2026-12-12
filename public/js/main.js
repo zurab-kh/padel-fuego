@@ -7,6 +7,7 @@ import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import {driveVelocity,variantStyle,inReach,coverLane} from './engine/stride.js';
 import { chooseShot } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { openScene } from './scene.js';
@@ -148,7 +149,7 @@ function racketOfSlot(i) {
 function heroOfSlot(i) {
   if (i === mySlot) return prog.hero;
   const s = G && G.slots[i];
-  if (s && (s.k === 'human' || G.stage != null) && heroOk(s.h)) return s.h;
+  if (s && (s.k === 'human' || G.stage != null || Net.arena) && heroOk(s.h)) return s.h;
   const used = new Set();
   for (let k = 0; k < nSlots(); k++) {
     if (k === mySlot) used.add(prog.hero);
@@ -535,6 +536,10 @@ function basePos(s) {
     }
   }
   const bx = live ? clamp(ballPos(hostNow())[0], -4.5, 4.5) : 0;
+  if(duo && live && G.slots[s].k==='bot'){
+    const [x,z]=coverLane(laneOf(s)*rs,bx,depth,players[s].mesh?.style||variantStyle(s));
+    return [x,ts*z];
+  }
   const x = duo ? laneOf(s) * rs * 2.2 + bx * 0.32 : bx * 0.45;
   return [x, ts * depth];
 }
@@ -616,8 +621,7 @@ function moveToward(p, tx, tz, speed, dt, accel = 12) {
   const dx = wx0 - p.x, dz = wz0 - p.z, d = Math.hypot(dx, dz);
   let wx = 0, wz = 0;
   if (d > 0.05) { const sp = fin ? Math.min(speed, d * 6) : speed; wx = (dx / d) * sp; wz = (dz / d) * sp; }
-  const k = damp(accel, dt);
-  p.vx += (wx - p.vx) * k; p.vz += (wz - p.vz) * k;
+  driveVelocity(p,wx,wz,dt,accel);
 }
 // between points everyone walks back to their serve spot; someone far away (out through the opening) jogs, so
 // nobody has to be snapped into place when the next rally starts
@@ -662,6 +666,7 @@ function contactInfo(s, now) {
   if (traj.shot.sv && s !== serveReceiver()) return null;
   const b = posAt(traj, now, tmpB);
   const p = players[s], ts = teamSign(t), rs = rightSign(t), fwd = -ts;
+  if(!inReach(p,b))return null;
   const overhead = b[1] > 1.75;
   const iy = overhead ? clamp(b[1], 2.0, 2.6) : 1.0;
   let best = 1e9, side = 1;
@@ -755,7 +760,7 @@ function botThink(s, dt, now) {
 function botChoice(s, ball, bounces, overhead, glass) {
   const t = slotTeam(s), d = DIFF[G.diff];
   const opps = teamSlots(1 - t).map((o) => players[o]);
-  return chooseShot({ ball, team: t, bounces, overhead, glass, opps, skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+  return chooseShot({ ball, team: t, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
 }
 // a bot decides its shot as it sets up (~0.6 s before contact), like a player does: the take-back then already
 // belongs to that stroke (a cortado high, a lob low and open, a bandeja side-on) instead of changing at contact
@@ -801,8 +806,7 @@ function updateMe(dt, now) {
   else if (mag > 0.08) {
     const m = Math.min(1, mag);
     const wx = (jx / mag) * m * rs * 5.6, wz = (jy / mag) * m * ts * 5.6;
-    const k = damp(14, dt);
-    p.vx += (wx - p.vx) * k; p.vz += (wz - p.vz) * k;
+    driveVelocity(p,wx,wz,dt);
   } else if (G.phase === 'point' && now - G.phaseAt > walkBackFrom(p)) {
     walkBack(p, mySlot, now, dt);
   } else {
@@ -810,7 +814,7 @@ function updateMe(dt, now) {
     // the ball arrives within 0.6 s, the player takes that last small step; otherwise they stand still.
     const ic = G.phase === 'rally' && ballComing(t, now) && designated(t, now) === mySlot ? getIC(mySlot, now, 3, 0.02) : null;
     if (ic && ic.t - now < 0.6 && Math.hypot(ic.x - p.x, ic.z - p.z) < 0.3) moveToward(p, ic.x, ic.z, 1.6, dt);
-    else { const k = damp(10, dt); p.vx -= p.vx * k; p.vz -= p.vz * k; }
+    else driveVelocity(p,0,0,dt,13);
   }
   const ox = p.x, oz = p.z;
   p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t, ox, oz);

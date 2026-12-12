@@ -20,11 +20,26 @@ const lighting = `
     }
   }
   float opacity = pixel.a * tint.a * obj.color.a;
-  if (opacity < obj.glow.a) { discard; }
+
   vec3 eye = normalize(cam.eye.xyz - world);
   vec3 n = normalize(norm);
   if (dot(n,eye)<0.0) { n = -n; }
   float mode = obj.flags.y;
+  // Build a tangent frame from the actual deformed surface, including UV seams.
+  if(mode==7.0 && cam.right.w>0.0){
+    vec3 dp1=dFdx(world);
+    vec3 dp2=dFdy(world);
+    vec2 st1=dFdx(uv);
+    vec2 st2=dFdy(uv);
+    vec3 u=cross(dp2,n);
+    vec3 v=cross(n,dp1);
+    vec3 tanU=u*st1.x+v*st2.x;
+    vec3 tanV=u*st1.y+v*st2.y;
+    float inv=1.0/sqrt(max(0.00000000000001,max(dot(tanU,tanU),dot(tanV,tanV))));
+    vec3 bump=relief(uv)*2.0-vec3(1.0);
+    n=normalize(n+(tanU*bump.x+tanV*bump.y)*inv*0.68);
+  }
+  if(opacity<obj.glow.a){discard;}
   vec3 lit = base;
   float q = cam.right.w;
   vec3 emission = obj.glow.rgb;
@@ -41,6 +56,16 @@ const lighting = `
     float haze = 0.9+0.10*sin(dot(world,vec3(3.0,1.7,-2.4))+cam.eye.w*0.53);
     float path=1.0-0.45*abs(dot(eye,normalize(vec3(0.45,0.87,0.21))));
     haze=haze*path*(1.0+0.18*sin(world.y*3.2+cam.eye.w*0.5));
+    // Integrate density along the chord through the floodlight cone.
+    float depth=clamp(2.0*edge/(0.45+2.6*uv.y),0.0,2.1);
+    float density=0.0;
+    for(int j=0;j<4;j++){
+      vec3 p=world-eye*depth*(float(j)+0.5)*0.25;
+      float dust=sin(dot(p,vec3(3.1,-2.2,0.82))+cam.eye.w*0.65);
+      density=density+0.22+0.032*dust+0.012*sin(p.z*14.0+p.y*8.0+cam.eye.w);
+    }
+    haze=haze*(1.0-exp(-density*depth*2.7));
+    lit=base*mix(vec3(0.85,0.91,1.0),vec3(1.8),smoothstep(0.58,1.0,uv.y));
     opacity = haze*smoothstep(0.0,0.87,uv.y)*(1.0-smoothstep(0.97,1.0,uv.y))*edge*edge*0.23;
   } else if (mode > 0.0) {
     float rough = clamp(obj.surface.x,0.08,1.0);
@@ -108,8 +133,26 @@ const lighting = `
     lit = base*radiance*(1.0-0.7*metal) + env*(f0+vec3(fres*0.36))*(1.0-rough*0.79) + gloss*(f0+vec3(0.23));
     if (mode == 3.0) {
       float rim = smoothstep(0.45,0.5,abs(uv.x-0.5));
+      // Reflect the high strips above the spectator stands at grazing angles.
+      float strip=1.0-smoothstep(0.002,0.018,abs(refl.y-0.18));
+      float grill=0.68+0.32*cos(refl.x*62.0+refl.z*32.0);
+      env=env+led*strip*grill*0.46;
       lit = env*(0.76+fres*0.46) + gloss + vec3(0.05,0.22,0.30)*rim;
       opacity = 0.058+0.30*fres+0.06*rim+0.11*min(1.0,length(gloss));
+    }
+    if((mode==7.0 || mode==8.0) && q>0.0){
+      float luminance=dot(base,vec3(0.21,0.72,0.07));
+      float dark=1.0-smoothstep(0.018,0.095,luminance);
+      float warm=smoothstep(0.022,0.18,base.r-base.b)*smoothstep(0.012,0.07,base.g-base.b);
+      float wrap=max(0.0,dot(n,-sun)*0.55+0.45);
+      vec3 rimLight=mix(vec3(1.0,0.56,0.26),vec3(0.24,0.68,1.0),smoothstep(-0.45,0.45,n.x));
+      lit=lit+vec3(0.21,0.068,0.028)*warm*wrap+rimLight*fres*(0.18+0.17*dark);
+      if(mode==7.0){
+        float fabric=tint.b;
+        float thread=sin(uv.x*1420.0)*sin(uv.y*1260.0);
+        float nearFade=1.0-smoothstep(2.0,4.0,length(world-cam.eye.xyz));
+        lit=lit*(1.0+fabric*nearFade*thread*0.048)+fabric*rimLight*fres*0.13;
+      }
     }
     if (obj.flags.x>0.5) {
       lit = lit + vec3(0.16,0.24,0.35)*fres + base*0.19;
@@ -125,7 +168,9 @@ const lighting = `
     if(t<0.0 || t>1.0 || hit.y<0.0 || hit.y>3.0){discard;}
     if(abs(plane)>8.0) {if(abs(hit.x)>5.0){discard;}}
     else {if(abs(hit.z)<6.0 || abs(hit.z)>10.0){discard;}}
-    opacity=0.17*(1.0-smoothstep(2.55,3.0,hit.y));
+    float glancing=1.0-abs(eye.z);
+    if(abs(plane)<8.0){glancing=1.0-abs(eye.x);}
+    opacity=(0.105+0.22*glancing*glancing)*(1.0-smoothstep(2.55,3.0,hit.y));
     lit=lit*vec3(0.7,0.84,0.94);
   }
   float dist = length(world-cam.eye.xyz);
@@ -151,6 +196,13 @@ const vertex = `
     if (abs(obj.surface.w)>8.0) {wp.z=2.0*obj.surface.w-wp.z;}
     else {wp.x=2.0*obj.surface.w-wp.x;}
   }
+  if(obj.flags.y==9.0){
+    float loose=(1.0-tex.y)*(1.0-tex.y);
+    float phase=cam.eye.w*2.35+wp.x*1.72+tex.y*6.4;
+    wp.z=wp.z+loose*(0.32*sin(phase)+0.085*sin(phase*2.4));
+    wp.x=wp.x+loose*0.13*sin(phase*0.6);
+    localN.x=localN.x-0.42*loose*cos(phase);
+  }
   if (obj.flags.y==5.0) {
     float wave = sin(wp.x*3.1+wp.z*1.7+cam.eye.w*5.2);
     float cheer = cam.arena.y*(0.6+0.4*wave);
@@ -164,7 +216,7 @@ const vertex = `
   }
   vec4 worldN = obj.inverseT*inst*localN;
   vec4 paint = instanceColor*mix(vec4(1.0),color,obj.opts.w);
-  if(obj.flags.x>0.5 && obj.opts.w<0.5){paint=vec4(color.z,color.w,1.0,1.0);}
+  if(obj.flags.x>0.5 && obj.opts.w<0.5){paint=vec4(color.z,color.w,color.x,1.0);}
   vec2 coords = tex*obj.uv.xy+obj.uv.zw;
 `;
 
@@ -224,7 +276,8 @@ void main(){`+vertex+`
 in vec3 world,norm;
 in vec4 tint;
 in vec2 uv;
-uniform sampler2D albedo, fibers, skyline;
+uniform sampler2D albedo, fibers, skyline, detailMap;
+vec3 relief(vec2 st){return texture(detailMap,st).rgb;}
 vec3 panorama(vec3 d,float r){return textureLod(skyline,vec2(0.5+atan(d.x,-d.z)*0.63662,clamp(d.y*1.95+0.29,0.06,0.94)),1.0+r*4.0).rgb;}
 uniform highp sampler2DShadow depthMap;
 out vec4 frag;
@@ -255,7 +308,7 @@ void main(){frag=extract ? highpass() : composite();}`
 };
 
 function wg(body) {
-  return body.replace(/\b(vec[234]|mat4|float|int) (\w+)\s*=/g,'var $2: $1 =')
+  return body.replaceAll('dFdx(', 'dpdx(').replaceAll('dFdy(', 'dpdy(').replace(/\b(vec[234]|mat4|float|int) (\w+)\s*=/g,'var $2: $1 =')
     .replace(/\bvec([234])\b/g,'vec$1f').replace(/\bmat4\b/g,'mat4x4f')
     .replace(/\bfloat\b/g,'f32').replace(/\bint\b/g,'i32')
     .replace('i>>1','i>>1u');
@@ -270,6 +323,8 @@ struct Rig { pose:array<mat4x4f,32> }
 @group(1) @binding(1) var<uniform> rig:Rig;
 @group(2) @binding(0) var albedo:texture_2d<f32>;
 @group(2) @binding(1) var texSampler:sampler;
+@group(2) @binding(2) var detailMap:texture_2d<f32>;
+fn relief(st:vec2f)->vec3f{return textureSample(detailMap,texSampler,st).rgb;}
 @group(0) @binding(1) var depthMap:texture_depth_2d;
 @group(0) @binding(2) var depthSampler:sampler_comparison;
 @group(0) @binding(3) var fibers:texture_2d<f32>;

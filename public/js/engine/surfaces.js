@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as F from './core/index.js';
 import { C } from '../physics.js';
 import { canvasTex, seededRandom } from './textures.js';
 
@@ -43,11 +43,11 @@ export function addTurf(court) {
       imR.data[o] = imR.data[o + 1] = imR.data[o + 2] = r; imR.data[o + 3] = 255;
     }
     g.putImageData(im, 0, 0); gR.putImageData(imR, 0, 0);
-    const tn = new THREE.CanvasTexture(cv), tr = new THREE.CanvasTexture(cvR);
-    for (const t of [tn, tr]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(14, 28); t.anisotropy = 8; }
+    const tn = new F.CanvasTexture(cv), tr = new F.CanvasTexture(cvR);
+    for (const t of [tn, tr]) { t.wrapS = t.wrapT = F.RepeatWrapping; t.repeat.set(14, 28); t.anisotropy = 8; }
     return { tn, tr };
   })();
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 20), new THREE.MeshStandardMaterial({ map: floorTex, normalMap: turfN.tn, normalScale: new THREE.Vector2(0.42, 0.42), roughnessMap: turfN.tr, roughness: 0.91, metalness: 0, envMapIntensity: 0.48 }));
+  const floor = new F.Mesh(new F.PlaneGeometry(10, 20), new F.MeshStandardMaterial({ map: floorTex, normalMap: turfN.tn, normalScale: new F.Vector2(0.42, 0.42), roughnessMap: turfN.tr, roughness: 0.91, metalness: 0, envMapIntensity: 0.48 }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; court.add(floor);
   // Paint is the only part of the linear albedo with a bright red channel.
   // Read the existing texture sample so line radiance follows filtering and wear.
@@ -78,8 +78,8 @@ export function addTurf(court) {
       g.stroke();
     }
   });
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(23.4, 29.6),
-    new THREE.MeshStandardMaterial({ map: apronMap, roughness: 0.64, metalness: 0.16, envMapIntensity: 0.38 }));
+  const apron = new F.Mesh(new F.PlaneGeometry(23.4, 29.6),
+    new F.MeshStandardMaterial({ map: apronMap, roughness: 0.64, metalness: 0.16, envMapIntensity: 0.38 }));
   apron.rotation.x = -Math.PI / 2;
   apron.position.y = -0.012;
   apron.receiveShadow = true;
@@ -98,9 +98,9 @@ export function addTurf(court) {
 export function courtGlass() {
   // A single pane is enough. Grazing angles catch the arena lights while a
   // straight-on view through the back wall stays clear for reading play.
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new F.MeshStandardMaterial({
     color: 0x67b4c6, roughness: 0.14, metalness: 0.22, transparent: true,
-    opacity: 0.068, envMapIntensity: 1.5, side: THREE.DoubleSide, depthWrite: false
+    opacity: 0.068, envMapIntensity: 1.5, side: F.DoubleSide, depthWrite: false
   });
   mat.userData.fuego = 3;
   mat.forceSinglePass = true;

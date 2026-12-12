@@ -1,4 +1,4 @@
-# Padel Fuego 3.0.1 · Pro Tour
+# Padel Fuego 3.1.0 · Pro Tour
 
 Для Windows-архива см. [START-RU.txt](START-RU.txt). [Устройство движка и тесты](ENGINE.md).
 
@@ -9,7 +9,8 @@
 - Команда npm test проверяет игру и сервер. Для локальной проверки 16 комнат выполните npm run load.
 
 - `server.js` — Node.js: отдаёт игру из `public/` и держит WebSocket-комнаты (`/ws`) для мультиплеера.
-- `public/` — игра на Fuego Engine, локальные модули геометрии, игроки и звуки.
+- `public/` — игра на Fuego Engine. Ядро сцены и анимации расположено в `js/engine/core`, драйверы WebGPU и WebGL2 в `js/engine/native`.
+- В версии 3.1 просмотр 3D использует дополнительные портреты TripoSR. Матчи используют облегчённые модели. Подробнее в ENGINE.md.
 - `render.yaml` — развёртывание на Render.com.
 
 ## Запуск локально

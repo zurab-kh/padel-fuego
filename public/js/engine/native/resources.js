@@ -33,7 +33,7 @@ export function resources(driver) {
     if (!t?.image) t=null;
     const cached=images.get(t);
     if (cached) return cached;
-    return track(images,t,driver.image(t),driver.freeImage);
+    return track(images,t,driver.image(t,t?.detail?texture(t.detail):null),driver.freeImage);
   }
   function dispose() {
     for(const entry of geo.values()) entry.drop();

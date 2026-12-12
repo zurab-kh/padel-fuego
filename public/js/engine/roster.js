@@ -1,4 +1,4 @@
-import { Vector3, Quaternion, MeshStandardMaterial } from 'three';
+import { Vector3, Quaternion, MeshStandardMaterial } from './core/index.js';
 
 // Mixamo body, head height and forward offset in bind-pose metres.
 // All variants share the original rest pose, clip retargeting and reach.
@@ -55,7 +55,8 @@ export function dress(model,head,hero,face,cap) {
     part.quaternion.copy(orient);
     part.position.set(0,-0.052,hero.forward).applyQuaternion(orient);
     part.scale.setScalar(hero.height);
-    head.add(part);
+    part.material.userData.fuego=8;
+    head.add(part);model.userData.portrait=part;
   }
   if(cap) {
     const hat=cap.clone();

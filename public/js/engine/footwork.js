@@ -1,5 +1,5 @@
 import {solveLimb} from './limb.js';
-import {Float32BufferAttribute,Matrix4,Quaternion,Vector3} from '../vendor/geometry.js';
+import {Float32BufferAttribute,Matrix4,Quaternion,Vector3} from './core/index.js';
 import {pinFoot} from './stride.js';
 
 const up=new Vector3(0,1,0);
@@ -110,9 +110,15 @@ export function plantLegs(pm,st,dt,yaw,jump){
   s.saved=true;
   heading.setFromAxisAngle(up,yaw);
   const preview=!!st.preview;
-  const halfWidth=preview?0.192:0.235;
+  // Absorb a change of direction through the outside leg. Filter load
+  // separately so short corrections from online snapshots cannot snap a knee.
+  const forward=Math.sin(yaw),side=Math.cos(yaw);
+  const impulse=preview?0:((pm.ax||0)*side-(pm.az||0)*forward);
+  const load=Math.max(-1,Math.min(1,-impulse/14))*(1-smooth(jump/.025));
+  s.load=(s.load||0)+(load-(s.load||0))*(1-Math.exp(-dt*15));
+  const halfWidth=preview?0.192:0.235+Math.abs(s.load)*0.022;
   const bend=preview?0.034:0.055;
-  const sway=preview?Math.sin(st.previewTime*1.6)*0.012:0;
+  const sway=preview?Math.sin(st.previewTime*1.6)*0.012:s.load*0.038;
   const contact=jump<0.015 && sp>0.4 && sp<5.7 && Math.abs(st.mood||0)<0.05;
   let lift=0;
   for(const l of s.legs){
@@ -139,7 +145,7 @@ export function plantLegs(pm,st,dt,yaw,jump){
   hip.x+=(st.x+goal.x-hip.x)*stand;
   hip.z+=(st.z+goal.z-hip.z)*stand;
   // Extend out of the ready crouch at takeoff and flex again on landing.
-  const crouch=pm.crouch*(1-smooth(jump/0.115));
+  const crouch=(pm.crouch+Math.abs(s.load)*.028)*(1-smooth(jump/0.115));
   hip.y-=crouch;
   // Retain a little flexion in both knees even on the shorter rigs.
   let correction=Infinity;
@@ -150,7 +156,7 @@ export function plantLegs(pm,st,dt,yaw,jump){
   hip.y+=correction*stand;
   hips.position.copy(hips.parent.worldToLocal(hip));hips.updateMatrixWorld(true);
   for(const l of s.legs){
-    pole.set(l.sign*0.29,0,1).applyQuaternion(heading);
+    pole.set(l.sign*0.29+s.load*.09,0,1).applyQuaternion(heading);
     const weight=Math.max(stand, l.anchor.locked?1:0, smooth(crouch/0.04));
     solveLimb(l.upper,l.lower,l.foot,l.goal,pole,weight);
     // Preserve the ankle's world orientation across knee IK. A planted

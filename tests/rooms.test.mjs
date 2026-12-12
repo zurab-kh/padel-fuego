@@ -46,7 +46,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
   await t.test('manifest contains both native backends and all tour assets',async()=>{
     assert.equal(await (await fetch(url+'/healthz')).text(),'ok');
     const m=await (await fetch(url+'/asset-manifest.json')).json();
-    for(const f of ['js/engine/native/webgl.js','js/engine/native/webgpu.js','js/vendor/geometry.js',
+    for(const f of ['js/engine/native/webgl.js','js/engine/native/webgpu.js','js/engine/core/index.js','js/engine/core/glb.js','js/engine/core/motion.js','js/vendor/meshopt.js','assets/models/studio/head0.glb',
       'tour.css','assets/models/head0.glb','assets/models/head1.glb','assets/models/head2.glb','assets/models/cap.glb',
       ...['miami','barcelona','dubai','cover'].map(n=>'assets/tour/'+n+'.webp')]){
       const asset=m.files['/'+f];
@@ -72,7 +72,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'3.0.1');
+    assert.equal(release.label,'3.1.0');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);

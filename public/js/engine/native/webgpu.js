@@ -39,7 +39,7 @@ export async function webGPU(canvas, fail) {
   const sceneLayout=layout(uniform(0,V|F),tex(1,'depth'),sampler(2,'comparison'),tex(3),sampler(4),tex(5));
   const depthLayout=layout(uniform(0,V));
   const drawLayout=layout(uniform(0,V|F,true),uniform(1,V,true));
-  const materialLayout=layout(tex(0),sampler(1));
+  const materialLayout=layout(tex(0),sampler(1),tex(2));
   const lensLayout=layout(tex(0),tex(1),sampler(2));
   const pipeLayout=(...bindGroupLayouts)=>device.createPipelineLayout({bindGroupLayouts});
   const depthPipe=pipeLayout(depthLayout,drawLayout), scenePipe=pipeLayout(sceneLayout,drawLayout,materialLayout);
@@ -74,7 +74,7 @@ export async function webGPU(canvas, fail) {
       device.queue.writeBuffer(objects,0,draws,0,n*64);
       device.queue.writeBuffer(rigs,0,bones,0,count*BONES*16);
     },
-    image(t) {
+    image(t,detail) {
       const img=t?.image,w=img?.width || 1,h=img?.height || 1;
       const levels=1+Math.floor(Math.log2(Math.max(w,h)));
       const texture=device.createTexture({size:[w,h],mipLevelCount:levels,format:'rgba8unorm',
@@ -92,7 +92,7 @@ export async function webGPU(canvas, fail) {
         device.queue.submit([enc.finish()]);
       } else device.queue.writeTexture({texture},new Uint8Array([255,255,255,255]),{bytesPerRow:4},[1,1]);
       const view=texture.createView();
-      const group=binding(materialLayout,[view,filter(t?.wrapS===1000)]);
+      const group=binding(materialLayout,[view,filter(t?.wrapS===1000),detail?.view??view]);
       return {texture,view,group};
     },
     freeImage:t=>t.texture.destroy()

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Matrix4,Matrix3} from '../public/js/vendor/geometry.js';
+import {Matrix4,Matrix3} from '../public/js/engine/core/index.js';
 import {product,normals,clippingPlanes,inView,identity} from '../public/js/engine/native/math.js';
 import {pinFoot,variantStyle} from '../public/js/engine/stride.js';
 import {point,division,startingPositions} from '../public/js/engine/competition.js';
@@ -63,4 +63,46 @@ test('simulated league match finishes without client timing or scoring',()=>{
   assert.equal(g.phase,'over');assert.equal(g.score.p[0]+g.score.p[1],11);
   assert.ok(g.seq>=11);
   }
+});
+
+import {driveVelocity,coverLane,inReach} from '../public/js/engine/stride.js';
+import {chooseShot} from '../public/js/tactics.js';
+
+test('traction limits braking, reversals and diagonal starts independent of render rate',()=>{
+ const displacement=[];
+ for(const hz of [30,60,120]){
+  const p={vx:5.6,vz:0};let x=0;
+  driveVelocity(p,-5.6,0,1/hz);assert.ok(p.vx>0);
+  for(let i=1;i<=hz;i++){
+   x+=p.vx/hz;
+   driveVelocity(p,-5.6,0,1/hz);
+  }
+  assert.ok(p.vx< -5.59);displacement.push(x);
+  p.vx=p.vz=0;driveVelocity(p,4,4,1/hz);
+  assert.ok(Math.hypot(p.vx,p.vz)<=30/hz+1e-8);
+ }
+ assert.ok(Math.max(...displacement)-Math.min(...displacement)<.17);
+});
+test('strike envelope rejects impossible overheads and distant lateral balls',()=>{
+ const p={x:1,z:5};
+ assert.ok(inReach(p,[1.45,1.1,4.65]));
+ assert.ok(inReach(p,[1.25,2.4,4.92]));
+ assert.ok(!inReach(p,[1,3,5]));
+ assert.ok(!inReach(p,[2.65,.3,5]));
+});
+test('roster styles differ in court coverage and shot decisions with identical input',()=>{
+ const picks=new Set(),styles=new Set();
+ for(let i=0;i<14;i++){
+  const style=variantStyle(i);styles.add(style);
+  const a=coverLane(-1,4,4,style),b=coverLane(1,4,4,style);
+  assert.ok(a[0]<0 && b[0]>2 && b[0]<4.85);
+  assert.ok(coverLane(1,4,8.4,style)[1]>8);
+  const list=[];
+  for(let n=0;n<12;n++){
+   const shot=chooseShot({style,ball:[.3,1,6],team:0,bounces:1,opps:[{x:1,z:-4,vx:3},{x:-2,z:-8}],skill:2,rnd:()=>(n+.5)/12});
+   list.push(shot.kind+shot.aim);
+  }
+  picks.add(list.join(','))
+ }
+ assert.equal(styles.size,14);assert.ok(picks.size>=3);
 });

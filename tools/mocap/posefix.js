@@ -4,29 +4,27 @@
 // taken out evenly over Spine/Spine1/Spine2, so the back stays a curve, not a kink), then the head's pitch is put
 // inside a band (half on the neck, half on the head) and its roll limited. Yaw — where the player looks — is kept.
 // node posefixrun.js in.json out.json lean headLo headHi roll mid   (degrees; e.g. 20 -14 6 15 -5 for a ready stance)
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import * as Fuego from '/public/js/engine/core/index.js';
 
-const DEG = Math.PI / 180, Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
-const powQ = (q, k) => new THREE.Quaternion().slerp(q, k);   // a fraction of a rotation (from identity)
+const DEG = Math.PI / 180, Y = new Fuego.Vector3(0, 1, 0), Z = new Fuego.Vector3(0, 0, 1);
+const powQ = (q, k) => new Fuego.Quaternion().slerp(q, k);   // a fraction of a rotation (from identity)
 // rotate a bone by a world-space rotation d (children follow)
 function worldRot(bone, d) {
-  const wq = bone.getWorldQuaternion(new THREE.Quaternion());
-  const pq = bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const wq = bone.getWorldQuaternion(new Fuego.Quaternion());
+  const pq = bone.parent.getWorldQuaternion(new Fuego.Quaternion()).invert();
   bone.quaternion.copy(pq.multiply(d.clone().multiply(wq)));
   bone.updateMatrixWorld(true);
 }
 
 window.posefix = async (clipJson, opt) => {
-  const l = new GLTFLoader(); l.setMeshoptDecoder(MeshoptDecoder);
+  const l = new Fuego.FuegoGLB();
   const g = await l.loadAsync('/public/assets/models/player1.glb');
   const root = g.scene; root.updateMatrixWorld(true);
   const B = {}; root.traverse((o) => { if (o.isBone) { const m = o.name.match(/(Spine2|Spine1|Spine|Neck|Head)$/); if (m && !B[m[1]] && !/HeadTop|headfront/i.test(o.name)) B[m[1]] = o; } });
   // bind-pose axes in each bone's own space: the chest's "up", the head's "forward" and "up"
-  const inv = (b) => b.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const inv = (b) => b.getWorldQuaternion(new Fuego.Quaternion()).invert();
   const chestUp = Y.clone().applyQuaternion(inv(B.Spine2)), headFwd = Z.clone().applyQuaternion(inv(B.Head)), headUp = Y.clone().applyQuaternion(inv(B.Head));
-  const mixer = new THREE.AnimationMixer(root), clip = THREE.AnimationClip.parse(clipJson);
+  const mixer = new Fuego.AnimationMixer(root), clip = Fuego.AnimationClip.parse(clipJson);
   mixer.clipAction(clip).play();
   const names = ['Spine', 'Spine1', 'Spine2', 'Neck', 'Head'];
   const tr = {}; for (const n of names) tr[n] = clipJson.tracks.find((t) => t.name === B[n].name + '.quaternion');
@@ -39,18 +37,18 @@ window.posefix = async (clipJson, opt) => {
   times.forEach((t, f) => {
     mixer.setTime(t); root.updateMatrixWorld(true);
     // 1) chest lean
-    const u = chestUp.clone().applyQuaternion(B.Spine2.getWorldQuaternion(new THREE.Quaternion()));
+    const u = chestUp.clone().applyQuaternion(B.Spine2.getWorldQuaternion(new Fuego.Quaternion()));
     const a = u.angleTo(Y);
     if (pass === 2) stat.lean0 = Math.max(stat.lean0, a / DEG);
     if (a > opt.lean * DEG) {
-      const ax = new THREE.Vector3().crossVectors(u, Y).normalize();
-      const d = new THREE.Quaternion().setFromAxisAngle(ax, a - opt.lean * DEG);
+      const ax = new Fuego.Vector3().crossVectors(u, Y).normalize();
+      const d = new Fuego.Quaternion().setFromAxisAngle(ax, a - opt.lean * DEG);
       const part = powQ(d, 1 / 3);
       for (const n of ['Spine', 'Spine1', 'Spine2']) worldRot(B[n], part);
     }
-    stat.lean1 = Math.max(stat.lean1, chestUp.clone().applyQuaternion(B.Spine2.getWorldQuaternion(new THREE.Quaternion())).angleTo(Y) / DEG);
+    stat.lean1 = Math.max(stat.lean1, chestUp.clone().applyQuaternion(B.Spine2.getWorldQuaternion(new Fuego.Quaternion())).angleTo(Y) / DEG);
     // 2) head pitch inside [lo, hi], keeping where it looks sideways
-    const hq = B.Head.getWorldQuaternion(new THREE.Quaternion());
+    const hq = B.Head.getWorldQuaternion(new Fuego.Quaternion());
     const fw = headFwd.clone().applyQuaternion(hq);
     const p = Math.asin(Math.max(-1, Math.min(1, fw.y))) / DEG;
     stat.pitch0 = [Math.min(stat.pitch0[0], p), Math.max(stat.pitch0[1], p)];
@@ -58,22 +56,22 @@ window.posefix = async (clipJson, opt) => {
     const pc = Math.max(opt.lo, Math.min(opt.hi, p + shift));
     if (pc !== p) {
       const h = Math.hypot(fw.x, fw.z) || 1e-6;
-      const fw2 = new THREE.Vector3(fw.x / h * Math.cos(pc * DEG), Math.sin(pc * DEG), fw.z / h * Math.cos(pc * DEG));
-      const d = new THREE.Quaternion().setFromUnitVectors(fw, fw2);
+      const fw2 = new Fuego.Vector3(fw.x / h * Math.cos(pc * DEG), Math.sin(pc * DEG), fw.z / h * Math.cos(pc * DEG));
+      const d = new Fuego.Quaternion().setFromUnitVectors(fw, fw2);
       worldRot(B.Neck, powQ(d, 0.5)); worldRot(B.Head, powQ(d, 0.5));
     }
     // 3) head roll: the up axis may tip sideways at most opt.roll degrees
     {
-      const hq2 = B.Head.getWorldQuaternion(new THREE.Quaternion());
+      const hq2 = B.Head.getWorldQuaternion(new Fuego.Quaternion());
       const f2 = headFwd.clone().applyQuaternion(hq2), up = headUp.clone().applyQuaternion(hq2);
-      const side = new THREE.Vector3().crossVectors(f2, Y).normalize();        // horizontal-ish right axis
+      const side = new Fuego.Vector3().crossVectors(f2, Y).normalize();        // horizontal-ish right axis
       const roll = Math.asin(Math.max(-1, Math.min(1, up.dot(side)))) / DEG;
       const rc = Math.max(-opt.roll, Math.min(opt.roll, roll));
       if (pass === 2) stat.roll0 = Math.max(stat.roll0 || 0, Math.abs(roll));
       // up·side = sin(roll) for a turn about +forward, so turning back by (roll - rc) means a negative angle
-      if (rc !== roll) worldRot(B.Head, new THREE.Quaternion().setFromAxisAngle(f2, -(roll - rc) * DEG));
+      if (rc !== roll) worldRot(B.Head, new Fuego.Quaternion().setFromAxisAngle(f2, -(roll - rc) * DEG));
     }
-    const fw3 = headFwd.clone().applyQuaternion(B.Head.getWorldQuaternion(new THREE.Quaternion()));
+    const fw3 = headFwd.clone().applyQuaternion(B.Head.getWorldQuaternion(new Fuego.Quaternion()));
     const p3 = Math.asin(fw3.y) / DEG; stat.pitch1 = [Math.min(stat.pitch1[0], p3), Math.max(stat.pitch1[1], p3)];
     for (const n of names) { const q = B[n].quaternion; tr[n].values.splice(f * 4, 4, q.x, q.y, q.z, q.w); }
   });

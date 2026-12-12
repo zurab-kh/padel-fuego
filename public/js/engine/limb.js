@@ -1,4 +1,4 @@
-import {Vector3,Quaternion} from '../vendor/geometry.js';
+import {Vector3,Quaternion} from './core/index.js';
 
 // Scratch storage is reused by both arms and both legs, one limb at a time.
 const _v1=new Vector3(),_v2=new Vector3(),_v3=new Vector3(),_tQ=new Vector3();

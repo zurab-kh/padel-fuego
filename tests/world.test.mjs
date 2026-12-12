@@ -6,7 +6,7 @@ import { Replay } from '../public/js/engine/replay.js';
 import { FuegoEngine, FrameClock } from '../public/js/engine/runtime.js';
 import { C, computeTraj } from '../public/js/physics.js';
 import {fitShoes,createStance,resetStance,plantLegs} from '../public/js/engine/footwork.js';
-import { Vector3, Quaternion, GLTFLoader, Group, MeshStandardMaterial, MeshoptDecoder } from '../public/js/vendor/geometry.js';
+import { Vector3, Quaternion, FuegoGLB, Group, MeshStandardMaterial } from '../public/js/engine/core/index.js';
 
 test('career progression, rematches, locked events and corrupted saves',()=>{
   let state=readTour(null);
@@ -73,12 +73,12 @@ test('fractional turf contact uses the exact location and conserves remainder ti
 });
 
 test('TripoSR assets decode with outward faces, vertex colours and mobile triangle limits',async()=>{
-  for(const name of ['head0','head1','head2','head3','head4','head5','cap']){
+  for(const name of ['head0','head1','head2','head3','head4','head5','cap',...Array.from({length:6},(_,i)=>'studio/head'+i)]){
     const b=readFileSync('public/assets/models/'+name+'.glb');
-    const model=await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),'');
+    const model=await new FuegoGLB().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),'');
     const {index,attributes}=model.scene.getObjectByProperty('isMesh',true).geometry;
     assert.ok(attributes.color);
-    assert.ok(index.count/3 <= (name==='cap'?1700:['head3','head4','head5'].includes(name)?9600:5300));
+    assert.ok(index.count/3 <= (name.startsWith('studio/')?18400:name==='cap'?1700:['head3','head4','head5'].includes(name)?9600:5300));
     const a=new Vector3(),v=new Vector3(),w=new Vector3();
     let volume=0;
     for(let i=0;i<index.count;i+=3){
@@ -93,8 +93,7 @@ test('TripoSR assets decode with outward faces, vertex colours and mobile triang
 
 test('all eight rigs keep both original soles grounded at rest, release for a jump and recover',async()=>{
   // Decode the game geometry with the bundled CPU library. No DOM textures needed.
-  const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-    .register(()=>({name:'TestMaterial',loadMaterial:()=>Promise.resolve(new MeshStandardMaterial())}));
+  const loader=new FuegoGLB();
   const pt=new Vector3(),across=new Vector3();
   for(let id=1;id<=8;id++){
     const buf=readFileSync('public/assets/models/player'+id+'.glb');

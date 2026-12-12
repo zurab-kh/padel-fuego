@@ -1,25 +1,25 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three';
+import * as F from './core/index.js';
+import { FuegoGLB } from './core/index.js';
 import { canvasTex, seededRandom } from './textures.js';
 
 // Side-on scattering approximation. Both ends and silhouette fade to zero.
 // The tilted shafts share a draw call and never require a depth texture.
 function lightShafts(root) {
-  const geo = new THREE.CylinderGeometry(0.25, 2.85, 1, 24, 1, true);
-  const material=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
+  const geo = new F.CylinderGeometry(0.25, 2.85, 1, 24, 1, true);
+  const material=new F.MeshBasicMaterial({transparent:true,depthWrite:false,blending:F.AdditiveBlending});
   material.userData.fuego = 4;
-  const beams = new THREE.InstancedMesh(geo, material, 4);
-  const axis = new THREE.Vector3(0, 1, 0), tmp = new THREE.Object3D();
+  const beams = new F.InstancedMesh(geo, material, 4);
+  const axis = new F.Vector3(0, 1, 0), tmp = new F.Object3D();
   let i = 0;
   for (const x of [-1, 1]) for (const z of [-1, 1]) {
-    const top = new THREE.Vector3(x * 4.48, 5.94, z * 6);
-    const base = new THREE.Vector3(-x * 0.45, 0, z * 3.72);
+    const top = new F.Vector3(x * 4.48, 5.94, z * 6);
+    const base = new F.Vector3(-x * 0.45, 0, z * 3.72);
     tmp.position.lerpVectors(base, top, 0.5);
     tmp.scale.y = top.distanceTo(base);
     tmp.quaternion.setFromUnitVectors(axis, top.sub(base).normalize());
     tmp.updateMatrix();
     beams.setMatrixAt(i, tmp.matrix);
-    beams.setColorAt(i++, new THREE.Color(x < 0 ? 0xffaa57 : 0x5fdfff));
+    beams.setColorAt(i++, new F.Color(x < 0 ? 0xffaa57 : 0x5fdfff));
   }
   root.add(beams);
   return beams;
@@ -28,7 +28,7 @@ function lightShafts(root) {
 function stands(root) {
   const rand = seededRandom(2026);
   const boxes = [], seats = [];
-  const amber = new THREE.Color(2.9, 0.51, 0.075), ice = new THREE.Color(0.05, 1.15, 2.1);
+  const amber = new F.Color(2.9, 0.51, 0.075), ice = new F.Color(0.05, 1.15, 2.1);
   for (const sign of [-1, 1]) {
     for (let row = 0; row < 9; row++) {
       const z = sign * (16.6 + row * 0.72), y = 0.64 + row * 0.42;
@@ -58,10 +58,10 @@ function stands(root) {
       for (const x of [-1,1]) boxes.push([x*9.8, 4.65 + 1.48*k, sign*21.95, 10.8, 0.055, 0.12, x < 0 ? amber : ice]);
     }
   }
-  const geo = new THREE.BoxGeometry(), mat = new THREE.MeshBasicMaterial();
-  const tmp = new THREE.Object3D(), color = new THREE.Color();
+  const geo = new F.BoxGeometry(), mat = new F.MeshBasicMaterial();
+  const tmp = new F.Object3D(), color = new F.Color();
   function batch(items) {
-    const m = new THREE.InstancedMesh(geo, mat, items.length);
+    const m = new F.InstancedMesh(geo, mat, items.length);
     items.forEach(([x,y,z,w,h,d,c],i) => {
       tmp.position.set(x,y,z);
       tmp.scale.set(w,h,d);
@@ -85,10 +85,10 @@ function stands(root) {
       g.save(); g.translate(x+i*21,54); g.transform(1,0,-0.23,1,0,0); g.fillRect(0,0,12,68); g.restore();
     }
   });
-  const face = new THREE.MeshBasicMaterial({ map: logo, color: new THREE.Color(1.7,1.7,1.7) });
-  const panel = new THREE.PlaneGeometry(8.7,1.5);
+  const face = new F.MeshBasicMaterial({ map: logo, color: new F.Color(1.7,1.7,1.7) });
+  const panel = new F.PlaneGeometry(8.7,1.5);
   for (const sign of [-1,1]) {
-    const signboard = new THREE.Mesh(panel,face);
+    const signboard = new F.Mesh(panel,face);
     signboard.position.set(0,5.37,sign*21.88);
     signboard.rotation.y = sign < 0 ? 0 : Math.PI;
     root.add(signboard);
@@ -96,27 +96,53 @@ function stands(root) {
   return chairs;
 }
 
+// One shared sheet per venue. The upper seam stays attached to the rail.
+function banners(root){
+  const textures=[];
+  const flags=new F.Group(),geo=new F.PlaneGeometry(1.42,3.8,5,14);
+  const cloth=new F.MeshStandardMaterial({roughness:0.91,side:F.DoubleSide});
+  cloth.userData.fuego=9;
+  for(const end of [-1,1])for(const x of [-14,-10,-6,6,10,14]){
+    const flag=new F.Mesh(geo,cloth);
+    flag.rotation.y=end>0?Math.PI:0;
+    flag.position.set(x,7.92,end*22.05);
+    flags.add(flag);
+  }
+  root.add(flags);
+  return {flags,set(city){
+    cloth.map=textures[city]??(textures[city]=canvasTex(256,640,(g,w,h)=>{
+      const [ink,accent,name]=[['#ff5820','#fff3c9','MIAMI'],['#492897','#73ffff','DUBAI'],['#005078','#d7ff70','BARCELONA']][city];
+      g.fillStyle=ink;g.fillRect(0,0,w,h);
+      g.fillStyle='#06152b';g.fillRect(22,0,w-44,h-36);
+      g.fillStyle=accent;
+      for(let i=0;i<3;i++){g.save();g.translate(57+51*i,30);g.transform(1,0,-0.23,1,0,0);g.fillRect(0,0,33,90);g.restore()}
+      g.translate(w*.5,361);g.rotate(-Math.PI/2);
+      g.font='italic 900 78px Arial, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(name,0,0,413);
+    }));
+  },dispose(){textures.forEach(t=>t.dispose())}};
+}
+
 export function buildArena(scene) {
-  const root = new THREE.Group();
+  const root = new F.Group();
   scene.add(root);
-  const beams = lightShafts(root), seats = stands(root);
+  const beams = lightShafts(root), seats = stands(root), signs=banners(root);
   let live = true;
-  const trophies = new THREE.Group();
+  const trophies = new F.Group();
   root.add(trophies);
   // One TripoSR mesh shared by four plinths. Keep optional scenery independent
   // of the player asset promise so a missing trophy cannot block the match.
-  new GLTFLoader().load('assets/models/fuego.glb', ({ scene: model }) => {
+  new FuegoGLB().load('assets/models/fuego.glb', ({ scene: model }) => {
     const source = model.getObjectByProperty('isMesh', true);
     if (!source) return;
     source.material.dispose();
     if (!live) { source.geometry.dispose(); return; }
     source.geometry.computeVertexNormals();
-    const material = new THREE.MeshStandardMaterial({
-      vertexColors: true, metalness: 0.38, roughness: 0.32, envMapIntensity: 1.8, color: new THREE.Color(1.25,1.23,1.2)
+    const material = new F.MeshStandardMaterial({
+      vertexColors: true, metalness: 0.38, roughness: 0.32, envMapIntensity: 1.8, color: new F.Color(1.25,1.23,1.2)
     });
-    const cups = new THREE.InstancedMesh(source.geometry, material, 4);
+    const cups = new F.InstancedMesh(source.geometry, material, 4);
     cups.name = 'Fuego Cup';
-    const tmp = new THREE.Object3D();
+    const tmp = new F.Object3D();
     let i = 0;
     for (const z of [-1,1]) for (const x of [-1,1]) {
       tmp.position.set(x * 7.75, 1.18, z * 15.5);
@@ -129,14 +155,15 @@ export function buildArena(scene) {
   }, undefined, () => console.warn('Fuego Cup unavailable'));
   return {
     venue(city) {
+      signs.set(city);
       root.scale.y=city===1?0.83:0.68;
       beams.scale.y=1/root.scale.y;
     },
     quality(level) {
-      seats.visible = trophies.visible = level !== 'low';
+      signs.flags.visible=seats.visible = trophies.visible = level !== 'low';
       beams.visible = level === 'high';
     },
-    dispose() { live = false; }
+    dispose() { live = false; signs.dispose(); }
   };
 }
 
@@ -185,13 +212,13 @@ function crowd(seats, root, rand) {
     uv.push(u,v,u+0.125,v,u+0.125,v+0.25,u,v+0.25);
     indices.push(i,i+1,i+2,i,i+2,i+3);
   }
-  const geo=new THREE.BufferGeometry();
-  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-  geo.setAttribute('color',new THREE.Float32BufferAttribute(weights,3));
-  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  const geo=new F.BufferGeometry();
+  geo.setAttribute('position',new F.Float32BufferAttribute(pos,3));
+  geo.setAttribute('color',new F.Float32BufferAttribute(weights,3));
+  geo.setAttribute('uv',new F.Float32BufferAttribute(uv,2));
   geo.setIndex(indices);
-  const people=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({
-    map:atlas, color:0xb5c4db, side:THREE.DoubleSide, alphaTest:0.42, alphaToCoverage:true
+  const people=new F.Mesh(geo,new F.MeshBasicMaterial({
+    map:atlas, color:0xb5c4db, side:F.DoubleSide, alphaTest:0.42, alphaToCoverage:true
   }));
   people.material.userData.fuego=5;
   root.add(people);
