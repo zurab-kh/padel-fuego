@@ -46,6 +46,9 @@ export function windUp(pm,st,dt){
   const torque=hit?clamp((hit.y+.4*hit.x)*impulse/.021,-5,5):0;
   s.recoil=t>0?torque*Math.sin(40*t)*Math.exp(-18*t)/40:0;
   s.kick=t>0?impulse*.043*Math.sin(32*t)*Math.exp(-19*t):0;
+  // Establish the server's resting arm before the ball is released.
+  // The live wind-up then blends directly from this pose to the take-back.
+  s.serveReady=kind==='serve' && st.prep?ease(st.prep.sk||0):0;
   s.weight=weight;
   s.load=weight*(1-ease((t+p.load)/p.load));
   s.through=weight*ease(t/p.finish);
@@ -101,13 +104,10 @@ function facePose(pm,st,s,sign){
   let tilt=mix(mix(backTilt,hitTilt,turnIn),endTilt,finish);
   let pitch=side*(angles.pitch+(1-turnIn)*.08-finish*.07-brush+recoil);
   // Blend authored angles, never the two equivalent normals of a plane.
-  yaw=mix(-1.35-(pm.yaw||0),yaw,w);
-  pitch=mix(.05,pitch,w);
-  tilt=mix(.42+Math.min(.2,st.speed*.024||0),tilt,w);
-  if(s.kind==='serve' && st.prep){
-    const wait=(st.prep.sk||0)*(1-w);
-    tilt=mix(tilt,1.96,wait);yaw=mix(yaw,-.37,wait);
-  }
+  const ready=s.serveReady;
+  yaw=mix(mix(-1.35-(pm.yaw||0),-.68,ready),yaw,w);
+  pitch=mix(mix(.05,.22,ready),pitch,w);
+  tilt=mix(mix(.42+Math.min(.2,st.speed*.024||0),.92,ready),tilt,w);
   if(st.preview){yaw=-.53;pitch=.04;tilt=.42;}
   if(st.mood && w<.2)tilt=mix(tilt,st.mood>0?.24:1.96,Math.abs(st.mood));
   blade(sign,yaw,pitch,tilt);
@@ -145,7 +145,8 @@ function driveHand(pm,st,s,sign,dt){
   // Wrist path outside impact is relative to the moving ribcage.
   const bob=st.preview?.009*Math.sin(st.previewTime*1.6):0;
   goal.set(st.preview?.105:-.055,-.295+bob,st.preview?.335:.43);
-  if(s.kind==='serve' && st.prep)goal.lerp(delta.set(.16,-.37,.22),(st.prep.sk||0)*(1-w));
+  // Scale by arm length so the shorter rigs keep a bend at the elbow.
+  if(s.serveReady)goal.lerp(delta.set(.33,-.60,.55).multiplyScalar(radius),s.serveReady);
   if(st.mood)goal.lerp(delta.set(.14,st.mood>0?.36:-.52,.15),Math.abs(st.mood));
   if(w>0){
     const high=s.over,short=s.short;
@@ -200,6 +201,8 @@ function driveHand(pm,st,s,sign,dt){
   const over=s.over?w:0;
   pole.set(sign*((pm.style?.outside??.61)+.45*over),-.37+.59*over,sign*(.36+.35*over));
   pole.multiplyScalar(1-.8*contact).addScaledVector(tangent,-1+.14*over);
+  // Drop the upper arm beside the ribs, keeping the wrist outside the elbow.
+  if(s.serveReady)pole.lerp(upper.set(sign*.04,-1,sign*.55),s.serveReady*(1-w));
   if(!s.over && side>0 && contact>.01){
     // Within the cone allowed by the wrist, choose the lower elbow.
     // The forearm direction is axial*ray - radial*pole.

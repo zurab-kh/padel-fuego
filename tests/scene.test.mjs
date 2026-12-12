@@ -426,3 +426,63 @@ test('stationary swings plant the shoes, close the hand and track the physical f
   }
   scene.dispose();
 });
+
+test('waiting server holds the racket above the grip with the elbow tucked on both courts',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(let id=0;id<14;id++)for(const team of [0,1]){
+    const pm=scene.makePlayer(team,'',false,id),sign=team?-1:1;
+    const prep={kind:'serve',sk:0,w:0,h:.85,side:1,over:false};
+    const st={x:0,z:7*sign,yaw:-.03,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:[0,1,6.6*sign],prep};
+    for(let f=0;f<=60;f++){
+      prep.sk=Math.min(1,f/27);
+      scene.posePlayer(pm,st,1/60);
+    }
+    const label='hero '+id+' team '+team;
+    const pos=node=>node.getWorldPosition(new Vector3());
+    const shoulder=pos(pm.bones.RightArm),elbow=pos(pm.bones.RightForeArm);
+    const wrist=pos(pm.bones.RightHand),grip=pos(pm.paddle);
+    const head=pm.paddle.localToWorld(new Vector3(0,.294,0));
+    assert.ok(head.y>grip.y+.08,label+' dropped head');
+    assert.ok((head.x-grip.x)*sign>.10 && (grip.z-head.z)*sign>.06,label+' folded racket');
+    assert.ok(shoulder.y-elbow.y>.18 && (elbow.x-shoulder.x)*sign<.125,label+' flared elbow');
+    assert.ok((wrist.x-elbow.x)*sign>.05 && (elbow.z-wrist.z)*sign>.1,label+' wrist turned in');
+    const neutral=pm.swingRig.foreAxis.clone().applyQuaternion(pm.paddle.getWorldQuaternion(new Quaternion()));
+    assert.ok(wrist.sub(elbow).angleTo(neutral)<.8,label+' bent wrist');
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+import {prepareBlade} from '../public/js/engine/blade.js';
+
+test('service motion drops the head without a reverse flick and still reaches the ball',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const hz of [30,60,120])for(const team of [0,1]){
+    const sign=team?-1:1,pm=scene.makePlayer(team,'',false,team?5:0);
+    const cp=[sign*.32,.85,sign*4.65],kind='serve';
+    const contact=prepareBlade({x:0,z:5*sign},team,kind,0,.5,cp,C.RS);
+    const grip=pm.paddle.quaternion.clone();
+    let ready,prev;
+    for(let i=-1.6*hz;i<=0;i++){
+      const t=i/hz;
+      const prep={kind,h:.85,side:1,sk:1,w:Math.min(1,Math.max(0,(t+.6)/.3))};
+      if(t>-.6)Object.assign(prep,{cp,dt:-t,contact:t>-.29?contact:null});
+      scene.posePlayer(pm,{x:0,z:5*sign,yaw:-.03,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,prep},1/hz);
+      if(t<-.6)continue;
+      const head=pm.paddle.localToWorld(new Vector3(0,.294,0));
+      ready??=head;
+      if(t<-.3)assert.ok(head.y<=ready.y+.035,'head flicked up on release');
+      const q=pm.paddle.getWorldQuaternion(new Quaternion()).normalize();
+      if(prev)assert.ok(2*Math.acos(Math.min(1,Math.abs(prev.dot(q))))<=10.21/hz);
+      assert.ok(Math.abs(pm.paddle.quaternion.dot(grip))>.99999);
+      prev=q;
+      if(i===0)assert.ok(head.distanceTo(new Vector3(...contact.centre))<.001);
+    }
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
