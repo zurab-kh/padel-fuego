@@ -59,7 +59,15 @@ test('server ignores fabricated score, stale movement, opponent serve and replay
 test('simulated league match finishes without client timing or scoring',()=>{
   for(let diff=0;diff<=2;diff++)for(let seed=1;seed<=20;seed++){
   const g=new Match({slots:Array.from({length:4},()=>[0,'']),now:1,pts:11,seed,diff});
-  for(let i=1;i<20000 && g.phase!=='over';i++)g.tick(1+i/40);
+  let last=0;
+  for(let i=1;i<20000 && g.phase!=='over';i++){
+    g.tick(1+i/40);
+    if(!g.shot||g.seq===last)continue;
+    last=g.seq;
+    const c=g.shot.contact;
+    assert.ok(c && Number.isFinite(c.impulse) && c.impulse>0);
+    assert.ok(c.centre.every(Number.isFinite) && c.timeBack>=0 && c.timeBack<=1/240);
+  }
   assert.equal(g.phase,'over');assert.equal(g.score.p[0]+g.score.p[1],11);
   assert.ok(g.seq>=11);
   }

@@ -1,3 +1,4 @@
+import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
 import {startingPositions,point,division,shotRandom} from './engine/competition.js';
@@ -6,7 +7,7 @@ import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import {driveVelocity,variantStyle,inReach,coverLane} from './engine/stride.js';
 import { chooseShot } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
@@ -398,9 +399,9 @@ function hitStop(dur, scale) { if (!online) frameClock.slow(performance.now(), d
 function shotFx(shot) {
   const pl = players[shot.by];
   if (pl) {
-    const side = Math.sign((shot.p[0] - pl.x) * rightSign(slotTeam(shot.by))) || 1;
+    const side=shot.contact?.side || Math.sign((shot.p[0]-pl.x)*rightSign(slotTeam(shot.by))) || 1;
     const over = shot.kind === 'smash' || shot.kind === 'bandeja' || shot.kind === 'vibora' || shot.kind === 'por3';
-    pl.swing = { t: Math.min(hostNow(), fin(shot.t0) ? shot.t0 : hostNow()), kind: shot.kind, side, velocity: shot.v, top: shot.tp, h: shot.p[1], cp: [shot.p[0], shot.p[1], shot.p[2]], reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
+    pl.swing = { t: Math.min(hostNow(), fin(shot.t0) ? shot.t0 : hostNow()), kind: shot.kind, side, contact:shot.contact, velocity: shot.v, top: shot.tp, h: shot.p[1], cp: [shot.p[0], shot.p[1], shot.p[2]], reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
   }
   const spd = Math.hypot(shot.v[0], shot.v[1], shot.v[2]);
   const big = shot.kind === 'smash' || shot.kind === 'por3' || shot.kind === 'vibora' || shot.fx === 'fire';
@@ -713,7 +714,7 @@ function botServe(s, now) {
   const stype = second ? (r < 0.6 ? 'kick' : 'slice') : r < 0.55 ? 'flat' : r < 0.8 ? 'slice' : 'kick';
   const power = second ? 0.3 + Math.random() * 0.3 : stype === 'flat' ? 0.45 + Math.random() * 0.5 * d.power : 0.4 + Math.random() * 0.45;
   const sh = makeShot({ kind: 'serve', p, team: slotTeam(s), aim: (Math.random() - 0.5) * 2 * (0.25 + d.err * 0.7), power, q: 'good', serverX: players[s].x, stype });
-  sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = s;
+  sh.t0 = r3(now-(sh.contact?.timeBack||0)); sh.s = G.seq + 1; sh.by = s;
   acceptHit(sh);
 }
 
@@ -785,8 +786,10 @@ function botHit(s, ci, now) {
   const q = rushed ? 'stretch' : ci.d < 0.5 && Math.random() < d.perfect ? 'perfect' : ci.d < 0.9 ? 'good' : 'stretch';
   const power = clamp(c.power * (0.85 + Math.random() * 0.25), 0, 1);
   players[s].lastSide = ci.side;
-  const sh = makeShot({ kind: c.kind, p: ci.ball, team: t, aim, power, q, fx: c.fx || '', spin: c.kind === 'vibora' ? 0 : (Math.random() - 0.5) * 3, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, skill: BOT_SKILL[G.diff], feet: c.feet || 0 });
-  sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = s;
+  const impact=racketHit(traj,now,players[s],t,c.kind,aim,power);
+  if(!impact){players[s].swing={t:now,kind:c.kind,side:ci.side};botMem[s].whiff=traj.shot.s;return;}
+  const sh = makeShot({ impact,kind: c.kind, p: ci.ball, team: t, aim, power, q, fx: c.fx || '', spin: c.kind === 'vibora' ? 0 : (Math.random() - 0.5) * 3, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, skill: BOT_SKILL[G.diff], feet: c.feet || 0 });
+  sh.t0 = r3(now-(sh.contact?.timeBack||0)); sh.s = G.seq + 1; sh.by = s;
   acceptHit(sh);
 }
 
@@ -864,7 +867,15 @@ function updateMe(dt, now) {
           }
           const lowBall = !ci.overhead && ci.ball[1] < 0.5, attackBall = !ci.overhead && ci.ball[1] > 1.1;
           players[mySlot].lastSide = ci.side;
-          const sh = makeShot({ rnd:Net.arena?shotRandom(G.seed+G.seq):Math.random,kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, feet: sel.feet || 0, rk: myRk() });
+          const impact=racketHit(traj,now,p,t,sel.kind,sel.aim,sel.power);
+          if(!impact){
+            if(receding){
+              p.swing={t:now,kind:sel.kind,side:ci.side};
+              feedback('МИМО','bad');swipe=null;lastD=1e9;
+            }else lastD=ci.d;
+            return;
+          }
+          const sh = makeShot({ impact,rnd:Net.arena?shotRandom(G.seed+G.seq):Math.random,kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, feet: sel.feet || 0, rk: myRk() });
           if(Net.arena)sh.intent={kind:sel.kind,aim:sel.aim,power:sel.power,spin:sel.spin,fx:sel.fx,feet:sel.feet};
           if (sel.fx) fuego = 0;
           if (q === 'perfect') {
@@ -911,12 +922,12 @@ function swipePreview(sw) {
 }
 
 function fireShot(sh, now) {
-  sh.t0 = r3(now); sh.s = G.seq + 1; sh.by = mySlot;
+  sh.t0 = r3(now-(sh.contact?.timeBack||0)); sh.s = G.seq + 1; sh.by = mySlot;
   if (isHost) { if (!acceptHit(sh)) { /* ignored */ } }
   else {
     pendingLocal = { s: sh.s, at: localNow(), by: mySlot }; netStats.fired++;
     G.seq = sh.s; G.phase = 'rally'; G.shot = sh; setTraj(sh, true);
-    if(sh.intent){sh.intent.s=sh.s;sh.intent.t0=sh.t0;}
+    if(sh.intent){sh.intent.s=sh.s;sh.intent.t0=r3(now);}
     Net.myHit = sh; sendClient(true);
   }
 }
@@ -1023,7 +1034,7 @@ function updatePlayers(dt, now, poseDt) {
       const k = p.swing.kind, over = k === 'smash' || k === 'bandeja' || k === 'vibora' || k === 'por3';
       const el = now - p.swing.t, ph = el / (over ? 0.62 : 0.55);
       if (el > 0.58 && ballComing(t,now)) p.swing=null;
-      else if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, velocity:p.swing.velocity, top:p.swing.top, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
+      else if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, contact:p.swing.contact, velocity:p.swing.velocity, top:p.swing.top, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
     }
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
@@ -1031,6 +1042,10 @@ function updatePlayers(dt, now, poseDt) {
     if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil) mood = (t === moodTeam ? 0.8 : -0.65) * clamp((moodUntil - now) / 0.4, 0, 1) * clamp((now + 1.2 - moodUntil) / 0.18, 0, 1);
     const rk = racketOfSlot(i); if (p.mesh && p.mesh.rkId !== rk.id) scene.setRacket(p.mesh, rk);
     const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
+    const prep=st.prep;
+    if(prep?.cp && prep.dt<.29){
+      prep.contact=prepareBlade(p,t,prep.kind,prep.aim,prep.power,prep.cp,C.RS);
+    }
     if(introUntil && G.phase==='serve'){
       const u=clamp((introUntil-localNow()-0.52)/2.08,0,1);
       // Enter diagonally from the baseline without penetrating the glass.
@@ -1723,6 +1738,11 @@ function applyHost(h) {
     const cur = G.shot;
     if(Net.arena && pendingLocal && cur && cur.s===sh.s && cur.by===sh.by){
       G.shot=sh;setTraj(sh,false);pendingLocal=null;Net.myHit=null;
+      const swing=players[sh.by]?.swing;
+      if(swing && sh.contact){
+        swing.contact=sh.contact;swing.side=sh.contact.side;
+        swing.velocity=sh.v;swing.top=sh.tp;swing.cp=sh.p;
+      }
     }
     if (pendingLocal && cur && cur.s === sh.s && cur.by === sh.by && cur.t0 === sh.t0) pendingLocal = null;
     if (pendingLocal && sh.s >= pendingLocal.s && !(sh.s === pendingLocal.s && sh.by === pendingLocal.by)) {

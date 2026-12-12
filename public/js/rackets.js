@@ -48,9 +48,9 @@ export function matchXP(st, { won, diff, online }) {
 
 // ---------------------------------------------------------------- face art
 // Face outline (paddle local, metres): half-width by height, measured on the model; y 0.15 → 0.405
-const OUT = [[0.15, 0.062], [0.17, 0.077], [0.2, 0.098], [0.25, 0.117], [0.3, 0.125], [0.35, 0.116], [0.38, 0.098], [0.395, 0.08], [0.405, 0.05]];
+export const OUT = [[0.15, 0.062], [0.17, 0.077], [0.2, 0.098], [0.25, 0.117], [0.3, 0.125], [0.35, 0.116], [0.38, 0.098], [0.395, 0.08], [0.405, 0.05]];
 export const FACE = { x0: -0.125, x1: 0.125, y0: 0.15, y1: 0.41 };
-const hwAt = (y) => {
+export const hwAt = (y) => {
   if (y <= OUT[0][0]) return OUT[0][1];
   for (let i = 1; i < OUT.length; i++) if (y <= OUT[i][0]) { const [ya, a] = OUT[i - 1], [yb, b] = OUT[i]; return a + (b - a) * (y - ya) / (yb - ya); }
   return 0;

@@ -1,6 +1,6 @@
 import { createScene } from '../public/js/scene.js';
 import { readFileSync } from 'node:fs';
-import { createDrawList } from '../public/js/engine/native/draw-list.js';
+import { createDrawList, BONES } from '../public/js/engine/native/draw-list.js';
 import { resources } from '../public/js/engine/native/resources.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -55,7 +55,7 @@ test('scene loads the complete roster and blends poses into independent GPU pale
       assert.ok(view.every(Number.isFinite));
       for(let j=48;j<64;j+=4)assert.equal(view[j+3],1);
       assert.ok(draws.subarray(0, n * 64).every(Number.isFinite));
-      assert.ok(palettes.subarray(0, count * 32 * 16).every(Number.isFinite));
+      assert.ok(palettes.subarray(0, count * BONES * 16).every(Number.isFinite));
       assert.equal(count, 5);
     },
   });
@@ -301,6 +301,11 @@ test('all stroke profiles present the correct face, swing through contact and li
           if(f===0){
             const hit=pm.paddle.localToWorld(new Vector3(0,.294,0));
             assert.ok(hit.distanceTo(new Vector3(...cp))<.001,label+' missed contact '+hit.distanceTo(new Vector3(...cp)));
+            const arm=pm.bones.RightForeArm.getWorldPosition(new Vector3());
+            const wrist=pm.bones.RightHand.getWorldPosition(new Vector3());
+            const neutral=pm.swingRig.foreAxis.clone().applyQuaternion(q);
+            const flex=wrist.sub(arm).angleTo(neutral);
+            assert.ok(flex<1.46,label+' wrist deflection '+flex);
             const n=new Vector3(0,0,1).applyQuaternion(q);
             assert.ok(-n.z*s*side>.72,label+' edge-on '+n.z);
           }
@@ -348,6 +353,75 @@ test('late snapshots, a direction reversal and the transition back to ready keep
     }
     assert.equal(pm.swoosh.m.visible,false);
     assert.equal(pm.swingRig.weight,0);
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+import {collideBlade} from '../public/js/engine/blade.js';
+import {C} from '../public/js/physics.js';
+
+test('all 14 avatars have independent, weighted finger chains and finite bind matrices',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  const nodes=new Set(),styles=new Set();
+  for(let id=0;id<14;id++){
+    const pm=scene.makePlayer(0,'',false,id);
+    scene.posePlayer(pm,{x:0,z:5,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:[0,1,0]},1/60);
+    styles.add(pm.style.takeBack);
+    const active=new Set();
+    pm.model.traverse(o=>{
+      const sk=o.skeleton;
+      if(!sk||sk.bones.length<58)return;
+      assert.equal(sk.bones.length,58);
+      assert.ok(sk.boneInverses.every(b=>b.elements.every(Number.isFinite)));
+      const a=o.geometry.attributes,ids=a.skinIndex.array,w=a.skinWeight.array;
+      for(let i=0;i<ids.length;i++)if(w[i]>.001)active.add(sk.bones[ids[i]]);
+    });
+    assert.equal(pm.digits.length,30);
+    for(const bone of pm.digits){
+      assert.ok(active.has(bone),bone.name);
+      assert.ok(!nodes.has(bone));
+      nodes.add(bone);
+    }
+    scene.removePlayer(pm);
+  }
+  assert.equal(styles.size,14);
+  scene.dispose();
+});
+
+test('stationary swings plant the shoes, close the hand and track the physical face at 30–120 Hz',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const hz of [30,60,120])for(const side of [1,-1]){
+    const pm=scene.makePlayer(0,'',false,5),cp=[.45*side,1,4.65];
+    const contact=collideBlade({player:{x:0,z:5},team:0,kind:'drive',aim:0,power:.6,
+      from:[cp[0],1,cp[2]-16*C.DT],to:cp,predicted:cp,dt:C.DT,radius:C.RS});
+    const plan={kind:'drive',h:1,cp,over:false,side,contact};
+    let feet,rest,peak=0;
+    for(let f=-hz*.6;f<=hz;f++){
+      const t=f/hz;
+      scene.posePlayer(pm,{x:0,z:5,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+        prep:f<0?{...plan,dt:-t,w:Math.min(1,(t+.6)*3)}:null,
+        swing:f>=0?{...plan,t,p:Math.min(1,t/.55)}:null},1/hz);
+      rest??=pm.digits.map(b=>b.quaternion.clone());
+      if(t>=-.22 && t<=.26){
+        const pos=pm.stance.legs.map(l=>l.foot.getWorldPosition(new Vector3()));
+        feet??=pos;
+        pos.forEach((v,i)=>assert.ok(v.distanceTo(feet[i])<.001));
+      }
+      if(!f){
+        const actual=pm.paddle.localToWorld(new Vector3(0,.294,0));
+        assert.ok(actual.distanceTo(new Vector3(...contact.centre))<.001);
+        assert.ok(pm.squeeze>.8);
+        assert.equal(pm.digits.filter((b,i)=>b.userData.digit.right && Math.abs(b.quaternion.dot(rest[i]))<.99999).length,15);
+      }
+      peak=Math.max(peak,pm.swingRig.kick);
+    }
+    assert.ok(peak>.02 && peak<.06);
+    assert.ok(Math.abs(pm.swingRig.kick)<.00001);
     scene.removePlayer(pm);
   }
   scene.dispose();

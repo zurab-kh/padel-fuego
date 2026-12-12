@@ -1,11 +1,10 @@
 import * as Fuego from './core/index.js';
 
-// ---------- Right fist ----------
-// The rig has no finger bones (the hand is one open mitt), so the fingers are curled in the mesh itself:
-// every vertex past the knuckle line is wrapped around a cylinder — the racket handle — in hand-bone space.
-// The racket is then parented to the hand bone with its handle on that same cylinder axis.
-function handFrame(root) {
-  let hand = null; root.traverse((o) => { if (o.isBone && /RightHand$/.test(o.name) && !hand) hand = o; });
+import {bindDigits} from './hands.js';
+
+// Fit a neutral palm frame before adding articulations to the source rig.
+function handFrame(root,side) {
+  let hand = null; root.traverse((o) => { if (o.isBone && o.name.endsWith(side+'Hand') && !hand) hand = o; });
   if (!hand) return null;
   const tip = hand.children.find((c) => c.isBone);
   let sk = null, mesh = null;
@@ -26,7 +25,11 @@ function handFrame(root) {
   return { hand, mesh, sk, hi, kids, boneInv, boneBind, f, n, t, len };
 }
 export function curlFist(root) {
-  const H = handFrame(root); if (!H) return;
+  fitHand(root,'Left');
+  fitHand(root,'Right');
+}
+function fitHand(root,side){
+  const H=handFrame(root,side);if(!H)return;
   root.userData.fist = null;
   const meshes = []; root.traverse((o) => { if (o.isSkinnedMesh && o.skeleton.bones.includes(H.hand)) meshes.push(o); });
   const P = new Fuego.Vector3(), Q = new Fuego.Vector3();
@@ -49,6 +52,7 @@ export function curlFist(root) {
       recs.push({ m, i, wh, u: P.dot(H.f), v: P.dot(H.n), w: P.dot(H.t), toMesh, toLocal });
     }
   }
+  if(side==='Left'){bindDigits(H,recs,false);return;}
   const L = H.len;
   const dbg = root.userData.fistDbg = { meshes: meshes.length, recs: recs.length, L, uMax: 0, uMin: 0 };
   if (recs.length) { dbg.uMax = Math.max(...recs.map((r) => r.u)); dbg.uMin = Math.min(...recs.map((r) => r.u)); dbg.vR = [Math.min(...recs.map((r) => r.v)), Math.max(...recs.map((r) => r.v))]; dbg.wR = [Math.min(...recs.map((r) => r.w)), Math.max(...recs.map((r) => r.w))]; }
@@ -122,6 +126,7 @@ export function curlFist(root) {
   for (const m of meshes) { const g = m.geometry; g.attributes.position.needsUpdate = true; if (g.attributes.normal) g.attributes.normal.needsUpdate = true; g.computeBoundingSphere(); g.userData.fisted = true; }
   // Handle anchor at the centre of the curled fingers.
   const centre = H.f.clone().multiplyScalar(k0).addScaledVector(H.n, vm + R).addScaledVector(H.t, wc);
+  bindDigits(H,recs,true);
   root.userData.fist = { centre, f: H.f.clone(), n: H.n.clone(), t: shaft, R, half };
 }
 const FIST = { knuckle: 0.5, handle: 0.0135, maxCurl: 4.0 };
@@ -137,7 +142,7 @@ function gripFrame(srcRoot) {
   const rx=new Fuego.Vector3().crossVectors(ry,rz).normalize();
   if(rx.dot(F.f)>0){rx.negate();rz.negate();}
   const q=new Fuego.Quaternion().setFromRotationMatrix(new Fuego.Matrix4().makeBasis(rx,ry,rz)).normalize();
-  q.multiply(new Fuego.Quaternion().setFromAxisAngle(new Fuego.Vector3(0,1,0),-.21));
+  q.multiply(new Fuego.Quaternion().setFromAxisAngle(new Fuego.Vector3(0,1,0),-.42));
   return {pos:F.centre.clone(),q};
 }
 

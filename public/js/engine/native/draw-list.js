@@ -2,7 +2,7 @@ import { motionMasks } from '../dynamics.js';
 import { identity,product,axisLength,normals,sunMatrix,clippingPlanes,inView } from './math.js';
 
 export const STRIDE = 20;
-export const MAX_DRAWS = 512, MAX_SKINS = 16, BONES = 32;
+export const MAX_DRAWS = 512, MAX_SKINS = 16, BONES = 64;
 const temp=new Float64Array(16);
 // Material codes of imported scene assets.
 const additive=2, doubleSide=2, backSide=1;

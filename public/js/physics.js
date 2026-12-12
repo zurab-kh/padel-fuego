@@ -1,3 +1,4 @@
+import { collideBlade } from './engine/blade.js';
 import { strokes, strikeResponse } from './engine/strike.js';
 import { glassE, fenceContact, remainingTime } from './engine/contact.js';
 // PADEL FUEGO — deterministic ball physics + padel rules.
@@ -356,6 +357,20 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
   return v;
 }
 
+// Predict the strike in simulation time, independent of RAF and skinning.
+// Reacquire after a bounce rather than extrapolating through a wall.
+export function racketHit(traj,t,player,team,kind,aim,power){
+  const dt=C.DT;
+  const to=posAt(traj,t,[]),from=posAt(traj,t-dt,[]);
+  const a=posAt(traj,t-6*dt,[]),b=posAt(traj,t-7*dt,[]);
+  const predicted=a.map((v,i)=>v+6*(v-b[i]));
+  if(Math.hypot(...predicted.map((v,i)=>v-to[i]))>.075){
+    const previous=posAt(traj,t-2*dt,[]);
+    for(let i=0;i<3;i++)predicted[i]=from[i]+clamp(from[i]-previous[i],-.14,.14);
+  }
+  return collideBlade({player,team,kind,aim,power,from,to,predicted,dt,radius:C.RS});
+}
+
 // Incoming spin at time t, as topspin units relative to the ball's own flight (+ topspin, − backspin)
 export function incomingTop(traj, t) {
   if (!traj || !traj.W) return 0;
@@ -375,9 +390,15 @@ export function incomingTop(traj, t) {
  * degrees of launch angle (net / long), of direction (wide) and a few percent of pace. How large those errors are
  * comes from the timing, the contact height, the incoming pace and spin, the footwork and the racket.
  */
-export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0 }) {
+export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0, impact = null }) {
   const rp = rk ? rk.pow || 0 : 0, rc = rk ? rk.ctl || 0 : 0, rsn = rk ? rk.spn || 0 : 0;   // racket: power, control, spin (-2..2)
   const ts = teamSign(team), rs = rightSign(team);
+  if(kind==='serve' && !impact){
+    const player={x:p[0]-ts*.32,z:p[2]+ts*.35};
+    impact=collideBlade({player,team,kind,aim,power,from:[p[0],p[1]-.7*C.DT,p[2]],
+      to:p,predicted:p,dt:C.DT,radius:C.RS});
+  }
+  if(impact)p=impact.ball;
   const opp = -ts; // opponent z sign
   const by = p[1];
   const ground = kind === 'drive' || kind === 'volley' || kind === 'slice' || kind === 'bajada' || kind === 'chiquita';
@@ -417,7 +438,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
 
   let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
   let sv = 0, bx = 0;
-  const {transfer,pace,brush}=strikeResponse(strokes[kind] || strokes.drive,q,run,rc,inSpd,inTop,pw);
+  const {transfer,pace,brush}=strikeResponse(strokes[kind] || strokes.drive,q,run,rc,inSpd,inTop,pw,impact);
   let tp = brush + (fx === 'fire' ? 0.8 : 0);
   if (kind === 'drive') tp += pw * 0.6;   // a full swing brushes up: more pace, more dip
   if (low) tp += 0.5;
@@ -520,14 +541,29 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   // A glancing impact loses normal velocity. Feed it to the flight solver
   // so clearance and the bot's dry planning use the same reduced impulse.
   if(kind!=='serve' && kind!=='por3'){
-    T/=transfer;
+    T/=Math.max(.55,transfer);
     depth*=1-(1-transfer)*(touch?0.42:0.83);
   }
   const exact = kind === 'por3';
   let tz = kind === 'serve' ? opp * depth : opp * clamp(depth, 0.7, 9.6);
   if (kind !== 'serve') tx = clamp(tx, -4.6, 4.6);
   if (dry) return { kind, tx, tz, T, clear, pw, pressure, by };   // the plan only (tactics): where and how fast, no flight solved
+  if(impact && !exact){
+    const bite=impact.impulse*impact.oblique;
+    tp+=clamp(impact.y*3.1*bite,-.34,.34);
+    sp+=clamp(impact.x*4.2*bite,-.47,.47);
+  }
   const v = solve(p, tx, tz, T, sp, clear, tp);
+  if(impact && !exact){
+    // Retain assist for trajectory and clearance. Transfer the measured
+    // normal impulse and a bounded tangential impulse into the launch.
+    const n=impact.normal,blade=impact.velocity;
+    const vn=v[0]*n[0]+v[1]*n[1]+v[2]*n[2];
+    const exit=impact.normalSpeed+impact.impulse/.058-impact.closing;
+    const correction=clamp(exit-vn,-.45*Math.abs(vn),.32*Math.abs(vn))*(touch?.075:.16);
+    const slip=clamp(impact.impulse*.26,0,.42);
+    for(let i=0;i<3;i++)v[i]+=n[i]*correction+slip*(blade[i]-n[i]*impact.normalSpeed)*.11;
+  }
 
   // ---- the stroke's imperfection, as launch errors
   if (!exact) {
@@ -544,7 +580,10 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     const th = Math.atan2(v[1], vh) + ePitch, yaw = Math.atan2(v[0], v[2]) + eYaw;
     v[0] = Math.sin(yaw) * Math.cos(th) * spd0; v[2] = Math.cos(yaw) * Math.cos(th) * spd0; v[1] = Math.sin(th) * spd0;
   }
-  return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(rnd() * 99998) };
+  const contact=impact?{centre:impact.centre,side:impact.side,yaw:impact.yaw,
+    tilt:impact.tilt,pitch:impact.pitch,x:impact.x,y:impact.y,
+    impulse:impact.impulse,effort:impact.effort,timeBack:impact.timeBack}:undefined;
+  return { ...(contact?{contact}:{}), p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(rnd() * 99998) };
 }
 
 /**

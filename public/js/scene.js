@@ -796,6 +796,7 @@ export function createScene(canvas, opts = {}) {
     } else ballSpeed += (Math.min(50, dist / dt) - ballSpeed) * damp(35, dt);
     lastBz = p[2]; lastBx = p[0]; lastBy = p[1]; lastBT = now;
     ball.visible = true; ballShadow.visible = visible;
+    ball.scale.setScalar(mode==='studio'?C.RS/BALL_R:1);
     if (!visible) { ballG.visible = false; return; }
     ballG.visible = true;
     ballG.position.set(p[0], p[1], p[2]);

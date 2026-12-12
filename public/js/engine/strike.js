@@ -23,15 +23,18 @@ const clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 // A reduced mass collision. An eccentric impact spends impulse turning
 // the blade. Timing/reach supply the offset, independent of render FPS.
 // Racket + hand effective mass (kg), ball mass (kg), inertia (kg m²).
-export function strikeResponse(profile,q,run,control,inSpd,inTop,power){
-  const reach=q==='stretch'?1:q==='perfect'?0:0.28;
-  const miss=clamp((0.006+reach*0.058+Math.max(0,run-2)*0.004)*(1-control*.055),0,.09);
+export function impulseFactor(profile,miss){
   const inverseMass=1/(.37*profile.grip)+miss*miss/.0022;
-  const recoil=(1+.61)/(1+.058*inverseMass);
-  const transfer=recoil/(1+.61)*(1+.058/(.37*profile.grip));
+  return 1.61/(1+.058*inverseMass);
+}
+export function strikeResponse(profile,q,run,control,inSpd,inTop,power,contact=null){
+  const reach=q==='stretch'?1:q==='perfect'?0:0.28;
+  const miss=contact?Math.hypot(contact.x,contact.y):clamp((0.006+reach*0.058+Math.max(0,run-2)*0.004)*(1-control*.055),0,.09);
+  const recoil=impulseFactor(profile,miss);
+  const transfer=recoil/(1+.61)*(1+.058/(.37*profile.grip))*(contact?.oblique??1);
   const rebound=Math.max(0,recoil-1)*profile.grip;
   const pace=clamp((inSpd-12)*rebound*0.64,0,4.5);
   const friction=clamp(.65+.38*transfer-.024*Math.abs(inTop),.68,1);
-  const brush=profile.brush*friction*(.91+.16*power);
+  const brush=profile.brush*friction*(.91+.16*power)*(contact?.oblique??1);
   return {transfer,pace,brush};
 }

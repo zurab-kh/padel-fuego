@@ -1,8 +1,9 @@
 import {Vector3, Quaternion, Matrix4} from './core/index.js';
 import {solveLimb} from './limb.js';
+import {CENTRE,contactAngles} from './blade.js';
 import {strokes} from './strike.js';
 
-export const SWEET_SPOT=.294;
+export const SWEET_SPOT=CENTRE;
 const clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
 const mix=(a,b,t)=>a+(b-a)*t;
@@ -17,7 +18,8 @@ export function createSwing(paddle,hand){
   const gripInverse=paddle.quaternion.clone().invert();
   const lever=paddle.position.clone().applyQuaternion(gripInverse);
   lever.y+=SWEET_SPOT;
-  return {gripInverse,lever,neutral:hand.quaternion.clone(),rotation:Q(),reach:V(),pole:V(),bend:V(),
+  const foreAxis=hand.position.clone().normalize().applyQuaternion(hand.quaternion.clone().invert()).applyQuaternion(gripInverse);
+  return {gripInverse,lever,foreAxis,neutral:hand.quaternion.clone(),rotation:Q(),reach:V(),pole:V(),bend:V(),
     initialized:false,load:0,turn:0,through:0,weight:0,lean:0,side:1};
 }
 
@@ -32,29 +34,39 @@ export function windUp(pm,st,dt){
   const load=st.swing?1:ease((st.prep?.w||0)*1.32);
   const weight=load*(1-ease((t-p.finish)/(p.returnAt-p.finish)));
   const side=over||kind==='serve'?1:action?.side||1;
-  if(!s.initialized || weight<.1 || t<-.13 || Math.abs((action?.cp?.[0]??st.x)-st.x)>.16)s.side=side;
+  if(action?.contact && st.swing)s.side=action.contact.side;
+  else if(!s.initialized || weight<.1 || t<-.13 || Math.abs((action?.cp?.[0]??st.x)-st.x)>.16)s.side=side;
   const sign=s.side;
   s.profile=p;s.kind=kind;s.t=t;s.over=over;s.action=action;
   s.short=kind==='volley'||kind==='drop'||kind==='chiquita';
+  // Damped torsional impulse. Use elapsed shot time rather than
+  // integrating from the first rendered frame (which may arrive late).
+  const hit=action?.contact;
+  const impulse=hit?.impulse?clamp(hit.impulse,0,3.8):0;
+  const torque=hit?clamp((hit.y+.4*hit.x)*impulse/.021,-5,5):0;
+  s.recoil=t>0?torque*Math.sin(40*t)*Math.exp(-18*t)/40:0;
+  s.kick=t>0?impulse*.043*Math.sin(32*t)*Math.exp(-19*t):0;
   s.weight=weight;
   s.load=weight*(1-ease((t+p.load)/p.load));
   s.through=weight*ease(t/p.finish);
   const hipLead=ease((t+p.load)/(.9*p.load));
   const response=dt>0&&dt<.15?1-Math.exp(-dt*17):1;
+  if(st.swing && hit)s.effort=hit.effort;
   if(!st.swing){
     s.aim=(s.aim||0)+(clamp(action?.aim||0,-1,1)*.27-(s.aim||0))*response;
     s.effort=(s.effort??1)+(.8+clamp(action?.power??.5,0,1)*.4-(s.effort??1))*response;
   }
+  const technique=pm.style;
   const strength=(s.short?.46:over?.93:1)*(s.effort??1);
   const gain=dt>0&&dt<.15?1-Math.exp(-dt*29):1;
-  s.turn+=(-sign*weight*strength*mix(.44,-.26,hipLead)-s.turn)*gain;
+  s.turn+=(-sign*weight*strength*mix(.44*(technique?.coil??1),-.26*(technique?.follow??1),hipLead)-s.turn)*gain;
   s.lean+=(weight*strength*mix(-.044,.063,ease((t+.16)/.26))-s.lean)*gain;
   s.pressure=sign*(s.load-.66*s.through)*strength;
   s.contact=weight-s.load-s.through;
-  s.twist=sign*strength*(-.36*s.load+.31*s.through)+(sign<0?.44:.07)*s.contact;
+  s.twist=sign*strength*(-.36*s.load*(technique?.coil??1)+.31*s.through*(technique?.follow??1))+(sign<0?.44:.07)*s.contact;
   // Let the striking shoulder lead on the backhand and chase a low ball
   // with the hips, instead of asking the wrist to make up the distance.
-  s.shift=sign*(s.load*.041+s.contact*(sign<0?.103:.036))-(s.through*.034*sign);
+  s.shift=sign*(s.load*(technique?.balance??.041)+s.contact*(sign<0?.103:.036))-(s.through*.034*sign);
   return s;
 }
 
@@ -75,17 +87,19 @@ function facePose(pm,st,s,sign){
   const turnIn=ease((t+p.load)/p.load),finish=ease(t/p.finish);
   const h=s.action?.h??1;
   const serve=s.kind==='serve',slice=s.kind==='slice',lob=s.kind==='lob';
-  const low=clamp((1.12-h)*.68,-.32,.52);
-  const hitTilt=s.over?-.48:serve?1.98:1.55+low-(lob?.1:0)-(s.kind==='bajada'?.43:0);
+  const recoil=s.recoil||0;
+  const contact=s.action?.contact;
+  const angles=contact || contactAngles(s.kind,h,s.over);
+  const hitTilt=angles.tilt;
   const backTilt=s.over?.52:serve?2.16:s.short?.96:slice?.82:1.26;
   const endTilt=s.over?1.42:slice?1.81:lob?.51:s.short?1.27:.85;
   const velocity=s.action?.velocity;
   const heading=velocity?clamp(Math.atan2(sign*velocity[0],Math.max(1,-sign*velocity[2])),-.55,.55):0;
-  const aim=mix((s.aim||0)*turnIn,heading*.75,ease(t/.13));
+  const aim=mix((contact?.yaw??s.aim??0)*turnIn,heading*.75,ease(t/.13));
   const brush=clamp(s.action?.top||0,-3,3)*.045*ease(t/.105);
   let yaw=(side<0?-Math.PI:0)+side*((1-turnIn)*(s.short?.12:.35)-finish*(s.short?.22:.63))+aim;
   let tilt=mix(mix(backTilt,hitTilt,turnIn),endTilt,finish);
-  let pitch=side*(p.pitch+Math.max(0,low)*.4+(1-turnIn)*.08-finish*.07-brush);
+  let pitch=side*(angles.pitch+(1-turnIn)*.08-finish*.07-brush+recoil);
   // Blend authored angles, never the two equivalent normals of a plane.
   yaw=mix(-1.35-(pm.yaw||0),yaw,w);
   pitch=mix(.05,pitch,w);
@@ -126,7 +140,7 @@ function driveHand(pm,st,s,sign,dt){
   const radius=(shoulder.distanceTo(elbow)+elbow.distanceTo(wrist))*.993;
   const continuous=s.initialized && dt>0 && dt<.15;
   const t=s.t,w=s.weight,p=s.profile,side=s.side;
-  const cp=s.action?.cp;
+  const cp=s.action?.contact?.centre||s.action?.cp;
   const contact=cp?w*ease(1-Math.abs(t)/(t<0?p.load:p.finish)):0;
   // Wrist path outside impact is relative to the moving ribcage.
   const bob=st.preview?.009*Math.sin(st.previewTime*1.6):0;
@@ -138,10 +152,10 @@ function driveHand(pm,st,s,sign,dt){
     const back=s.load/w,follow=s.through/w;
     const height=clamp((s.action.h??1)-shoulder.y,-.49,.32);
     upper.set(high?.1:side*.19-.13,high?.32:height,.36);
-    upper.lerp(delta.set(high?.21:side*(short?.31:.46)-.18,
+    upper.lerp(delta.set(high?.21:side*(short?.31:.46)*(pm.style?.takeBack??1)-.18,
       high?.18:s.kind==='serve'?-.39:s.kind==='slice'?.01:short?-.15:-.25,
       high?-.12:short?.28:.025),back);
-    upper.lerp(delta.set(-side*(short?.03:.26)-.1,
+    upper.lerp(delta.set(-side*(short?.03:.26)*(pm.style?.follow??1)-.1,
       high?-.32:s.kind==='slice'?-.4:short?-.17:.035,short?.48:.39),follow);
     goal.lerp(upper,w);
   }
@@ -151,9 +165,10 @@ function driveHand(pm,st,s,sign,dt){
     // all offsets vanish, also when the shot packet changes the exit speed.
     const v=s.action.velocity;
     const power=v?clamp(Math.hypot(...v)/19,.68,1.3):1;
-    const scale=mix(s.effort??1,power,ease(t/.08));
+    const scale=mix(s.action.contact?.effort??s.effort??1,power,ease(t/.08));
     const arc=.061*Math.tanh(t/.061)*scale;
     target.set(cp[0]-sign*side*p.sweep*arc,cp[1]+p.lift*arc,cp[2]-sign*p.speed*arc);
+    target.z+=sign*s.kick;
     if(contact>.1){
       turnStart.copy(orientation);
       projectReach(s,radius);
@@ -178,14 +193,29 @@ function driveHand(pm,st,s,sign,dt){
     if(distance>bound)delta.lerp(s.reach,1-bound/distance);
   }
   goal.copy(shoulder).add(delta);
-  // Solve the bend plane using the actual wrist-to-grip direction.
-  // The elbow belongs behind the fist along that vector. A smaller
-  // outside bias keeps the upper arm off the ribs near full extension.
-  tangent.copy(s.lever);tangent.y-=SWEET_SPOT;
-  tangent.normalize().applyQuaternion(orientation);
+  // Match the arm's bind direction in hand space, independent of how
+  // far the curled mesh moves the grip away from the original palm.
+  // Keep the outside bias strongest during preparation and recovery.
+  tangent.copy(s.foreAxis).applyQuaternion(orientation);
   const over=s.over?w:0;
-  pole.set(sign*(.61+.45*over),-.37+.59*over,sign*(.36+.35*over));
-  pole.addScaledVector(tangent,-1+.14*over);
+  pole.set(sign*((pm.style?.outside??.61)+.45*over),-.37+.59*over,sign*(.36+.35*over));
+  pole.multiplyScalar(1-.8*contact).addScaledVector(tangent,-1+.14*over);
+  if(!s.over && side>0 && contact>.01){
+    // Within the cone allowed by the wrist, choose the lower elbow.
+    // The forearm direction is axial*ray - radial*pole.
+    ray.copy(delta).normalize();
+    const d=Math.max(.001,delta.length()),a=shoulder.distanceTo(elbow),b=elbow.distanceTo(wrist);
+    const axial=clamp((d*d+b*b-a*a)/(2*d*Math.max(.001,b)),-1,1);
+    const dot=tangent.dot(ray),radial=Math.sqrt((1-axial*axial)*Math.max(0,1-dot*dot));
+    const limit=Math.acos(clamp((.57-axial*dot)/Math.max(.001,radial),-1,1));
+    upper.set(sign*.22,-1,sign*.77);
+    upper.addScaledVector(ray,-upper.dot(ray)).normalize();
+    tangent.addScaledVector(ray,-dot).negate().normalize();
+    const angle=Math.atan2(normal.crossVectors(tangent,upper).dot(ray),tangent.dot(upper));
+    const lower=contact*(1-ease(((s.action?.h??1)-1)/.24));
+    const swivel=Math.min(.96,limit);
+    if(tangent.lengthSq()>.01)pole.lerp(tangent.applyAxisAngle(ray,clamp(angle,-swivel,swivel)),lower);
+  }
   pole.normalize();
   if(continuous)pole.lerp(s.pole,Math.exp(-dt*37));
   s.pole.copy(pole);

@@ -24,7 +24,12 @@ export function solveLimb(upper, fore, hand, target, poleDir, w) {
   _d.copy(target).sub(_S);
   let dist = _d.length();
   if (dist < 1e-6 || Math.min(L1,L2)<1e-5) return;
-  const maxR = (L1 + L2) * 0.995, minR = Math.abs(L1 - L2) + 0.02;
+  // Law of cosines. Keep flexion inside the joint's range even when
+  // a target crosses the shoulder or hip. Leave a small extension margin.
+  const knee=!!fore.name?.endsWith('Leg');
+  const fold=knee?2.49:2.68;
+  const maxR=(L1+L2)*.995;
+  const minR=Math.sqrt(L1*L1+L2*L2+2*L1*L2*Math.cos(fold));
   dist = Math.min(maxR, Math.max(minR, dist));
   _d.normalize();
   const a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist);

@@ -24,6 +24,15 @@ const styles = [
   touch,
   patience,
 }));
+// Per-hero technique affects the preparation and recovery, never the
+// authoritative reach, contact time or launch velocity.
+for(const s of styles){
+  s.coil=1+s.pressure*.14-s.touch*.08;
+  s.takeBack=.95+s.patience*.16-s.touch*.11;
+  s.follow=1+s.pressure*.14+s.touch*.10;
+  s.outside=.61+s.touch*.07;
+  s.balance=.042+s.patience*.018;
+}
 export const variantStyle = (index) => styles[index] || styles[0];
 
 // Finite traction. Spend the first part of a reversal braking the planted

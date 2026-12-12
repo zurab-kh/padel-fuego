@@ -1,4 +1,5 @@
 import * as Fuego from './core/index.js';
+import {animateHands} from './hands.js';
 import {windUp,swingArms} from './impact.js';
 import {aimBone} from './limb.js';
 import {resetStance,plantLegs} from './footwork.js';
@@ -283,6 +284,7 @@ export function createBodyController(assets,rtClip,updateSwoosh){
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
     if(b.Spine)twistBone(b.Spine,swing.twist*.43);
     if(b.Spine2 || b.Spine1)twistBone(b.Spine2 || b.Spine1,swing.twist*.57);
+    animateHands(pm,swing,dt);
     swingArms(pm,st,dt);
     if(st.preview && b.LeftHand){
       const tip=b.LeftHand.children.find(c=>c.isBone);

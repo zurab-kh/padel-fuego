@@ -100,15 +100,20 @@ export function plantLegs(pm,st,dt,yaw,jump){
   const s=pm.stance;
   if(!s)return;
   const hips=pm.bones.Hips,sp=st.speed||0;
-  // Release the two planted feet into a real stride, stroke or jump.
+  // Release the two planted feet into a real stride or jump.
   const still=1-smooth((sp-0.12)/1.15);
   s.idle=s.idle===undefined || dt>0.1?still:s.idle+(still-s.idle)*(1-Math.exp(-dt*23));
-  const stand=s.idle*(1-pm.strokeW)*(1-(pm.celeW||0))*
+  const stand=s.idle*(1-(pm.celeW||0))*
     (1-smooth(jump/0.045))*(1-smooth(Math.abs(st.mood||0)*2));
   s.hips.copy(hips.position);s.pelvisPre.copy(hips.quaternion);
   for(let i=0;i<s.bones.length;i++)s.rest[i].copy(s.bones[i].quaternion);
   s.saved=true;
-  heading.setFromAxisAngle(up,yaw);
+  // During a stationary stroke the pelvis rotates over planted shoes.
+  // Unlock on a step or jump, then settle the heel before the next turn.
+  const held=stand>.45 && (pm.swingRig?.weight||0)>.06;
+  if(s.soleYaw===undefined||dt>.12||jump>.015||sp>1.3)s.soleYaw=yaw;
+  if(!held)s.soleYaw+=(yaw-s.soleYaw)*(1-Math.exp(-dt*12));
+  heading.setFromAxisAngle(up,s.soleYaw);
   const preview=!!st.preview;
   // Absorb a change of direction through the outside leg. Filter load
   // separately so short corrections from online snapshots cannot snap a knee.
@@ -116,8 +121,8 @@ export function plantLegs(pm,st,dt,yaw,jump){
   const impulse=preview?0:((pm.ax||0)*side-(pm.az||0)*forward);
   const load=Math.max(-1,Math.min(1,-impulse/14))*(1-smooth(jump/.025));
   s.load=(s.load||0)+(load-(s.load||0))*(1-Math.exp(-dt*15));
-  const swing=pm.swingRig;
-  const halfWidth=preview?0.192:0.235+Math.abs(s.load)*0.022+.019*Math.abs(swing?.pressure||0);
+  const pressure=pm.swingRig?.pressure||0;
+  const halfWidth=preview?0.192:0.235+Math.abs(s.load)*0.022;
   const bend=preview?0.034:0.055;
   const sway=preview?Math.sin(st.previewTime*1.6)*0.012:s.load*0.038;
   const contact=jump<0.015 && sp>0.4 && sp<5.7 && Math.abs(st.mood||0)<0.05;
@@ -161,12 +166,12 @@ export function plantLegs(pm,st,dt,yaw,jump){
   hip.y+=correction*stand-crouch*stand*.83;
   hips.position.copy(hips.parent.worldToLocal(hip));hips.updateMatrixWorld(true);
   for(const l of s.legs){
-    pole.set(l.sign*0.29+s.load*.09,0,1).applyQuaternion(heading);
+    pole.set(l.sign*0.29+s.load*.09-pressure*.085,0,1).applyQuaternion(heading);
     const weight=Math.max(stand, l.anchor.locked?1:0, smooth(crouch/0.04));
     solveLimb(l.upper,l.lower,l.foot,l.goal,pole,weight);
     // Preserve the ankle's world orientation across knee IK. A planted
     // sole is level. A running foot retains the roll from the animation.
-    q.setFromAxisAngle(up,yaw+l.sign*0.145).multiply(l.bind);
+    q.setFromAxisAngle(up,s.soleYaw+l.sign*0.145).multiply(l.bind);
     l.orientation.slerp(q,stand);
     l.lower.getWorldQuaternion(parent).invert();
     l.foot.quaternion.copy(parent.multiply(l.orientation));

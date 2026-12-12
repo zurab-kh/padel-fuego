@@ -126,3 +126,36 @@ test('3x phone retains density in landscape and recovers after rotation',()=>{
     b.reset();
   }
 });
+
+import {collideBlade, sweepFace, HALF_DEPTH} from '../public/js/engine/blade.js';
+
+test('swept ball hits the face between ticks, clips the bevel and ignores misses and separation',()=>{
+  const front=sweepFace([0,0,.4],[0,0,-.4],C.RS);
+  assert.ok(Math.abs(.4-.8*front.fraction-HALF_DEPTH-C.RS)<1e-6);
+  assert.deepEqual(front.normal,[0,0,1]);
+  const rim=sweepFace([.145,0,.3],[.145,0,-.3],C.RS);
+  assert.ok(rim.normal[0]>.4 && rim.normal[2]<.95);
+  assert.equal(sweepFace([.17,0,.3],[.17,0,-.3],C.RS),null);
+  assert.equal(sweepFace([0,0,.04],[0,0,.2],C.RS),null);
+});
+
+test('both court ends share impulse, eccentricity, aim and finite assisted reach',()=>{
+  for(const team of [0,1]){
+    const sign=team?-1:1;
+    const drive=(offset,aim=0,power=.6)=>{
+      const to=[(.45+offset)*sign,1,4.65*sign],from=[to[0],1,to[2]-16*C.DT*sign];
+      return collideBlade({player:{x:0,z:5*sign},team,kind:'drive',aim,power,
+        from,to,predicted:to,dt:C.DT,radius:C.RS});
+    };
+    const centre=drive(0),edge=drive(.94);
+    assert.ok(centre.timeBack>0 && centre.timeBack<C.DT);
+    assert.ok(centre.impulse>edge.impulse && edge.oblique<1);
+    assert.ok(drive(0,0,1).impulse>drive(0,0,0).impulse);
+    assert.ok(drive(0,.8).normal[0]*sign>0);
+    assert.equal(drive(.97),null);
+    const launch=impact=>makeShot({kind:'drive',team,p:impact.ball,impact,power:.6,rnd:()=>.5});
+    assert.ok(Math.hypot(...launch(centre).v)>Math.hypot(...launch(edge).v));
+    assert.deepEqual(launch(centre),launch(drive(0)));
+    assert.notEqual(launch(edge).tp,launch(centre).tp);
+  }
+});

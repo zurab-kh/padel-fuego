@@ -1,3 +1,4 @@
+import {BONES} from './draw-list.js';
 // Material model shared by the two drivers. Shader bodies use only constructors,
 // local declarations and arithmetic common to both languages.
 const lighting = `
@@ -426,7 +427,7 @@ layout(std140) uniform ObjectData { mat4 model; mat4 inverseT; vec4 color; vec4 
 const head = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 export const glScene = {
   vs: head+blocks+`
-layout(std140) uniform Rig { mat4 pose[32]; } rig;
+layout(std140) uniform Rig { mat4 pose[${BONES}]; } rig;
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 tex;
@@ -493,7 +494,7 @@ function wg(body) {
 export const gpuScene = `
 struct Camera { vp:mat4x4f, light:mat4x4f, eye:vec4f, right:vec4f, up:vec4f, arena:vec4f, athletes:array<vec4f,4> }
 struct Item { model:mat4x4f, inverseT:mat4x4f, color:vec4f, glow:vec4f, uv:vec4f, flags:vec4f, surface:vec4f, opts:vec4f, cloth:vec4f, hair:vec4f }
-struct Rig { pose:array<mat4x4f,32> }
+struct Rig { pose:array<mat4x4f,${BONES}> }
 @group(0) @binding(0) var<uniform> cam:Camera;
 @group(1) @binding(0) var<uniform> obj:Item;
 @group(1) @binding(1) var<uniform> rig:Rig;

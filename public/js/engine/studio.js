@@ -1,3 +1,6 @@
+import {C,makeShot} from '../physics.js';
+import {collideBlade} from './blade.js';
+
 // The locker reuses the active renderer, court, skeletons and material cache.
 export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
   const el=id=>document.getElementById(id);
@@ -12,10 +15,22 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     ['Por 3','por3',2.12,1]
   ].map(([label,kind,h,side])=>{
     const over=h>1.75;
-    return {label,kind,h,side,over,cp:[-side*(over?.2:kind==='serve'?.32:.45),h,4.35]};
+    const cp=[-side*(over?.2:kind==='serve'?.32:side<0?.58:.69),h,4.35];
+    const incoming=kind==='serve'?[0,.7,0]:[0,over?-3:-.2,-12];
+    const impact=collideBlade({player:{x:0,z:4},team:1,kind,aim:0,power:.6,
+      from:cp.map((x,i)=>x-incoming[i]*C.DT),to:cp,predicted:cp,dt:C.DT,radius:C.RS});
+    const result=makeShot({team:1,kind,p:cp,impact,aim:0,power:.6,rnd:()=>.5});
+    return {label,kind,h,side,over,cp:result.p,incoming,contact:result.contact,velocity:result.v,top:result.tp};
   });
-  function sample(t,dt){
+  const ball=[0,0,0];
+  function sample(t,dt,renderBall=true){
     const shot=shots[index];
+    if(renderBall){
+      const v=t<0?shot.incoming:shot.velocity;
+      for(let i=0;i<3;i++)ball[i]=shot.cp[i]+t*v[i];
+      ball[1]-=C.G*t*t*.5;
+      scene.setBall(ball,Math.abs(t)<.28 && ball[1]>0,'studio');
+    }
     scene.posePlayer(model,{x:0,z:4,yaw:0,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:shot.cp,
       prep:t<0?{...shot,dt:-t,w:Math.min(1,(t+.63)/.4)}:null,
       swing:t>=0?{...shot,t,p:Math.min(1,t/(shot.over?.62:.55))}:null},dt);
@@ -27,7 +42,7 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     freeze.setAttribute('aria-pressed',String(frozen));
     // Scrub the actual rig from ready to impact, including planted feet.
     if(frozen){
-      for(let f=-36;f<=0;f++)sample(f/60,1/60);
+      for(let f=-36;f<=0;f++)sample(f/60,1/60,f===0);
       time=1.26;
     }
   }
@@ -38,6 +53,7 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     else {freeze.textContent='Стоп-кадр';freeze.setAttribute('aria-pressed','false');}
   };
   function close(){
+    if(mode===3)scene.setBall(ball,false);
     if(model)scene.removePlayer(model);
     model=null;mode=0;freeze.hidden=true;frozen=false;
     scene.debugCam(null);
