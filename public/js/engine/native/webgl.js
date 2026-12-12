@@ -32,6 +32,7 @@ export function webGL(canvas) {
   const main=program(glScene.vs,glScene.fs);
   const loc=(p,name)=>gl.getUniformLocation(p,name);
   gl.uniform1i(loc(main,'albedo'),0);gl.uniform1i(loc(main,'fibers'),1);gl.uniform1i(loc(main,'depthMap'),2);gl.uniform1i(loc(main,'skyline'),3);gl.uniform1i(loc(main,'detailMap'),4);
+  gl.uniform1i(loc(main,'indirect'),5);
   const depth=program(glScene.vs,glScene.depth);
   gl.uniform1i(loc(depth,'shadowPass'),1);
   const post=program(glScene.screen,glScene.post);
@@ -162,6 +163,7 @@ export function webGL(canvas) {
     stats.calls=stats.triangles=0;
     const items=collect(scene,camera,quality,time);
     bind(3,pool.texture(scene.userData.skyline).tex);
+    bind(5,pool.texture(scene.userData.indirect).tex);
     if(quality!=='low')draw(items,true);
     draw(items,false);
     const {w,h}=t;

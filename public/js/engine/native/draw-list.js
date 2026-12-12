@@ -19,7 +19,13 @@ export function packVertices(o, out) {
   const skin=o.isSkinnedMesh && !o.material.vertexColors;
   if(skin && !o.geometry.boundingBox)o.geometry.computeBoundingBox();
   const box=o.geometry.boundingBox, height=skin ? box.max.y-box.min.y : 1;
-  const types=skin ? o.skeleton.bones.map(b=>/Spine|Hips/.test(b.name)?1:/Head/.test(b.name)?2:0) : null;
+  const types=skin ? o.skeleton.bones.map(({name})=>{
+    if(/Spine|Hips/.test(name))return 1;
+    if(/Head/.test(name))return 2;
+    if(/ForeArm$/.test(name))return 3;
+    if(/Arm$|UpLeg$/.test(name))return 4;
+    return /Leg$/.test(name)?3:0;
+  }) : null;
   out ??= new Float32Array(STRIDE * n * copies);
   for (let i=0, k=0; i<n; i++) {
     for (let j=0; j<copies; j++, k+=STRIDE) {
@@ -36,16 +42,20 @@ export function packVertices(o, out) {
       out[k+10]=a.color?.getZ(i) ?? 1;
       out[k+11]=a.color?.itemSize===4 ? a.color.getW(i) : 1;
       if (a.skinWeight) {
-        let torso=0, head=0;
+        let torso=0, head=0, proximal=0, distal=0;
         for (let c=0;c<4;c++) {
           out[k+12+c]=a.skinIndex[channels[c]](i);
           out[k+16+c]=a.skinWeight[channels[c]](i);
           const type=types?.[out[k+12+c]];
           if(type===1)torso+=out[k+16+c];
           if(type===2)head+=out[k+16+c];
+          if(type===3)distal+=out[k+16+c];
+          if(type===4)proximal+=out[k+16+c];
         }
         if(skin && a.shoe){out[k+10]=a.shoe.getX(i);out[k+11]=a.shoe.getY(i);}
         if(skin) motionMasks((out[k+1]-box.min.y)/height,out[k+2]/height,torso,head,out,k+8);
+        // Share the hair lane: only elbow/knee blends carry negative values.
+        if(skin && distal*proximal>0)out[k+9]=-4*distal*proximal;
       }
     }
   }
@@ -87,7 +97,7 @@ export function createDrawList(api) {
   const frustum=new Float32Array(24);
   let indoor=null;
   const items=[], cache=new WeakMap();
-  let camera, palettes;
+  let camera, palettes, athlete;
   const mirrors=[];
   function reflectPlayers() {
     // Reuse the bone palette and geometry. Reflect in world space, then
@@ -117,6 +127,11 @@ export function createDrawList(api) {
   }
 
   function visit(o) {
+    if(o.userData.athlete && athlete<64){
+      const e=o.matrixWorld.elements;
+      view[athlete++]=e[12];view[athlete++]=e[14];
+      view[athlete++]=Math.max(0,e[13]);view[athlete++]=1;
+    }
     if (!(o.isMesh || o.isSprite || o.isPoints || o.isLine)) return;
     const m=o.material;
     if (!m.visible || m.opacity<=0) return;
@@ -195,6 +210,7 @@ export function createDrawList(api) {
     view[39]=quality==='high'?2:quality==='mid'?1:0;
     view[43]=quality==='high'?2048:1024;
     items.length=0; palettes=1;
+    athlete=48;view.fill(0,48);
     scene.traverseVisible(visit);
     view[44]=scene.userData.venue||0;
     view[45]=scene.userData.cheer||0;

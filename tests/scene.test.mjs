@@ -53,6 +53,7 @@ test('scene loads the complete roster and blends poses into independent GPU pale
     freeMesh: noop,
     upload: (view, draws, n, palettes, count) => {
       assert.ok(view.every(Number.isFinite));
+      for(let j=48;j<64;j+=4)assert.equal(view[j+3],1);
       assert.ok(draws.subarray(0, n * 64).every(Number.isFinite));
       assert.ok(palettes.subarray(0, count * 32 * 16).every(Number.isFinite));
       assert.equal(count, 5);
@@ -180,4 +181,50 @@ test('continuous grip through preparation, impact and follow-through',async()=>{
       }
     }
   }finally{Math.random=random;scene.dispose()}
+});
+import { bakeCourt } from '../public/js/engine/irradiance.js';
+import { addTurf } from '../public/js/engine/surfaces.js';
+
+test('indirect light has three distinct unclipped planes per venue and deterministic colour bleed',()=>{
+  const planes=[0,1,2,3].map(bakeCourt);
+  const bytes=17*25*4;
+  for(const [city,data] of planes.entries()){
+    assert.equal(data.length,3*bytes);
+    assert.deepEqual(data,bakeCourt(city));
+    for(let i=0;i<data.length;i++){
+      if(i%4===3)assert.equal(data[i],255);
+      else assert.ok(data[i]<255);
+    }
+    assert.notDeepEqual(data.slice(0,bytes),data.slice(bytes,2*bytes));
+    assert.notDeepEqual(data.slice(bytes,2*bytes),data.slice(2*bytes));
+  }
+  const center=4*(12*17+8);
+  assert.ok(planes[3][center]>planes[0][center]);
+  assert.ok(planes[1][center+2]>planes[1][center]*3);
+});
+
+test('Lisbon apron swaps maps atomically even when the player leaves during loading',()=>{
+  setup();
+  const waiting=[],meshes=[],ImageClass=globalThis.Image;
+  globalThis.Image=class {constructor(){waiting.push(this);}};
+  const turf=addTurf({add:m=>meshes.push(m)});
+  try{
+    const material=meshes.find(m=>m.position.y<0).material;
+    const fallback=material.map;
+    turf.venue(0);
+    assert.equal(waiting.length,0);
+    turf.venue(3);
+    assert.equal(waiting.length,2);
+    waiting[0].onload();
+    assert.equal(material.map,fallback);
+    turf.venue(1);
+    waiting[1].onload();
+    assert.equal(material.map,fallback);
+    turf.venue(3);
+    assert.equal(waiting.length,2);
+    assert.equal(material.userData.fuego,11);
+    assert.equal(material.map.image,waiting[0]);
+    assert.equal(material.map.detail.image,waiting[1]);
+    for(const image of waiting)assert.ok(bytes(image.src).byteLength>1000);
+  }finally{turf.dispose();globalThis.Image=ImageClass;}
 });

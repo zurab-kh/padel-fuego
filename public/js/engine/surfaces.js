@@ -92,7 +92,34 @@ export function addTurf(court) {
     floor.material.roughnessMap = detailed ? turfN.tr : null;
     floor.material.needsUpdate = true;
   }
-  return { detail, fibers: turfN.tn };
+  // Bind the pair atomically so a slow normal map can never be replaced
+  // by a cached white texture. Keep the painted apron on decode failure.
+  let stone, hall=false, disposed=false;
+  function applyApron(){
+    const use=hall && stone?.image && stone.detail.image;
+    apron.material.map=use?stone:apronMap;
+    apron.material.userData.fuego=use?11:1;
+  }
+  function venue(city){
+    hall=city===3;
+    if(hall && !stone){
+      stone=new F.CanvasTexture(null);
+      stone.detail=new F.CanvasTexture(null);
+      stone.colorSpace=F.SRGBColorSpace;
+      stone.wrapS=stone.wrapT=F.RepeatWrapping;
+      stone.repeat.set(23.4/4.2,29.6/4.2);
+      for(const [texture,name] of [[stone,'diff'],[stone.detail,'nor_gl']]){
+        const image=new Image();
+        image.onload=()=>{if(!disposed){texture.image=image;applyApron();}};
+        image.src='assets/stone/stone_'+name+'.jpg';
+      }
+    }
+    applyApron();
+  }
+  function dispose(){
+    disposed=true;stone?.detail.dispose();stone?.dispose();apronMap.dispose();
+  }
+  return { detail, venue, dispose, fibers: turfN.tn };
 }
 
 export function courtGlass() {

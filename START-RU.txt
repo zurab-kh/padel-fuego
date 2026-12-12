@@ -1,4 +1,4 @@
-PADEL FUEGO 3.3.0    /    PRO TOUR
+PADEL FUEGO 4.0.0    /    PRO TOUR
 Windows x64
 
 1. Распакуйте архив целиком в папку, где можно сохранять файлы.

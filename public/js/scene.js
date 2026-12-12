@@ -9,6 +9,7 @@ import { FrameBudget } from './engine/budget.js';
 import { createTrail } from './engine/trail.js';
 // PADEL FUEGO — Fuego scene: arena, court, players, ball, effects, broadcast camera.
 import * as Fuego from './engine/core/index.js';
+import { courtLight } from './engine/irradiance.js';
 import { addTurf, courtGlass } from './engine/surfaces.js';
 import { canvasTex } from './engine/textures.js';
 import { buildArena } from './engine/arena.js';
@@ -63,7 +64,7 @@ export function createScene(canvas, opts = {}) {
   backdrop.rotation.y = Math.PI*0.25;
   scene.add(backdrop);
   let currentCity=-1;
-  const skies={};
+  const skies={}, lighting=[];
   function setVenue(city=0) {
     if(![0,1,2,3].includes(city))city=0;
     if(currentCity===city)return;
@@ -74,6 +75,8 @@ export function createScene(canvas, opts = {}) {
     sky.wrapS=Fuego.RepeatWrapping;
     sky.repeat.set(4,1);
     scene.userData.skyline=sky;
+    scene.userData.indirect=lighting[city]??=courtLight(city);
+    turf.venue(city);
     backdrop.material.map=sky;
     backdrop.material.color.setScalar(city===1?1.08:0.8);
     arena.venue(city);
@@ -988,6 +991,7 @@ export function createScene(canvas, opts = {}) {
     const src = assets.chars[variant % assets.chars.length];
     const model = cloneRig(src.scene);
     const g = new Fuego.Group(); const body = new Fuego.Group(); g.add(body); body.add(model);
+    g.userData.athlete=true;
     const bones = {};
     model.traverse((o) => { if (o.isBone) { const m = o.name.match(/(Hips|Spine1|Spine2|Spine|Neck|Head|RightArm|RightForeArm|RightHand|LeftArm|LeftForeArm|LeftHand|LeftUpLeg|LeftLeg|LeftFoot|RightUpLeg|RightLeg|RightFoot)$/); if (m && !bones[m[1]]) bones[m[1]] = o; } });
     const mixer = new Fuego.AnimationMixer(model);
@@ -1952,6 +1956,8 @@ export function createScene(canvas, opts = {}) {
     window.removeEventListener('orientationchange', settle);
     screen.orientation?.removeEventListener?.('change', settle);
     window.visualViewport?.removeEventListener('resize', resize);
+    for(const map of lighting)map?.dispose();
+    turf.dispose();
     for(const sky of Object.values(skies))sky?.dispose();
     for(const job of portraitCache.values())job.then(geo=>geo?.dispose());
     portraitCache.clear();

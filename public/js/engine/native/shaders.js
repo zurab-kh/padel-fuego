@@ -40,6 +40,14 @@ const lighting = `
     float detailWeight=1.0-smoothstep(3.0,12.0,length(cam.eye.xyz-world));
     n=normalize(n+(tanU*bump.x+tanV*bump.y)*inv*mix(0.13,0.68,detailWeight));
   }
+  // Match bright body albedo to portrait exposure. Restrict the warm
+  // correction to lightly saturated skin, excluding white bands and kits.
+  if(obj.flags.x>0.5 && obj.opts.w<0.5){
+    float red=max(base.r,0.001);
+    float neutral=smoothstep(0.52,0.77,base.g/red)*smoothstep(0.33,0.57,base.b/red);
+    float skinTone=smoothstep(0.055,0.18,base.r-base.b)*neutral*smoothstep(0.29,0.67,red);
+    base=base*mix(vec3(1.0),vec3(0.68,0.57,0.5),skinTone);
+  }
   if(opacity<obj.glow.a){discard;}
   vec3 lit = base;
   float q = cam.right.w;
@@ -75,6 +83,19 @@ const lighting = `
   } else if (mode > 0.0) {
     float rough = clamp(obj.surface.x,0.08,1.0);
     float metal = obj.surface.y;
+    if(mode==11.0){
+      float mineral=dot(base,vec3(0.26,0.6,0.14));
+      base=base*vec3(0.88,0.77,0.64);
+      metal=0.0;
+      rough=0.62;
+      if(q>0.0){
+        vec3 pores=relief(uv)*2.0-vec3(1.0);
+        float pool=smoothstep(-0.45,0.5,sin(world.x*1.72+sin(world.z))+0.55*sin(world.z*3.1)+mineral);
+        rough=mix(0.71,0.22,pool)+0.13*abs(pores.x);
+        base=base*(1.0-0.34*pool);
+        n=normalize(n+vec3(pores.x,0.0,-pores.y)*mix(0.76,0.22,pool));
+      }
+    }
     if (mode == 2.0) {
       if(cam.arena.x==0.0){base=base*vec3(1.0,0.83,0.9);}
       if(cam.arena.x==1.0){base=base*vec3(0.98,0.56,1.22);}
@@ -126,7 +147,7 @@ const lighting = `
       float mullion=abs(fract(bay/0.687)-0.5);
       float grille=0.56+0.44*smoothstep(0.0,0.14,min(bar,mullion));
       float sunlight=aperture*grille*visibility*max(0.0,dot(n,sun));
-      radiance=vec3(0.36,0.45,0.55)+vec3(2.85,2.02,1.1)*sunlight;
+      radiance=vec3(0.19,0.28,0.41)+vec3(3.55,2.35,1.14)*sunlight;
       radiance=radiance+vec3(0.24,0.16,0.09)*max(0.0,-n.x);
       if(mode==2.0){
         base=mix(base*vec3(1.05,0.86,0.59),base,smoothstep(0.15,0.6,base.r));
@@ -162,6 +183,24 @@ const lighting = `
         gloss = gloss+lamp*flux*pow(max(dot(refl,l),0.0),mix(125.0,8.0,rough))*(1.0-rough);
       }
     } else { radiance = radiance + vec3(0.2); }
+    if(q>0.0 && world.y<9.0){
+      // Three layers at 0.65/3.65/6.65 m. Half-texel inset prevents
+      // bilinear samples from leaking into adjacent layers.
+      float level=clamp((world.y-0.65)/3.0,0.0,2.0);
+      float layer=min(floor(level),1.0);
+      vec2 grid=clamp(world.xz/1.5+vec2(8.0,12.0),vec2(0.0),vec2(16.0,24.0));
+      vec2 st=(grid+vec2(0.5,0.5+25.0*layer))/vec2(17.0,75.0);
+      vec3 bounce=mix(probe(st),probe(st+vec2(0.0,1.0/3.0)),level-layer);
+      float shade=1.0;
+      if(mode==2.0){
+        for(int a=0;a<4;a++){
+          vec4 foot=cam.athletes[a];
+          vec2 offset=world.xz-foot.xy;
+          shade=shade-0.31*foot.w*exp(-dot(offset,offset)*2.65-foot.z*3.0);
+        }
+      }
+      radiance=(radiance+bounce*(1.26-0.66*n.y))*max(0.38,shade);
+    }
     vec3 env = mix(vec3(0.015,0.09,0.13),vec3(0.30,0.42,0.6),smoothstep(-0.15,0.38,refl.y));
     float band = abs(refl.y-0.13);
     vec3 led = mix(vec3(1.0,0.23,0.04),vec3(0.04,0.58,1.0),smoothstep(-0.28,0.28,refl.x));
@@ -177,9 +216,19 @@ const lighting = `
       float portal=1.0-smoothstep(1.58,1.92,length(vec2(winZ,max(0.0,winY-9.02))));
       portal=portal*smoothstep(1.94,2.2,winY)*(1.0-smoothstep(20.0,22.0,abs(world.z+reach*refl.z)));
       env=vec3(0.08,0.062,0.041)+portal*vec3(1.45,1.13,0.63);
-      if(mode==3.0){
+      if(mode==3.0 || mode==11.0){
         float lattice=abs(fract(winY/0.875+0.19)-0.5);
-        env=env*(0.6+0.4*smoothstep(0.01,0.09,lattice));
+        float crossbar=abs(fract(winZ/0.687)-0.5);
+        env=env*(0.5+0.5*smoothstep(0.01,0.10,min(lattice,crossbar)));
+        if(mode==11.0){
+          float endRun=(22.0-world.z*sign(refl.z))/max(0.01,abs(refl.z));
+          float xHit=world.x+endRun*refl.x;
+          float yHit=world.y+endRun*refl.y;
+          float endBay=abs(fract(xHit/4.4)-0.5)*4.4;
+          float endLight=(1.0-smoothstep(1.43,1.91,length(vec2(endBay,max(0.0,yHit-9.02)))))*smoothstep(1.8,2.4,yHit);
+          env=env+vec3(1.0,0.83,0.58)*endLight*step(abs(xHit),13.2);
+          env=env*(1.0+1.6*(1.0-rough));
+        }
       }
       led=vec3(0.73,0.58,0.35);
     }
@@ -198,20 +247,32 @@ const lighting = `
       float luminance=dot(base,vec3(0.21,0.72,0.07));
       float dark=1.0-smoothstep(0.018,0.095,luminance);
       float warm=smoothstep(0.022,0.18,base.r-base.b)*smoothstep(0.012,0.07,base.g-base.b);
+      float clothMask=0.0;
+      if(mode==7.0){clothMask=tint.b;}
+      warm=warm*(1.0-clothMask)*smoothstep(0.29,0.52,base.g/max(0.001,base.r));
       float wrap=max(0.0,dot(n,-sun)*0.55+0.45);
       vec3 rimLight=mix(vec3(1.0,0.56,0.26),vec3(0.24,0.68,1.0),smoothstep(-0.45,0.45,n.x));
       lit=lit+vec3(0.21,0.068,0.028)*warm*wrap+rimLight*fres*(0.18+0.17*dark);
       // Broad cheek fill and a tangent highlight on dark hair. Fade fine
       // material features outside the close-up to prevent shimmer.
       float closeup=1.0-smoothstep(2.6,5.0,length(world-cam.eye.xyz));
-      float sheen=pow(max(0.0,1.0-abs(n.y-0.44)),8.0);
+      vec3 halfSun=normalize(sun+eye);
+      float halfDot=clamp(dot(n,halfSun),0.0,1.0);
+      float skinSpec=0.12*pow(halfDot,24.0)+0.18*pow(halfDot,90.0);
+      lit=lit+warm*closeup*(vec3(1.0,0.91,0.81)*skinSpec*visibility+vec3(0.12,0.029,0.012)*fres);
+      vec3 tangent=vec3(0.01,1.0,0.12)-n*dot(n,vec3(0.01,1.0,0.12));
+      float axis=dot(halfSun,normalize(tangent+vec3(0.001,0.0,0.0)));
+      float sheen=pow(max(0.0,1.0-axis*axis),14.0)*halfDot*(1.0-clothMask);
       float strands=0.85+0.15*sin(uv.x*398.0+sin(uv.y*52.0));
-      lit=lit+closeup*(rimLight*dark*sheen*strands*0.074+base*warm*(1.0-nv)*0.23);
+      lit=lit+closeup*(rimLight*dark*sheen*strands*0.19+base*warm*(1.0-nv)*0.23);
       if(mode==7.0){
         float fabric=tint.b;
-        float thread=sin(uv.x*1420.0)*sin(uv.y*1260.0);
+        float thread=sin((uv.x+uv.y)*1060.0)*sin((uv.y-uv.x)*1100.0);
         float nearFade=1.0-smoothstep(2.0,4.0,length(world-cam.eye.xyz));
-        float folds=sin(uv.y*89.0+sin(uv.x*43.0)*2.1)*0.043;
+        float tension=dot(obj.cloth.xyz,n)*115.0;
+        float pleat=uv.y*89.0+sin(uv.x*43.0)*2.1+tension;
+        float folds=sin(pleat)*0.075+cos(pleat*2.0)*0.032;
+        lit=lit+base*fabric*(0.12*pow(1.0-halfDot,3.0)+0.04*cos(pleat));
         lit=lit*(1.0+fabric*nearFade*(thread*0.036+folds))+fabric*rimLight*fres*0.13;
       }
     }
@@ -237,17 +298,31 @@ const lighting = `
   float dist = length(world-cam.eye.xyz);
   float fog = smoothstep(14.0,42.0,dist)*obj.opts.y*0.19;
   if(cam.arena.x==3.0 && mode>0.0){
-    // Scattered light along the camera ray, bounded by the visible surface.
-    float air=0.0;
-    for(int k=0;k<5;k++){
-      vec3 sampleAt=world+eye*dist*((float(k)+0.5)*0.2);
-      float shaft=abs(fract((sampleAt.z-(sampleAt.x+13.2)*0.58)/4.4)-0.5);
-      float fromSill=sampleAt.y+(sampleAt.x+13.2)*0.5;
-      air=air+(1.0-smoothstep(0.25,0.46,shaft))*(1.0-smoothstep(8.7,10.6,fromSill));
-    }
-    float veil=min(0.17,dist*0.0035)*(0.4+air*0.12);
-    lit=mix(lit,vec3(0.67,0.47,0.26),veil);
-    fog=fog*0.5;
+    // Clip the view segment to the sunlit slab between sill and arch.
+    // Integrate the periodic window field analytically (two harmonics).
+    // No temporal jitter or regularly spaced slices on grazing camera rays.
+    float slope=eye.y+0.5*eye.x;
+    float invSlope=1.0/mix(slope,0.0001,1.0-step(0.0001,abs(slope)));
+    float startHeight=world.y+(world.x+13.2)*0.5;
+    float a0=(2.05-startHeight)*invSlope;
+    float a1=(10.22-startHeight)*invSlope;
+    float lo=clamp(min(a0,a1),0.0,dist);
+    float hi=clamp(max(a0,a1),0.0,dist);
+    vec3 midRay=world+eye*(0.5*(lo+hi));
+    float phaseZ=(midRay.z-0.58*(midRay.x+13.2))*1.427997;
+    float span=max(0.001,abs(eye.z-0.58*eye.x)*0.713998*(hi-lo));
+    float gate=0.63-0.51*cos(phaseZ)*sin(span)/span;
+    if(q>0.0){gate=gate-0.12*cos(phaseZ*2.0)*sin(2.0*span)/(2.0*span);}
+    float toward=pow(max(0.0,dot(eye,normalize(vec3(1.0,-0.5,0.58)))),5.0);
+    float depth=max(0.0,hi-lo)*max(0.0,gate)*(1.0-smoothstep(12.9,14.4,abs(midRay.x)));
+    float scatter=1.0-exp(-depth*(0.0065+0.032*toward));
+    lit=lit*exp(-0.0028*dist)+vec3(1.0,0.64,0.31)*scatter;
+    fog=fog*0.49;
+  }else if(mode>0.0 && mode<6.0 && q>0.0){
+    float sunset=1.0-step(0.5,cam.arena.x);
+    vec3 mist=mix(vec3(0.14,0.25,0.54),vec3(0.95,0.33,0.13),sunset);
+    float horizon=1.0-smoothstep(0.03,0.42,abs(eye.y));
+    lit=mix(lit,mist,horizon*smoothstep(8.0,42.0,dist)*0.11);
   }
   return vec4(mix(lit,vec3(0.022,0.038,0.088),fog)+emission,opacity);
 `;
@@ -264,7 +339,14 @@ const vertex = `
   vec4 wp = obj.model * inst * pos;
   if (obj.flags.x>0.5) {
     float wave = 0.79+0.21*sin(obj.cloth.w+position.y*35.0+position.x*16.0);
-    wp = wp + vec4(obj.cloth.xyz*(color.x*wave)+obj.hair.xyz*color.y,0.0);
+    wp = wp + vec4(obj.cloth.xyz*(color.x*wave)+obj.hair.xyz*max(0.0,color.y),0.0);
+    if(color.y<0.0 && cam.right.w>0.0){
+      // Restore up to 9 mm of volume when linear skinning collapses
+      // normals on the inside of a bend. Rigid hands and shoes stay pinned.
+      vec3 axisN=(obj.inverseT*localN).xyz;
+      float compression=clamp(1.0-length(localN.xyz),0.0,0.6);
+      wp=wp+vec4(axisN/max(0.0001,length(axisN))*(-color.y*compression*0.015),0.0);
+    }
   }
   if (obj.surface.z==0.0 && abs(obj.surface.w)>4.0) {
     if (abs(obj.surface.w)>8.0) {wp.z=2.0*obj.surface.w-wp.z;}
@@ -322,19 +404,23 @@ const finish = `
     for (int i=-1;i<=1;i++) {
       for (int j=-1;j<=1;j++) {
         vec2 shift = vec2(float(i),float(j))*stepUV;
-        glow = glow + halo(uv+shift*3.4)*0.018+halo(uv+shift*6.6)*0.006;
+        glow = glow + halo(uv+shift*3.4)*0.015+halo(uv+shift*10.4)*0.007;
       }
     }
   }
   vec2 xy = uv*2.0-vec2(1.0);
-  c = (c+glow)*(1.0-0.075*dot(xy,xy));
+  c = (c+glow)*(1.0-0.055*dot(xy,xy));
+  // Soft highlight desaturation and split toning in scene-linear light.
+  float luma=dot(c,vec3(0.2126,0.7152,0.0722));
+  c=mix(c,vec3(luma),0.23*smoothstep(0.78,3.8,luma));
+  c=c*mix(vec3(0.94,1.0,1.075),vec3(1.044,1.01,0.96),smoothstep(0.025,0.67,luma));
   vec3 film = c*(c*2.51+vec3(0.03))/(c*(c*2.43+vec3(0.59))+vec3(0.14));
   return vec4(pow(clamp(film,vec3(0.0),vec3(1.0)),vec3(0.454545)),1.0);
 `;
 
 // Both backends use the same std140 layout. Slots are padded to 256 bytes.
 const blocks = `
-layout(std140) uniform Camera { mat4 vp; mat4 light; vec4 eye; vec4 right; vec4 up; vec4 arena; } cam;
+layout(std140) uniform Camera { mat4 vp; mat4 light; vec4 eye; vec4 right; vec4 up; vec4 arena; vec4 athletes[4]; } cam;
 layout(std140) uniform ObjectData { mat4 model; mat4 inverseT; vec4 color; vec4 glow; vec4 uv; vec4 flags; vec4 surface; vec4 opts; vec4 cloth; vec4 hair; } obj;
 `;
 const head = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
@@ -365,7 +451,8 @@ void main(){`+vertex+`
 in vec3 world,norm;
 in vec4 tint;
 in vec2 uv;
-uniform sampler2D albedo, fibers, skyline, detailMap;
+uniform sampler2D albedo, fibers, skyline, detailMap, indirect;
+vec3 probe(vec2 st){return textureLod(indirect,st,0.0).rgb;}
 vec3 relief(vec2 st){return texture(detailMap,st).rgb;}
 vec3 panorama(vec3 d,float r){return textureLod(skyline,vec2(0.5+atan(d.x,-d.z)*0.63662,clamp(d.y*1.95+0.29,0.06,0.94)),1.0+r*4.0).rgb;}
 uniform highp sampler2DShadow depthMap;
@@ -404,7 +491,7 @@ function wg(body) {
 }
 
 export const gpuScene = `
-struct Camera { vp:mat4x4f, light:mat4x4f, eye:vec4f, right:vec4f, up:vec4f, arena:vec4f }
+struct Camera { vp:mat4x4f, light:mat4x4f, eye:vec4f, right:vec4f, up:vec4f, arena:vec4f, athletes:array<vec4f,4> }
 struct Item { model:mat4x4f, inverseT:mat4x4f, color:vec4f, glow:vec4f, uv:vec4f, flags:vec4f, surface:vec4f, opts:vec4f, cloth:vec4f, hair:vec4f }
 struct Rig { pose:array<mat4x4f,32> }
 @group(0) @binding(0) var<uniform> cam:Camera;
@@ -419,6 +506,8 @@ fn relief(st:vec2f)->vec3f{return textureSample(detailMap,texSampler,st).rgb;}
 @group(0) @binding(3) var fibers:texture_2d<f32>;
 @group(0) @binding(4) var grassSampler:sampler;
 @group(0) @binding(5) var skyline:texture_2d<f32>;
+@group(0) @binding(6) var indirect:texture_2d<f32>;
+fn probe(st:vec2f)->vec3f{return textureSampleLevel(indirect,grassSampler,st,0.0).rgb;}
 fn panorama(d:vec3f,r:f32)->vec3f{return textureSampleLevel(skyline,grassSampler,vec2f(0.5+atan2(d.x,-d.z)*0.63662,clamp(d.y*1.95+0.29,0.06,0.94)),1.0+r*4.0).rgb;}
 struct Varyings {
   @builtin(position) clip:vec4f,
