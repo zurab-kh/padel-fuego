@@ -1,3 +1,4 @@
+import { strokes, strikeResponse } from './engine/strike.js';
 import { glassE, fenceContact, remainingTime } from './engine/contact.js';
 // PADEL FUEGO — deterministic ball physics + padel rules.
 // World: x = width (-5..5), y = up, z = length (-10..10). Net at z = 0.
@@ -416,10 +417,8 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
 
   let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
   let sv = 0, bx = 0;
-  const TOP = { serve: -0.3, drive: 1.0, volley: -0.5, lob: 0.5, drop: -1.6, bandeja: -1.1, vibora: -0.6, smash: 0.3, por3: 0, slice: -2.4, bajada: 1.4, chiquita: 0.7 };
-  // pace off the opponent's ball: a firm racket returns part of the incoming speed (blocks and counters)
-  const pace = clamp((inSpd - 14) * (kind === 'volley' ? 0.3 : 0.2), 0, 4.5);
-  let tp = (TOP[kind] ?? 0) + (fx === 'fire' ? 0.8 : 0);
+  const {transfer,pace,brush}=strikeResponse(strokes[kind] || strokes.drive,q,run,rc,inSpd,inTop,pw);
+  let tp = brush + (fx === 'fire' ? 0.8 : 0);
   if (kind === 'drive') tp += pw * 0.6;   // a full swing brushes up: more pace, more dip
   if (low) tp += 0.5;
   // the incoming spin carries over, reversed by the change of direction: block a topspin ball and it leaves with
@@ -518,6 +517,12 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   }
   // racket power: pace on hit shots (placed touch shots keep their timing)
   if (rp && kind !== 'lob' && kind !== 'drop' && kind !== 'chiquita' && kind !== 'por3') T /= 1 + 0.035 * rp;
+  // A glancing impact loses normal velocity. Feed it to the flight solver
+  // so clearance and the bot's dry planning use the same reduced impulse.
+  if(kind!=='serve' && kind!=='por3'){
+    T/=transfer;
+    depth*=1-(1-transfer)*(touch?0.42:0.83);
+  }
   const exact = kind === 'por3';
   let tz = kind === 'serve' ? opp * depth : opp * clamp(depth, 0.7, 9.6);
   if (kind !== 'serve') tx = clamp(tx, -4.6, 4.6);

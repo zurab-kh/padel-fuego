@@ -209,3 +209,7 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
 #previewBack{position:absolute;top:max(20px,var(--sat));left:max(20px,var(--sal))}
 #studio{position:relative;white-space:nowrap;z-index:2}
 @media(min-aspect-ratio:1/1){#studio{position:absolute;right:max(4vw,var(--sar));bottom:max(5vh,var(--sab))}}
+
+#freezeStroke{position:absolute;top:max(20px,var(--sat));right:max(20px,var(--sar));padding:10px 16px;border-radius:22px;color:white;font:700 13px Montserrat,sans-serif;background:#06132de0;border:1px solid #fff3}
+#freezeStroke[aria-pressed=true]{color:#06132d;background:var(--gold)}
+@media(max-width:365px){#views button{padding:0 10px}}

@@ -400,7 +400,7 @@ function shotFx(shot) {
   if (pl) {
     const side = Math.sign((shot.p[0] - pl.x) * rightSign(slotTeam(shot.by))) || 1;
     const over = shot.kind === 'smash' || shot.kind === 'bandeja' || shot.kind === 'vibora' || shot.kind === 'por3';
-    pl.swing = { t: Math.min(hostNow(), fin(shot.t0) ? shot.t0 : hostNow()), kind: shot.kind, side, h: shot.p[1], cp: [shot.p[0], shot.p[1], shot.p[2]], reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
+    pl.swing = { t: Math.min(hostNow(), fin(shot.t0) ? shot.t0 : hostNow()), kind: shot.kind, side, velocity: shot.v, top: shot.tp, h: shot.p[1], cp: [shot.p[0], shot.p[1], shot.p[2]], reach: shot.sv ? null : reachVec(shot.by, shot.p[0], shot.p[2], over ? 0.4 : side) };
   }
   const spd = Math.hypot(shot.v[0], shot.v[1], shot.v[2]);
   const big = shot.kind === 'smash' || shot.kind === 'por3' || shot.kind === 'vibora' || shot.fx === 'fire';
@@ -1023,7 +1023,7 @@ function updatePlayers(dt, now, poseDt) {
       const k = p.swing.kind, over = k === 'smash' || k === 'bandeja' || k === 'vibora' || k === 'por3';
       const el = now - p.swing.t, ph = el / (over ? 0.62 : 0.55);
       if (el > 0.58 && ballComing(t,now)) p.swing=null;
-      else if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
+      else if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, velocity:p.swing.velocity, top:p.swing.top, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
     }
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
@@ -1062,13 +1062,13 @@ function prepFor(i, now) {
     const at = serveAt(i), sk = clamp((now - G.phaseAt) / 0.45, 0, 1);
     const dt = at === null ? 1e9 : at - now;
     if (dt >= SERVE_WINDUP) return { w: 0, sk, side: 1, kind: 'serve', over: false, h: 0.85 };
-    return { w: clamp((SERVE_WINDUP - dt) / 0.3, 0, 1), sk, side: 1, kind: 'serve', over: false, dt: Math.max(0, dt), h: 0.85, cp: serveHandPos(i) };
+    const intent=i===mySlot?pendingServe?.g:null;
+    return { w: clamp((SERVE_WINDUP - dt) / 0.3, 0, 1), sk, side: 1, aim:intent?.aim, power:intent?.power, kind: 'serve', over: false, dt: Math.max(0, dt), h: 0.85, cp: serveHandPos(i) };
   }
   if (!ballComing(t, now)) return null;
   let dt, bx, by;
-  let bz = null;
   let cp = null;
-  if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; bz = ti.bz; cp = [ti.bx, ti.by, ti.bz]; }
+  if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; cp = [ti.bx, ti.by, ti.bz]; }
   else {
     if (designated(t, now) !== i) return null;
     const ic = getIC(i, now, speedOf(i), 0.05); if (!ic) return null;
@@ -1080,8 +1080,9 @@ function prepFor(i, now) {
   const near = Math.abs(players[i].z) < 4.5, over = by > 1.75;
   // the stroke already decided (the player's swipe waiting for the ball, a bot's plan) shapes the take-back
   const pk = plannedKind(i);
-  const kind = pk && OVER_KINDS.has(pk) === over ? pk : near ? 'volley' : 'drive';
-  return { w, side, h: by, cp, over, kind, dt, reach: bz !== null ? reachVec(i, bx, bz, over ? 0.4 : side) : null };
+  const kind = pk && OVER_KINDS.has(pk) === over ? pk : over ? 'smash' : near ? 'volley' : 'drive';
+  const intent=i===mySlot?(swipe?gesture(swipe):dragSwipe?gesture(dragSwipe):null):pk?botMem[i]?.plan?.c:null;
+  return { w, side, h: by, cp, over, kind, dt, aim:intent?.aim, power:intent?.power, reach: reachVec(i,bx,cp[2],over?.4:side) };
 }
 function plannedKind(i) {
   if (i === mySlot) {

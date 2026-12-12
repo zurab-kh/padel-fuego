@@ -116,7 +116,8 @@ export function plantLegs(pm,st,dt,yaw,jump){
   const impulse=preview?0:((pm.ax||0)*side-(pm.az||0)*forward);
   const load=Math.max(-1,Math.min(1,-impulse/14))*(1-smooth(jump/.025));
   s.load=(s.load||0)+(load-(s.load||0))*(1-Math.exp(-dt*15));
-  const halfWidth=preview?0.192:0.235+Math.abs(s.load)*0.022;
+  const swing=pm.swingRig;
+  const halfWidth=preview?0.192:0.235+Math.abs(s.load)*0.022+.019*Math.abs(swing?.pressure||0);
   const bend=preview?0.034:0.055;
   const sway=preview?Math.sin(st.previewTime*1.6)*0.012:s.load*0.038;
   const contact=jump<0.015 && sp>0.4 && sp<5.7 && Math.abs(st.mood||0)<0.05;
@@ -129,7 +130,11 @@ export function plantLegs(pm,st,dt,yaw,jump){
     lift=Math.max(lift,-low);
     pinFoot(l.anchor,l.goal,dt,contact,low);
     goal.set(l.sign*halfWidth,l.height+0.003,l.sign*0.044-0.024).applyQuaternion(heading);
-    goal.x+=st.x;goal.z+=st.z;
+    // Step toward a wide ball before moving the pelvis over that foot.
+    // Leave the first 12 cm to the weight transfer inside the stance.
+    const dx=pm.reachX||0,dz=pm.reachZ||0,distance=Math.hypot(dx,dz);
+    const step=distance>.12?(distance-.12)/distance:0;
+    goal.x+=st.x+step*dx;goal.z+=st.z+step*dz;
     l.goal.lerp(goal,stand);
   }
   // Correct only ground penetration. Never lower a jumping or swinging foot.
@@ -142,8 +147,8 @@ export function plantLegs(pm,st,dt,yaw,jump){
   hips.quaternion.slerp(s.pelvis,stand*(preview?0.86:0.56));
   hips.getWorldPosition(hip);
   goal.set(sway,0,-0.05).applyQuaternion(heading);
-  hip.x+=(st.x+goal.x-hip.x)*stand;
-  hip.z+=(st.z+goal.z-hip.z)*stand;
+  hip.x+=(st.x+goal.x+pm.body.position.x-hip.x)*stand;
+  hip.z+=(st.z+goal.z+pm.body.position.z-hip.z)*stand;
   // Extend out of the ready crouch at takeoff and flex again on landing.
   const crouch=(pm.crouch+Math.abs(s.load)*.028)*(1-smooth(jump/0.115));
   hip.y-=crouch;
@@ -153,7 +158,7 @@ export function plantLegs(pm,st,dt,yaw,jump){
     l.upper.getWorldPosition(goal);
     correction=Math.min(correction,l.hipY-bend-goal.y);
   }
-  hip.y+=correction*stand;
+  hip.y+=correction*stand-crouch*stand*.83;
   hips.position.copy(hips.parent.worldToLocal(hip));hips.updateMatrixWorld(true);
   for(const l of s.legs){
     pole.set(l.sign*0.29+s.load*.09,0,1).applyQuaternion(heading);

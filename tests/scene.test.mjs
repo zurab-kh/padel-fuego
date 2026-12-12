@@ -228,3 +228,127 @@ test('Lisbon apron swaps maps atomically even when the player leaves during load
     for(const image of waiting)assert.ok(bytes(image.src).byteLength>1000);
   }finally{turf.dispose();globalThis.Image=ImageClass;}
 });
+
+import { RACKETS } from '../public/js/rackets.js';
+import { strikeResponse, strokes } from '../public/js/engine/strike.js';
+
+test('shaft mesh runs through the grip, decals straddle the hit plane and fallback uses the same rig',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  const fallback=scene.makePlayer(0,'',false,0);
+  scene.posePlayer(fallback,{x:0,z:5,speed:0,mood:0,split:2},1/60);
+  assert.equal(fallback.paddle.parent,fallback.bones.RightHand);
+  assert.ok(fallback.swingRig.initialized);
+  scene.removePlayer(fallback);
+  await scene.loadAssets();
+  const pm=scene.makePlayer(0,'',false,0),p=pm.paddle;
+  const mesh=p.getObjectByProperty('isMesh',true);
+  scene.setRacket(pm,RACKETS[0]);
+  assert.ok(pm.rkDecals.front.position.z<0 && pm.rkDecals.back.position.z>0);
+  assert.equal(pm.rkDecals.front.position.z,-pm.rkDecals.back.position.z);
+  const a=mesh.geometry.attributes.position;
+  for(const height of [.01,.05,.294]){
+    const points=[];
+    for(let i=0;i<a.count;i++){
+      const v=p.worldToLocal(mesh.localToWorld(new Vector3().fromBufferAttribute(a,i)));
+      // Only the shaft, excluding the separate cord around the wrist.
+      if(height<.1 && Math.hypot(v.x,v.z)>.03)continue;
+      if(Math.abs(height-v.y)<.01)points.push(v);
+    }
+    assert.ok(points.length>10);
+    for(const axis of ['x','z']){
+      const coords=points.map(v=>v[axis]);
+      const centre=(Math.min(...coords)+Math.max(...coords))/2;
+      assert.ok(Math.abs(centre)<.0025,'mesh displaced '+height+' '+axis+' '+centre);
+    }
+  }
+  scene.removePlayer(pm);
+  scene.dispose();
+});
+
+test('all stroke profiles present the correct face, swing through contact and limit cumulative shaft roll',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  const heights={serve:.85,drive:1,volley:1.25,smash:2.12,lob:.84,slice:.78,drop:1,bajada:1.45,chiquita:.78,bandeja:1.96,vibora:1.98,por3:2.12};
+  const random=Math.random;
+  let seed=5;
+  Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+  try{
+    for(const kind of Object.keys(strokes))for(const side of (kind==='drive'?[1,-1]:[kind==='slice'||kind==='drop'?-1:1])){
+      const h=heights[kind],over=h>1.75;
+      for(let id=0;id<14;id++){
+        const team=id%2,s=team?-1:1,pm=scene.makePlayer(team,'',false,id);
+        const cp=[s*side*(over?.2:kind==='serve'?.32:.45),h,4.65*s];
+        const plan={kind,h,cp,over,side};
+        let previous=null,roll=0,rotation=0,before;
+        const label=kind+' '+side+' #'+id;
+        for(let f=-45;f<=65;f++){
+          const t=f/60;
+          scene.posePlayer(pm,{x:0,z:5*s,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+            prep:f<0?{...plan,dt:-t,w:Math.min(1,(t+.75)*3)}:null,
+            swing:f>=0?{...plan,t,p:Math.min(1,t/.55)}:null},1/60);
+          const q=pm.paddle.getWorldQuaternion(new Quaternion()).normalize();
+          if(previous){
+            const r=previous.invert().multiply(q);
+            const theta=2*Math.acos(Math.min(1,Math.abs(r.w)));
+            assert.ok(theta<=10.21/60,label+' angular step '+theta);
+            rotation+=theta;
+            roll+=2*Math.atan2(Math.abs(r.y),Math.abs(r.w));
+          }
+          previous=q;
+          if(f===-1)before=pm.paddle.localToWorld(new Vector3(0,.294,0));
+          if(f===0){
+            const hit=pm.paddle.localToWorld(new Vector3(0,.294,0));
+            assert.ok(hit.distanceTo(new Vector3(...cp))<.001,label+' missed contact '+hit.distanceTo(new Vector3(...cp)));
+            const n=new Vector3(0,0,1).applyQuaternion(q);
+            assert.ok(-n.z*s*side>.72,label+' edge-on '+n.z);
+          }
+          if(f===1){
+            const after=pm.paddle.localToWorld(new Vector3(0,.294,0));
+            assert.ok(s*(before.z-after.z)>.025,label+' stalled');
+          }
+        }
+        assert.ok(roll<4.2 && rotation<7.6,label+' excess rotation '+rotation+' roll '+roll);
+        scene.removePlayer(pm);
+      }
+    }
+  }finally{Math.random=random;scene.dispose();}
+});
+
+test('eccentric contact reduces transfer, a volley carries pace and spin saturates',()=>{
+  const impact=(p,q,run,v,top=0)=>strikeResponse(p,q,run,0,v,top,.7);
+  const clean=impact(strokes.drive,'perfect',0,20);
+  assert.ok(clean.transfer>impact(strokes.drive,'stretch',5,20).transfer);
+  assert.ok(impact(strokes.volley,'good',0,22).pace>impact(strokes.volley,'good',0,12).pace);
+  assert.ok(impact(strokes.volley,'good',0,22).pace>impact(strokes.drop,'good',0,22).pace);
+  assert.ok(impact(strokes.slice,'perfect',0,12).brush<0 && clean.brush>0);
+  assert.ok(impact(strokes.drive,'perfect',0,22,4).brush<clean.brush);
+});
+
+test('late snapshots, a direction reversal and the transition back to ready keep a fixed grip',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const hz of [30,60,120]){
+    const pm=scene.makePlayer(0,'',false,5),dt=1/hz;
+    const grip=pm.paddle.quaternion.clone();
+    let previous;
+    for(let i=0;i<2*hz;i++){
+      const t=i/hz-.42;
+      const cp=[-.43,1,4.62];
+      const swipe={kind:'drive',h:1,cp,side:-1,velocity:[-5,2,-20],top:1.55};
+      scene.posePlayer(pm,{x:0,z:5,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+        prep:t<-.09?{...swipe,aim:1,power:1,side:1,cp:[.48,1,4.66],dt:-t,w:.8}:null,
+        swing:t>.105&&t<.88?{...swipe,t,p:Math.min(1,t/.55)}:null},dt);
+      const q=pm.paddle.getWorldQuaternion(new Quaternion()).normalize();
+      assert.ok(Math.abs(pm.paddle.quaternion.dot(grip))>.99999);
+      if(previous)assert.ok(2*Math.acos(Math.min(1,Math.abs(q.dot(previous))))<10.21*dt);
+      previous=q;
+    }
+    assert.equal(pm.swoosh.m.visible,false);
+    assert.equal(pm.swingRig.weight,0);
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});

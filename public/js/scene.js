@@ -1,9 +1,10 @@
-import {settleGrip} from './engine/impact.js';
-import {aimBone,solveLimb} from './engine/limb.js';
-import { fitShoes,createStance,resetStance,plantLegs } from './engine/footwork.js';
+import {createBodyController} from './engine/body.js';
+import {createSwing} from './engine/impact.js';
+import {mountPaddle,curlFist} from './engine/grip.js';
+import {fitShoes,createStance} from './engine/footwork.js';
 import { variantStyle } from './engine/stride.js';
 import { challengers, accessory, dress } from './engine/roster.js';
-import { makeMotion, advanceMotion } from './engine/dynamics.js';
+import { makeMotion } from './engine/dynamics.js';
 import { openDisplay } from './engine/native/display.js';
 import { FrameBudget } from './engine/budget.js';
 import { createTrail } from './engine/trail.js';
@@ -16,7 +17,7 @@ import { buildArena } from './engine/arena.js';
 import { FuegoGLB } from './engine/core/index.js';
 import { cloneRig } from './engine/core/index.js';
 import { mergeGeometries } from './engine/core/index.js';
-import { C, COURT, teamSign, OVER_KINDS } from './physics.js';
+import { C, COURT, teamSign } from './physics.js';
 import { paintFace, FACE } from './rackets.js';
 
 export const TEAM_COL = [0xff7a1a, 0x22d3ff];
@@ -465,10 +466,12 @@ export function createScene(canvas, opts = {}) {
     const elbow = new Fuego.Group(); elbow.position.y = -0.3; armPivot.add(elbow);
     mk(G_.fore, skin, 0, -0.13, 0, elbow);
     mk(G_.wrist, accent, 0, -0.24, 0, elbow);
-    const paddle = new Fuego.Group(); paddle.position.y = -0.3; elbow.add(paddle);
+    const hand=new Fuego.Group();hand.position.y=-.3;elbow.add(hand);
+    const paddle=new Fuego.Group();paddle.position.x=-.06;hand.add(paddle);
+    mk(new Fuego.SphereGeometry(.052,10,8),skin,0,0,0,paddle);
     const head = new Fuego.Mesh(paddleGeo, new Fuego.MeshStandardMaterial({ color: 0x0c0f1a, roughness: 0.3, metalness: 0.3, emissive: col, emissiveIntensity: 0.25 }));
-    head.rotation.x = Math.PI; head.position.y = -0.12; head.castShadow = true; paddle.add(head);
-    const hdl = new Fuego.Mesh(handleGeo, whiteMat); hdl.position.y = -0.04; paddle.add(hdl);
+    head.scale.set(.62,.54,1); head.position.y = .167; head.castShadow = true; paddle.add(head);
+    const hdl = new Fuego.Mesh(handleGeo, whiteMat); hdl.position.y = 0.045; paddle.add(hdl);
     // left arm
     const armL = new Fuego.Group(); armL.position.set(0.25, 0.5, 0); chest.add(armL);
     mk(G_.upper, shirt, 0, -0.14, 0, armL);
@@ -484,9 +487,9 @@ export function createScene(canvas, opts = {}) {
       ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
     }
     const label = labelSprite(name, TEAM_CSS[team]); label.position.y = 2.12; g.add(label);
-    g.scale.setScalar(1.12);
+    g.userData.athlete=true;
     scene.add(g);
-    return { g, body, legs, chest, armPivot, elbow, headG, ring, label, team, runPhase: Math.random() * 6 };
+    return { g, body, legs, chest, paddle, bones:{RightArm:armPivot,RightForeArm:elbow,RightHand:hand},swingRig:createSwing(paddle,hand), headG, ring, label, team, runPhase: Math.random() * 6 };
   }
 
   // GPU objects made for this one player are freed (each match built new ones: name label, shadow, ring, swoosh,
@@ -502,51 +505,7 @@ export function createScene(canvas, opts = {}) {
     if (pm.model) pm.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose(); });
   }
 
-  function posePlayer(pm, st, dt) { if (pm.real) return poseRealPlayer(pm, st, dt); return poseSimplePlayer(pm, st, dt); }
   function makePlayer(team, name, isMe, variant = 0,cap=false) { return assets.ok ? makeRealPlayer(team, name, isMe, variant,cap) : makeSimplePlayer(team, name, isMe); }
-  function poseSimplePlayer(pm, st, dt) {
-    pm.g.position.set(st.x, 0, st.z);
-    const face = pm.team === 0 ? Math.PI : 0;
-    pm.body.rotation.y = face + (st.yaw || 0);
-    const sp = Math.min(1, (st.speed || 0) / 5);
-    pm.runPhase += dt * (5 + 9 * sp);
-    const ph = pm.runPhase;
-    // ready stance when idle: knees bent, slight bounce
-    const idle = 1 - sp;
-    const crouch = 0.25 * idle + 0.12;
-    pm.legs.forEach((l, i) => {
-      const s = Math.sin(ph + i * Math.PI);
-      l.hip.rotation.x = -crouch + s * 0.8 * sp;
-      l.knee.rotation.x = crouch * 1.8 + Math.max(0, -Math.cos(ph + i * Math.PI)) * 1.1 * sp;
-    });
-    pm.body.position.y = -crouch * 0.12 + Math.abs(Math.sin(ph)) * 0.05 * sp + Math.sin(ph * 0.5) * 0.01 * idle;
-    pm.chest.rotation.x = 0.18 * idle + 0.25 * sp;
-    // racket arm
-    let ax = -0.7, ay = -0.3, az = 0, ex = -0.6, cy = 0;
-    const s = st.swing;
-    if (s && s.p < 1) {
-      const e = s.p < 0.35 ? s.p / 0.35 : 1, f = s.p < 0.35 ? 0 : (s.p - 0.35) / 0.65;
-      const k = s.kind;
-      if (k === 'smash' || k === 'bandeja' || k === 'vibora' || k === 'por3') {
-        ax = lerp(lerp(-0.7, -3.2, e), -0.4, ease(f)); ay = 0; ex = lerp(lerp(-0.6, -1.6, e), -0.1, ease(f));
-        cy = lerp(lerp(0, 0.5, e), -0.4, ease(f));
-        pm.body.position.y += Math.sin(Math.min(1, s.p * 1.3) * Math.PI) * 0.32;
-      } else if (k === 'serve') {
-        ax = lerp(lerp(-0.6, 0.9, e), -1.8, ease(f)); ay = -0.2; ex = -0.2;
-      } else if (k === 'lob') {
-        ax = lerp(lerp(-0.6, -0.1, e), -2.5, ease(f)); ay = (s.side || 1) * lerp(-1.0, 0.5, ease(f)); ex = -0.3;
-      } else {
-        const side = s.side || 1;
-        ax = -1.4; ex = -0.25;
-        if (side > 0) { ay = lerp(lerp(-0.3, -1.9, e), 1.4, ease(f)); cy = lerp(lerp(0, -0.6, e), 0.6, ease(f)); }
-        else { ay = lerp(lerp(-0.3, 1.6, e), -1.0, ease(f)); az = 0.4; cy = lerp(lerp(0, 0.7, e), -0.5, ease(f)); }
-      }
-    }
-    pm.armPivot.rotation.set(ax, ay, az, 'YXZ');
-    pm.elbow.rotation.x = ex;
-    pm.chest.rotation.y = cy;
-    if (pm.ring) pm.ring.material.opacity = 0.6 + Math.sin(performance.now() / 260) * 0.3;
-  }
 
   // ---------- Realistic rigged players (Meshy models, Mixamo skeleton) ----------
   const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {}, loco: {}, cele: null, rest: null };
@@ -632,250 +591,6 @@ export function createScene(canvas, opts = {}) {
   }
 
   const _shk = new Fuego.Vector3();
-  const _v1 = new Fuego.Vector3(), _v2 = new Fuego.Vector3(), _v3 = new Fuego.Vector3(), _q1 = new Fuego.Quaternion(), _q2 = new Fuego.Quaternion(), _q3 = new Fuego.Quaternion(), _qi = new Fuego.Quaternion(), _m = new Fuego.Matrix4();
-  function twistBone(bone, angle) {
-    if (Math.abs(angle) < 1e-3) return;
-    bone.getWorldQuaternion(_q2);
-    _q1.setFromAxisAngle(_v3.set(0, 1, 0), angle).multiply(_q2);
-    bone.parent.getWorldQuaternion(_q3).invert();
-    bone.quaternion.copy(_q3.multiply(_q1));
-    bone.updateMatrixWorld(true);
-  }
-
-  // Stroke library in body frame: x = right, y = forward, z = up (metres from the feet).
-  const V = (x, y, z) => new Fuego.Vector3(x, y, z);
-  const STROKES = {
-    ready: { hand: V(0.22, 0.38, 1.02), rd: V(-0.25, 0.55, 0.8), lhand: V(-0.02, 0.42, 1.12), pole: V(0.5, -0.3, -0.8), tw: 0 },
-    fh: [
-      { hand: V(0.58, -0.32, 1.12), rd: V(0.25, -0.55, 0.8), lhand: V(-0.15, 0.5, 1.2), pole: V(0.6, -0.5, -0.6), tw: 0.95 },
-      { hand: V(0.32, 0.3, 1.0), rd: V(0.72, 0.62, 0.12), lhand: V(-0.35, 0.25, 1.05), pole: V(0.4, -0.3, -0.85), tw: 0.05 },
-      { hand: V(-0.38, 0.32, 1.38), rd: V(-0.45, -0.25, 0.85), lhand: V(-0.35, 0.0, 1.0), pole: V(0.2, -0.6, -0.6), tw: -0.75 },
-    ],
-    bh: [
-      { hand: V(-0.45, -0.18, 1.08), rd: V(-0.3, -0.5, 0.8), lhand: V(-0.4, -0.05, 1.12), pole: V(-0.2, -0.3, -0.9), tw: -0.95 },
-      { hand: V(-0.28, 0.32, 1.0), rd: V(-0.7, 0.62, 0.15), lhand: V(-0.45, -0.2, 1.0), pole: V(-0.1, -0.4, -0.85), tw: -0.05 },
-      { hand: V(0.45, 0.32, 1.3), rd: V(0.5, -0.15, 0.85), lhand: V(-0.4, -0.25, 1.0), pole: V(0.3, -0.5, -0.7), tw: 0.65 },
-    ],
-    oh: [
-      { hand: V(0.32, -0.25, 1.62), rd: V(0.1, -0.35, -0.9), lhand: V(-0.2, 0.35, 2.0), pole: V(0.9, -0.2, 0.2), tw: 0.7 },
-      { hand: V(0.22, 0.25, 2.12), rd: V(0.05, 0.4, 0.92), lhand: V(-0.35, 0.1, 1.3), pole: V(0.8, 0, 0.3), tw: 0 },
-      { hand: V(-0.25, 0.38, 0.95), rd: V(-0.35, 0.45, -0.8), lhand: V(-0.4, -0.1, 0.95), pole: V(0.3, -0.4, -0.6), tw: -0.6 },
-    ],
-    // underhand serve (FIP: struck at or below the waist): a compact pendulum on the right side of the body.
-    // Take-back: hand beside and just behind the right hip, racket pointing BACK (wrist cocked, head level with the
-    // hand) — never down along the forearm, which the wrist limit would fold across the lower back. Contact in
-    // front of the right hip, racket pointing at the target. Follow-through forward and up toward the target to
-    // chest height, arm long, racket head up-forward, out to the right of the face. The free arm stays in front
-    // (it has just dropped the ball) and only then relaxes to the left side — never behind the back.
-    sv: [
-      { hand: V(0.5, -0.16, 0.8), rd: V(0.62, -0.76, -0.16), lhand: V(-0.02, 0.44, 1.02), pole: V(0.55, -0.3, -0.78), tw: 0.2 },
-      { hand: V(0.32, 0.34, 0.8), rd: V(0.22, 0.95, -0.2), lhand: V(-0.3, 0.36, 1.08), pole: V(0.45, -0.25, -0.85), tw: 0 },
-      { hand: V(0.3, 0.6, 1.14), rd: V(0.28, 0.78, 0.56), lhand: V(-0.38, 0.28, 1.04), pole: V(0.65, -0.2, -0.73), tw: -0.18 },
-    ],
-    lb: [
-      { hand: V(0.52, -0.3, 0.82), rd: V(0.3, -0.55, -0.45), lhand: V(-0.2, 0.45, 1.1), pole: V(0.6, -0.4, -0.6), tw: 0.7 },
-      { hand: V(0.38, 0.33, 0.86), rd: V(0.6, 0.62, -0.15), lhand: V(-0.35, 0.2, 1.0), pole: V(0.5, -0.3, -0.8), tw: 0 },
-      { hand: V(0.1, 0.45, 1.6), rd: V(0.0, 0.3, 0.95), lhand: V(-0.35, 0.0, 1.0), pole: V(0.3, -0.5, -0.6), tw: -0.35 },
-    ],
-  };
-  // cortado (slice): high take-back by the shoulder, contact in front at hip height with an open face, finish forward-low
-  STROKES.sl = [
-    { hand: V(0.55, -0.22, 1.48), rd: V(0.2, -0.45, 0.87), lhand: V(-0.2, 0.45, 1.25), pole: V(0.6, -0.4, -0.6), tw: 0.9 },
-    { hand: V(0.36, 0.45, 0.95), rd: V(0.5, 0.82, 0.12), lhand: V(-0.35, 0.2, 1.05), pole: V(0.4, -0.4, -0.8), tw: 0.05 },
-    { hand: V(-0.08, 0.66, 0.84), rd: V(0.12, 0.98, 0.02), lhand: V(-0.45, 0.0, 1.0), pole: V(0.3, -0.6, -0.6), tw: -0.45 },
-  ];
-  STROKES.bsl = [
-    { hand: V(-0.5, -0.2, 1.46), rd: V(-0.2, -0.45, 0.87), lhand: V(-0.36, -0.08, 1.36), pole: V(-0.2, -0.3, -0.9), tw: -0.9 },
-    { hand: V(-0.34, 0.45, 0.95), rd: V(-0.5, 0.82, 0.12), lhand: V(-0.62, -0.1, 1.05), pole: V(-0.1, -0.4, -0.85), tw: -0.05 },
-    { hand: V(0.2, 0.62, 0.88), rd: V(-0.1, 0.98, 0.02), lhand: V(-0.62, -0.25, 1.0), pole: V(0.3, -0.5, -0.7), tw: 0.45 },
-  ];
-  // backhand volley / dejada: a short punch set in front of the left shoulder (free hand on the throat), contact
-  // well in front, a firm finish that stops at chest height while the free arm draws back
-  STROKES.bvo = [
-    { hand: V(-0.42, 0.14, 1.22), rd: V(-0.35, -0.2, 0.9), lhand: V(-0.28, 0.2, 1.2), pole: V(-0.2, -0.3, -0.9), tw: -0.55 },
-    { hand: V(-0.3, 0.5, 1.08), rd: V(-0.55, 0.75, 0.35), lhand: V(-0.5, -0.05, 1.05), pole: V(-0.1, -0.4, -0.85), tw: -0.05 },
-    { hand: V(-0.14, 0.62, 1.06), rd: V(-0.3, 0.85, 0.42), lhand: V(-0.55, -0.2, 1.0), pole: V(0.1, -0.5, -0.8), tw: 0.12 },
-  ];
-  // the server's stance while bouncing the ball: racket hanging relaxed beside the right leg, so the take-back is a
-  // pendulum swinging back below the hip (from the ready pose the racket head would swing up past the shoulder)
-  STROKES.svR = { hand: V(0.34, 0.2, 0.9), rd: V(0.3, 0.45, -0.84), lhand: V(-0.02, 0.44, 1.02), pole: V(0.5, -0.2, -0.84), tw: 0.05 };
-  STROKES.win = { hand: V(0.28, 0.12, 2.05), rd: V(0.05, 0.15, 0.98), lhand: V(-0.3, 0.2, 1.25), pole: V(0.9, -0.1, 0.1), tw: -0.2 };
-  STROKES.lose = { hand: V(0.24, 0.12, 0.78), rd: V(0.1, 0.25, -0.95), lhand: V(-0.22, 0.1, 0.82), pole: V(0.3, -0.3, -0.9), tw: 0 };
-  const _key = { hand: V(0, 0, 0), rd: V(0, 0, 0), lhand: V(0, 0, 0), pole: V(0, 0, 0), tw: 0, active: false };
-  const _key2 = { hand: V(0, 0, 0), rd: V(0, 0, 0), lhand: V(0, 0, 0), pole: V(0, 0, 0), tw: 0 };
-  function lerpKey(a, b, t, out = _key) {
-    for (const k of ['hand', 'rd', 'lhand', 'pole']) out[k].copy(a[k]).lerp(b[k], t);
-    out.rd.normalize(); out.tw = a.tw + (b.tw - a.tw) * t;
-    return out;
-  }
-  function strokeOf(kind, side) {
-    if (kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return STROKES.oh;
-    if (kind === 'serve') return STROKES.sv;
-    if (kind === 'lob') return side < 0 ? STROKES.bh : STROKES.lb;
-    if (kind === 'slice') return side < 0 ? STROKES.bsl : STROKES.sl;
-    if (side < 0 && (kind === 'volley' || kind === 'drop')) return STROKES.bvo;
-    return side < 0 ? STROKES.bh : STROKES.fh;
-  }
-  // swing: p 0..1 starting at contact; prep: take-back weight before contact
-  function strokeKeys(sw, prep, mood) {
-    const R = STROKES.ready;
-    if (mood && !(sw && sw.p < 1)) { const k = lerpKey(R, mood > 0 ? STROKES.win : STROKES.lose, Math.min(1, Math.abs(mood))); k.active = true; k.act = Math.min(1, Math.abs(mood) * 2.5); return k; }
-    if (sw && sw.p < 1) {
-      // the swing state starts AT contact: contact pose → follow-through → recover
-      const [, Cc, F] = strokeOf(sw.kind, sw.side), p = sw.p;
-      const k = p < 0.42 ? lerpKey(Cc, F, 1 - Math.pow(1 - p / 0.42, 2)) : lerpKey(F, R, easeIO((p - 0.42) / 0.58));
-      k.active = true; k.act = 1 - smooth(0.85, 1, p); return k;
-    }
-    if (prep && prep.kind === 'serve' && !prep.over) {
-      // the serve: stance (racket hanging by the right leg) → take-back as the ball drops → pendulum to contact
-      const [B, Cc] = STROKES.sv;
-      const stance = (prep.sk ?? 1) < 1 ? lerpKey(R, STROKES.svR, easeIO(prep.sk), _key2) : STROKES.svR;
-      let k;
-      if (prep.dt !== undefined && prep.dt < 0.22) k = lerpKey(B, Cc, Math.pow(1 - Math.max(0, prep.dt) / 0.22, 1.5));
-      else k = lerpKey(stance, B, easeIO(prep.w));
-      k.active = true; k.act = 0.55 + 0.45 * prep.w; return k;
-    }
-    if (prep && prep.w > 0) {
-      // before contact: ready → take-back, then the forward swing lands on the contact pose as the ball arrives
-      const [B, Cc] = strokeOf(prep.over && !OVER_KINDS.has(prep.kind) ? 'smash' : prep.kind || 'drive', prep.side);
-      let k;
-      if (prep.dt !== undefined && prep.dt < 0.16) k = lerpKey(B, Cc, Math.pow(1 - Math.max(0, prep.dt) / 0.16, 1.6));
-      else k = lerpKey(R, B, easeIO(prep.w));
-      k.active = prep.w > 0.3; k.act = smooth(0.1, 0.5, prep.w); return k;
-    }
-    const k = lerpKey(R, R, 0); k.active = false; k.act = 0; return k;
-  }
-  const _tA = new Fuego.Vector3(), _tP = new Fuego.Vector3(), _tO = new Fuego.Vector3(), _tQ = new Fuego.Vector3();
-  // ---------- Right fist ----------
-  // The rig has no finger bones (the hand is one open mitt), so the fingers are curled in the mesh itself:
-  // every vertex past the knuckle line is wrapped around a cylinder — the racket handle — in hand-bone space.
-  // The racket is then parented to the hand bone with its handle on that same cylinder axis.
-  function handFrame(root) {
-    let hand = null; root.traverse((o) => { if (o.isBone && /RightHand$/.test(o.name) && !hand) hand = o; });
-    if (!hand) return null;
-    const tip = hand.children.find((c) => c.isBone);
-    let sk = null, mesh = null;
-    root.traverse((o) => { if (o.isSkinnedMesh && o.skeleton.bones.includes(hand) && !mesh) { mesh = o; sk = o.skeleton; } });
-    if (!mesh) return null;
-    const hi = sk.bones.indexOf(hand);
-    const boneInv = sk.boneInverses[hi];
-    const boneBind = boneInv.clone().invert();                    // hand bone in world-at-bind space
-    const rq = new Fuego.Quaternion(); boneBind.decompose(new Fuego.Vector3(), rq, new Fuego.Vector3());
-    const inv = rq.clone().invert();
-    const f = tip && tip.position.lengthSq() > 1e-8 ? tip.position.clone().normalize() : new Fuego.Vector3(0, 1, 0);
-    const len = tip ? tip.position.length() : 0.18;
-    const down = new Fuego.Vector3(0, -1, 0).applyQuaternion(inv);
-    const n = down.addScaledVector(f, -down.dot(f)).normalize();                                  // toward the palm
-    const fw = new Fuego.Vector3(0, 0, 1).applyQuaternion(inv);
-    const t = fw.addScaledVector(f, -fw.dot(f)).addScaledVector(n, -fw.dot(n)).normalize();      // toward the thumb
-    const kids = [hi]; sk.bones.forEach((bn, i) => { if (bn.parent === hand) kids.push(i); });
-    return { hand, mesh, sk, hi, kids, boneInv, boneBind, f, n, t, len };
-  }
-  function curlFist(root) {
-    const H = handFrame(root); if (!H) return;
-    root.userData.fist = null;
-    const meshes = []; root.traverse((o) => { if (o.isSkinnedMesh && o.skeleton.bones.includes(H.hand)) meshes.push(o); });
-    const P = new Fuego.Vector3(), Q = new Fuego.Vector3();
-    // pass 1: hand-local coordinates (u along the fingers, v toward the palm, w toward the thumb) of hand vertices
-    const recs = [];
-    for (const m of meshes) {
-      const g = m.geometry; if (g.userData.fisted) continue;
-      const pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
-      if (!si || !sw) continue;
-      const hi = m.skeleton.bones.indexOf(H.hand);
-      const kids = [hi]; m.skeleton.bones.forEach((bn, i) => { if (bn.parent === H.hand) kids.push(i); });
-      const toLocal = new Fuego.Matrix4().multiplyMatrices(m.skeleton.boneInverses[hi], m.bindMatrix);
-      const toMesh = new Fuego.Matrix4().multiplyMatrices(m.bindMatrixInverse, m.skeleton.boneInverses[hi].clone().invert());
-      for (let i = 0; i < pos.count; i++) {
-        let wh = 0;
-        const ix = [si.getX(i), si.getY(i), si.getZ(i), si.getW(i)], wx = [sw.getX(i), sw.getY(i), sw.getZ(i), sw.getW(i)];
-        for (let k = 0; k < 4; k++) if (kids.includes(ix[k])) wh += wx[k];
-        if (wh < 0.05) continue;
-        P.fromBufferAttribute(pos, i).applyMatrix4(toLocal);
-        recs.push({ m, i, wh, u: P.dot(H.f), v: P.dot(H.n), w: P.dot(H.t), toMesh, toLocal });
-      }
-    }
-    const L = H.len;
-    const dbg = root.userData.fistDbg = { meshes: meshes.length, recs: recs.length, L, uMax: 0, uMin: 0 };
-    if (recs.length) { dbg.uMax = Math.max(...recs.map((r) => r.u)); dbg.uMin = Math.min(...recs.map((r) => r.u)); dbg.vR = [Math.min(...recs.map((r) => r.v)), Math.max(...recs.map((r) => r.v))]; dbg.wR = [Math.min(...recs.map((r) => r.w)), Math.max(...recs.map((r) => r.w))]; }
-    if (recs.length < 20) return;
-    const tips = recs.filter((r) => r.u > 0.88 * L && r.wh > 0.5);   // only the long fingers reach this far, not the thumb
-    dbg.tips = tips.length;
-    if (tips.length < 4) return;
-    let wMin = 1e9, wMax = -1e9; for (const r of tips) { wMin = Math.min(wMin, r.w); wMax = Math.max(wMax, r.w); }
-    // which side is the palm? the thumb sits on it. Thumb = hand vertices well out on the thumb side.
-    const thumb = recs.filter((r) => r.w > wMax + 0.012 && r.wh > 0.5);
-    const fing = recs.filter((r) => r.u > 0.55 * L && r.wh > 0.5);
-    const avg = (a, k) => a.reduce((x, r) => x + r[k], 0) / Math.max(1, a.length);
-    dbg.thumbN = thumb.length; dbg.thumbV = avg(thumb, 'v'); dbg.fingV = avg(fing, 'v'); dbg.thumbU = avg(thumb, 'u');
-    if (thumb.length > 8 && dbg.thumbV < dbg.fingV) { H.n.negate(); for (const r of recs) r.v = -r.v; dbg.flipped = true; }
-    // the palm plane: principal axes of the finger cross-section (v,w) — the mitt is usually rolled a bit
-    const F = recs.filter((r) => r.u > 0.12 * L && r.u < 0.42 * L && r.wh > 0.5 && r.w > wMin - 0.01 && r.w < wMax + 0.01);  // the palm slab
-    let mv = 0, mw = 0; for (const r of F) { mv += r.v; mw += r.w; } mv /= F.length; mw /= F.length;
-    let cvv = 0, cww = 0, cvw = 0; for (const r of F) { const a = r.v - mv, b = r.w - mw; cvv += a * a; cww += b * b; cvw += a * b; }
-    let phi = 0.5 * Math.atan2(2 * cvw, cww - cvv);                              // major axis angle from w toward v
-    { const tr = cvv + cww, dt = cvv * cww - cvw * cvw, l1 = tr / 2 + Math.sqrt(Math.max(0, tr * tr / 4 - dt)), l2 = tr / 2 - Math.sqrt(Math.max(0, tr * tr / 4 - dt));
-      if (Math.sqrt(l1 / Math.max(1e-12, l2)) < 1.6) phi = 0; }                     // a cupped, roundish palm: keep the bind-pose axes
-    const tN = H.t.clone().multiplyScalar(Math.cos(phi)).addScaledVector(H.n, Math.sin(phi)).normalize();
-    const nN = H.n.clone().multiplyScalar(Math.cos(phi)).addScaledVector(H.t, -Math.sin(phi)).normalize();
-    H.t.copy(tN); H.n.copy(nN);
-    for (const r of recs) { const v = r.v, w = r.w; r.v = v * Math.cos(phi) - w * Math.sin(phi); r.w = w * Math.cos(phi) + v * Math.sin(phi); }
-    dbg.phi = phi; { const tr = cvv + cww, dt = cvv * cww - cvw * cvw, l1 = tr / 2 + Math.sqrt(Math.max(0, tr * tr / 4 - dt)), l2 = tr / 2 - Math.sqrt(Math.max(0, tr * tr / 4 - dt)); dbg.ecc = Math.sqrt(l1 / Math.max(1e-12, l2)); }
-    const FF = recs.filter((r) => r.u > 0.74 * L && r.wh > 0.5);
-    wMin = 1e9; wMax = -1e9; for (const r of tips) { wMin = Math.min(wMin, r.w); wMax = Math.max(wMax, r.w); }
-    let vm = 0; for (const r of FF) vm += r.v; vm /= FF.length;
-    let sd = 0; for (const r of FF) sd += (r.v - vm) * (r.v - vm); sd = Math.sqrt(sd / FF.length);
-    const half = Math.min(0.016, Math.max(0.006, sd * 1.6));                     // finger half-thickness
-    const k0 = FIST.knuckle * L;                                                 // knuckle line
-    const R = FIST.handle + half;                                                // wrap radius at the finger midline
-    const wc = (wMin + wMax) / 2;
-    // pass 2: wrap the fingers (not the thumb) around the handle axis (parallel to w, through u=k0, v=vm+R)
-    const N = new Fuego.Vector3(), rot = new Fuego.Quaternion();
-    const nrmTo = new Fuego.Matrix3(), nrmBack = new Fuego.Matrix3();
-    for (const r of recs) {
-      const g = r.m.geometry, pos = g.attributes.position, nor = g.attributes.normal;
-      if (r.u <= k0 || r.w < wMin - 0.03 || r.w > wMax + 0.012) continue;
-      // fade out only toward the web of the thumb; the outside of the little finger curls with it whole (a faded
-      // edge there stayed straight and stuck out of the fist like a thin spike)
-      const edge = Math.min(1, Math.max(0, (wMax + 0.012 - r.w) / 0.012));
-      const s0 = r.u - k0, d = r.v - vm;
-      const th = Math.min(s0 / R, FIST.maxCurl);
-      const rr = Math.max(0.004, R - d);
-      const u2 = k0 + rr * Math.sin(th) + Math.max(0, s0 - th * R) * Math.cos(th);
-      const v2 = vm + R - rr * Math.cos(th) + Math.max(0, s0 - th * R) * Math.sin(th);
-      const a = (r.wh > 0.95 ? 1 : r.wh) * edge;
-      const uu = r.u + (u2 - r.u) * a, vv = r.v + (v2 - r.v) * a;
-      Q.copy(H.f).multiplyScalar(uu).addScaledVector(H.n, vv).addScaledVector(H.t, r.w).applyMatrix4(r.toMesh);
-      pos.setXYZ(r.i, Q.x, Q.y, Q.z);
-      if (nor) {
-        // normals turn with the finger: rotation by th·a about +w (u → v)
-        N.fromBufferAttribute(nor, r.i).transformDirection(r.toLocal);
-        rot.setFromAxisAngle(H.t.clone().cross(H.f).dot(H.n) > 0 ? H.t : H.t.clone().negate(), th * a);
-        // the axis sign is chosen so +u rotates toward +v
-        N.applyQuaternion(rot).transformDirection(r.toMesh);
-        nor.setXYZ(r.i, N.x, N.y, N.z);
-      }
-    }
-    dbg.wMin = wMin; dbg.wMax = wMax; dbg.partial = recs.filter((r) => r.u > k0 && r.wh < 0.95).length; dbg.half = half; dbg.curled = recs.filter((r) => r.u > k0 && r.w >= wMin - 0.006 && r.w <= wMax + 0.006).length; dbg.k0 = k0; dbg.R = R; dbg.vm = vm;
-    for (const m of meshes) { const g = m.geometry; g.attributes.position.needsUpdate = true; if (g.attributes.normal) g.attributes.normal.needsUpdate = true; g.computeBoundingSphere(); g.userData.fisted = true; }
-    // the handle: axis ∥ w through (k0, vm + R) at the middle of the hand's width
-    const centre = H.f.clone().multiplyScalar(k0).addScaledVector(H.n, vm + R).addScaledVector(H.t, wc);
-    root.userData.fist = { centre, f: H.f.clone(), n: H.n.clone(), t: H.t.clone(), R, half };
-  }
-  const FIST = { knuckle: 0.5, handle: 0.0135, maxCurl: 4.0 };
-
-  // Racket pose in hand-bone space: handle through the fist (axis ∥ thumb side, head out past the thumb, a slight
-  // diagonal toward the fingers), face parallel to the palm.
-  function gripFrame(srcRoot) {
-    const F = srcRoot.userData.fist; if (!F) return null;
-    const a = GRIP.tilt * Math.PI / 180;
-    const ry = F.t.clone().multiplyScalar(Math.cos(a)).addScaledVector(F.f, Math.sin(a)).normalize();
-    const rz = F.n.clone().addScaledVector(ry, -F.n.dot(ry)).normalize();
-    const rx = new Fuego.Vector3().crossVectors(ry, rz).normalize();
-    const q = new Fuego.Quaternion().setFromRotationMatrix(new Fuego.Matrix4().makeBasis(rx, ry, rz));
-    return { pos: F.centre.clone(), q };
-  }
-  const GRIP = { tilt: 12 };
 
   // ---- Retargeting: every clip is authored on one skeleton (the baked mocap on hero 1, the Meshy loops on their own
   // rig), but each hero's bind pose differs (shoulders, hips, height). Playing raw local rotations on another hero
@@ -1001,17 +716,7 @@ export function createScene(canvas, opts = {}) {
       const a = mixer.clipAction(rtClip(variant % assets.chars.length, assets.clips[k])); a.play(); a.setEffectiveWeight(k === 'idle' ? 1 : 0); acts[k] = a;
       a.time = Math.random() * assets.clips[k].duration;
     }
-    // paddle in the fist: a child of the hand bone, pivot at the middle of the handle
-    const paddle = new Fuego.Group();
-    const pm = assets.paddle.clone(true);
-    let bb = new Fuego.Box3().setFromObject(pm);
-    const sz = bb.getSize(new Fuego.Vector3());
-    if (sz.x < sz.z) { pm.rotation.y = Math.PI / 2; pm.updateMatrixWorld(true); bb = new Fuego.Box3().setFromObject(pm); }  // face normal → local Z
-    pm.position.set(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + (bb.max.y - bb.min.y) * 0.1), -(bb.min.z + bb.max.z) / 2);
-    paddle.add(pm);
-    const grip = bones.RightHand ? gripFrame(src.scene) : null;
-    if (grip) { bones.RightHand.add(paddle); paddle.position.copy(grip.pos); paddle.quaternion.copy(grip.q); }
-    else scene.add(paddle);
+    const paddle=mountPaddle(assets.paddle,bones.RightHand,src.scene);
     const shadow = new Fuego.Mesh(new Fuego.PlaneGeometry(0.75, 0.75), new Fuego.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.6 }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; g.add(shadow);
     let ring = null;
@@ -1036,509 +741,10 @@ export function createScene(canvas, opts = {}) {
     const style=variantStyle(edition+assets.chars.length);
     const motion=makeMotion();
     model.traverse(o=>{ if(o.isSkinnedMesh) o.userData.motion=motion.offset; });
-    return { stance, motion, style, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
+    return { swingRig:createSwing(paddle,bones.RightHand), stance, motion, style, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
   }
 
-  function strokeClipName(kind, side, over) {
-    const has = (n) => !!assets.strokes[n];
-    if (kind === 'vibora' && has('vi')) return 'vi';
-    if ((kind === 'bandeja' || kind === 'vibora') && has('bd')) return 'bd';
-    if (over || kind === 'smash' || kind === 'bandeja' || kind === 'vibora' || kind === 'por3') return has('oh') ? 'oh' : 'bd';
-    if (kind === 'serve') return 'svp';   // procedural underhand serve (the mocap cut turned the body away and hid the racket behind the back)
-    if (kind === 'slice') return 'sl';   // no mocap cut yet: the procedural high-to-low swing
-    if (side < 0) return 'bh';
-    if (kind === 'lob' && has('lb')) return 'lb';
-    if (kind === 'volley' || kind === 'drop' || kind === 'chiquita') return 'vo';
-    return 'fh';
-  }
-  // Which mocap stroke to show and at what clip time, so the clip's contact frame lands on the real contact.
-  function strokePlan(st) {
-    const sw = st.swing, prep = st.prep;
-    if (sw && sw.t !== undefined && sw.t < 1.2) {
-      const n = strokeClipName(sw.kind, sw.side, sw.over), S = assets.strokes[n];
-      if (!S) return null;
-      const t = S.contact + sw.t;
-      const w = sw.t < 0.75 ? 1 : Math.max(0, 1 - (sw.t - 0.75) / 0.4);
-      return { n, S, t, w };
-    }
-    if (prep && prep.w > 0 && prep.dt !== undefined) {
-      const n = strokeClipName(prep.kind, prep.side, prep.over), S = assets.strokes[n];
-      if (!S) return null;
-      const lead = Math.min(S.contact, n === 'sv' ? 0.6 : 0.95);
-      if (prep.dt > lead) return null;
-      // blend in together with the preparation itself (never a step into the middle of the take-back)
-      // the recorded take-back has to be on screen: the clip takes over early in the anticipation (by ~0.3 s before
-      // contact), not only in the last instant when the racket is already coming forward
-      return { n, S, t: S.contact - Math.max(0, prep.dt), w: Math.min(1, (lead - prep.dt) / 0.18) * smooth(0, 0.45, prep.w) };
-    }
-    return null;
-  }
-  const _fwd = new Fuego.Vector3(), _x = new Fuego.Vector3(), _y = new Fuego.Vector3(), _z = new Fuego.Vector3(), _hand = new Fuego.Vector3(), _bodyQ = new Fuego.Quaternion();
-  const _upW = new Fuego.Vector3(0, 1, 0);
-  const _face = new Fuego.Vector3(), _cpD = new Fuego.Vector3(), _S2 = new Fuego.Vector3(), _E2 = new Fuego.Vector3(), _H2 = new Fuego.Vector3(), _pole = new Fuego.Vector3();
-  const FACE_Y = 0.294;
-  const _sR = new Fuego.Vector3(), _sL = new Fuego.Vector3(), _lat = new Fuego.Vector3(), _chF = new Fuego.Vector3(), _mid = new Fuego.Vector3();
-  const ARMS = (b) => [[b.RightArm, b.RightForeArm, b.RightHand, 1], [b.LeftArm, b.LeftForeArm, b.LeftHand, -1]];   // racket face centre along the handle axis (paddle local, m)
-  const _leanAx = new Fuego.Vector3(), _leanQ = new Fuego.Quaternion(), _yawQ = new Fuego.Quaternion(), _upAx = new Fuego.Vector3(0, 1, 0);
-  const _cx = new Fuego.Vector3(), _cy = new Fuego.Vector3(), _cz = new Fuego.Vector3(), _pq = new Fuego.Quaternion(), _qa = new Fuego.Quaternion(), _qb = new Fuego.Quaternion();
-  const previewBones=['Spine','Spine1','Spine2','Neck','Head'];
-  function poseRealPlayer(pm, st, dt) {
-    // every clip is bound once, up front, at zero weight: an action created mid-game snapshots the bones' current
-    // (already animated) pose as its rest state, and the arms visibly jump on the first frame it plays
-    if (!pm.clipsReady) {
-      pm.clipsReady = true;
-      for (const n in assets.strokes) if (!pm.strokeActs[n]) { const a = pm.strokeActs[n] = pm.mixer.clipAction(rtClip(pm.hero, assets.strokes[n].clip)); a.setLoop(Fuego.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
-      pm.lacts = pm.lacts || {};
-      for (const k in assets.loco) if (!pm.lacts[k]) { const a = pm.lacts[k] = pm.mixer.clipAction(rtClip(pm.hero, assets.loco[k].clip)); a.setLoop(Fuego.LoopRepeat); a.play(); a.time = Math.random() * assets.loco[k].clip.duration; a.setEffectiveWeight(0); }
-      if (assets.cele && !pm.celeAct) { const a = pm.celeAct = pm.mixer.clipAction(rtClip(pm.hero, assets.cele.clip)); a.setLoop(Fuego.LoopOnce, 1); a.clampWhenFinished = true; a.play(); a.timeScale = 0; a.setEffectiveWeight(0); }
-    }
-    const base = pm.team === 0 ? Math.PI : 0;
-    const sp = st.speed || 0;
-    // movement-relative facing: run where you go, backpedal when retreating, square up to hit
-    let target = st.yaw || 0, back = false;
-    const LC = assets.loco, hasLoco = !!(LC.shufR && LC.shufL && LC.back);
-    // Retreating (a lob over the head): a few backpedal steps facing the net, but at real running speed the
-    // player turns and runs to the glass like a real one, instead of moonwalking backwards at sprint pace.
-    const a = st.mvx !== undefined && sp > 0.3 ? Math.atan2(st.mvx, st.mvz) : 0; // 0 = toward the net, ±π = away
-    const goingBack = sp > 0.3 && Math.abs(a) > 1.9;
-    if (!goingBack || sp < 2.3) pm.turnBack = false;
-    else if (sp > 3.0 && !pm.turnBack) { pm.turnBack = true; pm.turnSign = Math.sign(a) || 1; }
-    const turnRun = sp > 4.8 || !!pm.turnBack; // turn and run; otherwise stay square to the net
-    if (pm.turnBack) target = pm.turnSign * Math.min(Math.PI - 0.12, Math.abs(a));
-    else if (sp > 1.1 && st.mvx !== undefined && (!hasLoco || turnRun)) {
-      if (goingBack) { back = true; target = a - Math.sign(a) * Math.PI; target = Math.max(-0.6, Math.min(0.6, target)); }
-      else target = Math.max(-1.5, Math.min(1.5, a));
-    }
-    const prep = st.prep;
-    const sw = st.swing;
-    if (prep && prep.w > 0) target += (prep.over ? -0.45 : prep.side > 0 ? -0.9 : 0.9) * prep.w - target * prep.w * 0.6;
-    if (sw && sw.p < 1) target *= 0.3;
-    const plan = strokePlan(st);
-    pm.sws = pm.sws || {};
-    let wsum = 0;
-    for (const n in assets.strokes) {
-      const tw = plan && plan.n === n ? plan.w : 0;
-      pm.sws[n] = (pm.sws[n] || 0) + (tw - (pm.sws[n] || 0)) * damp((tw > (pm.sws[n] || 0) ? 10 : 7), dt);
-      wsum += pm.sws[n];
-    }
-    pm.strokeW = Math.min(1, wsum);
-    target *= 1 - pm.strokeW;
-    // critically damped spring, not a first-order chase: a target that steps (prep side flips, a swing starting)
-    // changes the turn's acceleration, never its speed, so the shoulders and the racket arm don't jerk
-    {
-      const W = 13, h = Math.min(dt, 0.05);
-      pm.yawV = (pm.yawV || 0) + (W * W * (target - pm.yaw) - 2 * W * (pm.yawV || 0)) * h;
-      pm.yaw += pm.yawV * h;
-    }
-    pm.g.position.set(st.x, 0, st.z);
-    // lean into acceleration (start, stop, cut) from the ankles; eased off while striking
-    if (dt > 1e-4) {
-      const vx = pm.px === undefined ? 0 : (st.x - pm.px) / dt, vz = pm.px === undefined ? 0 : (st.z - pm.pz) / dt;
-      const okV = Math.abs(vx) < 12 && Math.abs(vz) < 12;
-      if (okV && pm.pvx !== undefined) {
-        const ax = (vx - pm.pvx) / dt, az = (vz - pm.pvz) / dt, k = damp(6, dt);
-        pm.ax = (pm.ax || 0) + (Math.max(-25, Math.min(25, ax)) - (pm.ax || 0)) * k;
-        pm.az = (pm.az || 0) + (Math.max(-25, Math.min(25, az)) - (pm.az || 0)) * k;
-      }
-      if (okV) { pm.pvx = vx; pm.pvz = vz; }
-      pm.px = st.x; pm.pz = st.z;
-    }
-    {
-      const sp2 = Math.hypot(pm.pvx || 0, pm.pvz || 0);
-      // tilt vector (world xz): toward the acceleration, plus a little into the direction of a fast run
-      let lx = (pm.ax || 0) * 0.006 + (sp2 > 0.5 ? (pm.pvx / sp2) * Math.min(0.05, sp2 * 0.01) : 0);
-      let lz = (pm.az || 0) * 0.006 + (sp2 > 0.5 ? (pm.pvz / sp2) * Math.min(0.05, sp2 * 0.01) : 0);
-      const lm = Math.hypot(lx, lz), cap = 0.11 * (1 - (pm.strokeW || 0) * 0.7) * (1 - (pm.celeW || 0));
-      if (lm > cap) { lx *= cap / lm; lz *= cap / lm; }
-      pm.lx = (pm.lx || 0) + (lx - (pm.lx || 0)) * damp(5, dt);
-      pm.lz = (pm.lz || 0) + (lz - (pm.lz || 0)) * damp(5, dt);
-      const ang = Math.hypot(pm.lx, pm.lz);
-      _leanAx.set(pm.lz, 0, -pm.lx); if (ang > 1e-4) _leanAx.normalize(); else _leanAx.set(1, 0, 0);
-      _leanQ.setFromAxisAngle(_leanAx, ang);
-      _yawQ.setFromAxisAngle(_upAx, base + pm.yaw);
-      pm.body.quaternion.copy(_leanQ).multiply(_yawQ);
-    }
-    advanceMotion(pm.motion,dt,pm.ax||0,pm.az||0,pm.pvx||0,pm.pvz||0,pm.yawV||0);
-    // locomotion blend: idle / walk / run / sprint (Meshy) + mocap ready, shuffle L/R, backpedal
-    const W = pm._W || (pm._W = {}), LW = pm._LW || (pm._LW = {});   // reused every frame (no garbage)
-    W.idle = 1 - smooth(0.25, 1.3, sp); W.walk = tri(sp, 0.4, 1.5, 2.8); W.run = tri(sp, 2.0, 3.6, 5.2); W.sprint = smooth(4.0, 5.6, sp);
-    for (const k in LW) LW[k] = 0;
-    if (hasLoco && !turnRun && !st.preview) {
-      const mv = smooth(0.25, 1.1, sp), inv = 1 / Math.max(sp, 1e-3);
-      const fw = Math.max(0, st.mvz || 0) * inv, bw = Math.max(0, -(st.mvz || 0)) * inv;
-      const lf = Math.max(0, st.mvx || 0) * inv, rt = Math.max(0, -(st.mvx || 0)) * inv;
-      const ready = LC.ready ? 1 - mv : 0;
-      W.idle *= LC.ready ? 0 : 1;
-      W.walk *= fw; W.run *= fw; W.sprint *= fw;
-      LW.ready = ready + (LC.ready ? 0 : 0);
-      LW.shufL = mv * lf; LW.shufR = mv * rt; LW.back = mv * bw;
-      if (!LC.ready) W.idle = 1 - mv;
-      // forward at jogging pace with no Meshy weight left (very slow forward step): use walk
-      if (fw > 0 && W.walk + W.run + W.sprint < 0.05) W.walk = mv * fw;
-    }
-    let sum = 0; for (const k in W) sum += W[k]; for (const k in LW) sum += LW[k];
-    sum = Math.max(sum, 1e-3);
-    const dir = back ? -1 : 1;
-    for (const k in pm.acts) {
-      const a = pm.acts[k];
-      pm.w[k] += ((W[k] || 0) / sum - pm.w[k]) * damp(10, dt);
-      const ewk = pm.w[k] * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
-      a.enabled = ewk > 1e-4;   // a clip at zero weight is not evaluated at all (it stays bound: no pop when it returns)
-      a.setEffectiveWeight(ewk);
-      a.timeScale = k === 'idle' ? 1 : dir * pm.style.cadence * Math.max(0.6, sp / (k === 'walk' ? 1.4 : k === 'run' ? 3.6 : 5.6));
-    }
-    // celebration clip after a won point
-    const celeOn = !!assets.cele && (st.mood || 0) > 0.05;
-    if (celeOn && !pm.celeOn) pm.celeT = 0;
-    pm.celeOn = celeOn;
-    if (celeOn) pm.celeT += dt;
-    pm.celeW = (pm.celeW || 0) + ((celeOn ? 1 : 0) - (pm.celeW || 0)) * damp(6, dt);
-    if (assets.cele && (pm.celeAct || pm.celeW > 0.001)) {
-      let a = pm.celeAct;
-      if (!a) { a = pm.celeAct = pm.mixer.clipAction(rtClip(pm.hero, assets.cele.clip)); a.setLoop(Fuego.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
-      a.timeScale = 0; a.enabled = pm.celeW > 1e-4; a.time = Math.min(assets.cele.clip.duration - 0.01, pm.celeT || 0); a.setEffectiveWeight(pm.celeW);
-    }
-    const keepW = (1 - pm.strokeW) * (1 - (pm.celeW || 0));
-    pm.lw = pm.lw || {}; pm.lacts = pm.lacts || {};
-    let mocapLocoW = 0;
-    for (const k in LC) {
-      const tw = (LW[k] || 0) / sum;
-      pm.lw[k] = (pm.lw[k] || 0) + (tw - (pm.lw[k] || 0)) * damp(10, dt);
-      let a = pm.lacts[k];
-      if (!a && pm.lw[k] < 0.001) continue;
-      if (!a) { a = pm.lacts[k] = pm.mixer.clipAction(rtClip(pm.hero, LC[k].clip)); a.setLoop(Fuego.LoopRepeat); a.play(); a.time = Math.random() * LC[k].clip.duration; }
-      const sp0 = LC[k].speed || 0;
-      a.timeScale = (LC[k].reverse ? -1 : 1) * (k === 'ready' ? 0.75 : Math.max(0.6, Math.min(k === 'back' ? 1.9 : 3.2, sp / Math.max(0.4, sp0))));
-      a.enabled = pm.lw[k] * keepW > 1e-4;
-      a.setEffectiveWeight(pm.lw[k] * keepW);
-      mocapLocoW += pm.lw[k];
-    }
-    pm.mocapLocoW = Math.min(1, mocapLocoW) * keepW;
-    // mocap stroke layer: each clip scrubbed so its contact frame meets the real contact
-    pm.stT = pm.stT || {};
-    for (const n in assets.strokes) {
-      let a = pm.strokeActs[n];
-      const w = pm.sws[n] || 0;
-      if (!a && w < 0.001) continue;
-      if (!a) { a = pm.strokeActs[n] = pm.mixer.clipAction(rtClip(pm.hero, assets.strokes[n].clip)); a.setLoop(Fuego.LoopOnce, 1); a.clampWhenFinished = true; a.play(); }
-      a.timeScale = 0; a.enabled = w > 1e-4;
-      if (plan && plan.n === n) {
-        // a clip already on screen never jumps in time (the prep's arrival estimate and the real swing rarely
-        // agree to the frame: a 0.15 s skip around contact threw the hand ~1 m in one frame) — it plays
-        // between 0.3x and 2.6x speed until it is back on the plan; a clip still fading in just snaps
-        const prev = pm.stT[n];
-        if (prev === undefined || w < 0.08 || dt <= 0 || dt > 0.1) pm.stT[n] = plan.t;
-        else pm.stT[n] = Math.max(prev + dt * 0.3, Math.min(prev + dt * 2.6, plan.t));
-      } else if (pm.stT[n] !== undefined) pm.stT[n] += dt;
-      if (pm.stT[n] !== undefined) a.time = Math.min(assets.strokes[n].clip.duration - 0.01, Math.max(0, pm.stT[n]));
-      a.setEffectiveWeight(w);
-    }
-    // undo last frame's crouch (hips + leg IK) before the clips play: bones no clip rewrites must not accumulate it
-    resetStance(pm.stance,pm.bones.Hips);
-    pm.mixer.update(dt);
-    if(st.preview){
-      const rest=assets.rest[pm.hero].m;
-      for(const name of previewBones){
-        const bone=pm.bones[name];
-        if(bone && rest[name])bone.quaternion.slerp(rest[name].q,0.86);
-      }
-      pm.bones.Spine1?.rotateX(0.045+Math.sin(st.previewTime*1.6)*0.012);
-    }
-    // Shoulder counter-rotation follows distance travelled. Ease back to
-    // the recorded stroke as the racket approaches the contact solver.
-    if(!st.preview && sp>0.3 && !st.mood){
-      pm.stridePhase=((pm.stridePhase||0)+dt*sp*2.7*pm.style.cadence)%(2*Math.PI);
-      const weight=smooth(0.3,3.6,sp)*(1-pm.strokeW)*(1-(prep?.w||0));
-      pm.bones.Spine1?.rotateY(Math.sin(pm.stridePhase)*0.064*weight);
-      pm.bones.Spine2?.rotateX(0.046*weight);
-    }
-    // smash hop
-    let hopT = 0;
-    // Start the jump before impact and preserve the height reached at
-    // contact. A late change of shot must never teleport a player upward.
-    if (prep?.over && !sw) {
-      // Higher balls require a full push off the court. Keep the centre
-      // of mass on a parabola through impact, with a bounded peak.
-      const height=Math.min(0.34,pm.style.jump+0.125+Math.max(0,prep.h-2.12)*0.46)*smooth(1.8,2.12,prep.h);
-      const u=clamp01(1-Math.max(0,prep.dt)/Math.max(0.14,Math.sqrt(2*height/9.81)));
-      hopT=height*u*(2-u);
-      pm.takeoff=hopT;
-    } else if (sw?.over) {
-      const u=clamp01(sw.t/Math.max(0.14,Math.sqrt(2*(pm.takeoff||0)/9.81)));
-      hopT=(pm.takeoff||0)*(1-u*u);
-      if(!pm.takeoff) hopT=0.12*4*u*(1-u)*(1-pm.strokeW);
-    } else {
-      pm.takeoff=0;
-      hopT=Math.max(0,(pm.hop||0)-dt*1.6);
-    }
-    pm.hop=hopT;
-    if (st.split > 0 && st.split < 1) hopT += Math.sin(st.split * Math.PI) * 0.05;
-    if (st.mood > 0 && !assets.cele) hopT += Math.abs(Math.sin(performance.now() / 160)) * 0.12 * st.mood;
-    pm.body.position.y = hopT;
-    // step into the ball: ramp toward the real contact point on the take-back, ease back after the hit
-    let rx = 0, rz = 0;
-    if (sw && sw.reach) { const k = smooth(0.4, 0, sw.t); rx = sw.reach[0] * k; rz = sw.reach[1] * k; }
-    else if (prep && prep.reach) { const k = smooth(0, 1, prep.w); rx = prep.reach[0] * k; rz = prep.reach[1] * k; }
-    pm.reachX = (pm.reachX || 0) + (rx - (pm.reachX || 0)) * damp(18, dt);
-    pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * damp(18, dt);
-    pm.body.position.x = pm.reachX; pm.body.position.z = pm.reachZ;
-    pm.g.updateMatrixWorld(true);
-    // ---- knees: get down to a low ball (hips drop, two-bone leg IK keeps both feet planted) ----
-    {
-      let cr = 0;
-      const lowK = (h) => (h === undefined ? 0 : clamp01((0.85 - h) / 0.55));
-      if (sw && sw.p < 1 && !sw.over) cr = lowK(sw.h) * (sw.p < 0.5 ? 1 : 1 - (sw.p - 0.5) / 0.5);
-      else if (prep && prep.w > 0 && !prep.over) cr = lowK(prep.h) * prep.w;
-      if (prep && prep.kind === 'serve') cr = Math.max(cr, 0.35 * prep.w);
-      cr = Math.max(cr, (st.split > 0 && st.split < 1 ? Math.sin(st.split * Math.PI) * 0.25 : 0)); // split-step landing
-      if(sw?.over && sw.t>0.17 && sw.t<0.44) cr=Math.max(cr,0.42*Math.sin(Math.PI*(sw.t-0.17)/0.27));
-      if(st.mood<0) cr=Math.max(cr,-st.mood*0.4);
-      pm.crouch = (pm.crouch || 0) + ((cr * 0.16 + pm.style.stance*clamp01(1-sp/2)) - (pm.crouch || 0)) * damp(10, dt);
-      plantLegs(pm,st,dt,base+pm.yaw,hopT);
-    }
-
-    // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
-    const b = pm.bones;
-    if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
-    const K = strokeKeys(sw, prep, st.mood || 0);
-    if(st.preview && pm.stance){
-      const breath=Math.sin(st.previewTime*1.6);
-      K.hand.set(0.245,0.282,pm.stance.legs[0].hipY+0.12+0.008*breath);
-      K.rd.set(0.30,0.18,0.93);
-      K.pole.set(0.68,-0.35,-0.52);
-      K.lhand.set(-0.286,0.129,pm.stance.legs[0].hipY-0.032+0.008*breath);
-      K.tw=0;
-    }
-    if(st.salute){
-      K.lhand.lerp(_tQ.set(-0.41,0.28,1.78),st.salute);
-    }
-    const runK = Math.min(1, sp / 5);
-    // procedural arm weight flows between the clip-driven pose and the stroke path (never a 0 → 1 step)
-    const wBase = st.preview?1:(0.85 - runK * 0.35) * (1 - (pm.mocapLocoW || 0));
-    const wArm = (wBase + (1 - wBase) * (K.act || 0)) * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
-    // torso coil: shoulders turn back on the take-back and unwind through contact
-    if (b.Spine) twistBone(b.Spine, K.tw * 0.45 * wArm);
-    if (b.Spine2 || b.Spine1) twistBone(b.Spine2 || b.Spine1, K.tw * 0.55 * wArm);
-    const toWorld = (v, out) => pm.body.localToWorld(out.set(-v.x, v.z, v.y)); // (R,F,U) → world
-    solveLimb(b.RightArm, b.RightForeArm, b.RightHand, toWorld(K.hand, _tA), toWorld(K.pole, _tP).sub(pm.body.getWorldPosition(_tO)), wArm);
-    if (b.LeftArm && b.LeftForeArm && b.LeftHand)
-      solveLimb(b.LeftArm, b.LeftForeArm, b.LeftHand, toWorld(K.lhand, _tA), toWorld(_tQ.set(-0.6, -0.4, -0.7), _tP).sub(pm.body.getWorldPosition(_tO)), Math.max(wArm * 0.9,st.salute||0));
-    if(st.preview && b.LeftHand){
-      const tip=b.LeftHand.children.find(c=>c.isBone);
-      if(tip)aimBone(b.LeftHand,tip,_v3.set(-0.14,-0.97,0.18).normalize().applyQuaternion(pm.body.quaternion),1);
-    }
-    // head follows the ball
-    if (st.ball && (b.Neck || b.Head)) {
-      pm.body.getWorldQuaternion(_bodyQ); _fwd.set(0, 0, 1).applyQuaternion(_bodyQ); _fwd.y = 0; _fwd.normalize();
-      _v1.set(st.ball[0] - st.x, 0, st.ball[2] - st.z);
-      if (_v1.lengthSq() > 0.04) { _v1.normalize(); const ang = Math.atan2(_fwd.x * _v1.z - _fwd.z * _v1.x, _fwd.dot(_v1)); twistBone(b.Neck || b.Head, -Math.max(-1.1, Math.min(1.1, ang)) * (st.mood < 0 ? 0 : 0.7)); }
-    }
-    // keep the head level: mocap clips and the body lean tip it; a player holds the head upright and turns it
-    if (b.Head && pm.headUp) {
-      const w = (st.mood > 0.05 ? 0.35 : 0.85) * (1 - (pm.celeW || 0) * 0.6);
-      b.Head.getWorldQuaternion(_q2);
-      _v3.copy(pm.headUp).applyQuaternion(_q2);                 // the head's own "up" in world space
-      if(st.mood<0) {
-        _fwd.set(0,0,1).applyQuaternion(pm.body.quaternion).multiplyScalar(-st.mood*0.38).add(_upW).normalize();
-        _q1.setFromUnitVectors(_v3, _fwd);
-      } else _q1.setFromUnitVectors(_v3, _upW);
-      _qi.identity().slerp(_q1, w);
-      _q1.copy(_qi).multiply(_q2);
-      b.Head.parent.getWorldQuaternion(_q3).invert();
-      b.Head.quaternion.copy(_q3.multiply(_q1));
-      b.Head.updateMatrixWorld(true);
-    }
-    // racket lives in the fist; on procedural strokes the wrist turns it along the stroke's racket line
-    pm.body.getWorldQuaternion(_bodyQ);
-    if (wArm > 0.01 && pm.paddle.parent === b.RightHand) {
-      _y.set(-K.rd.x, K.rd.z, K.rd.y).normalize().applyQuaternion(_bodyQ);          // desired handle → head
-      // A hand holds the handle across the palm: the racket can't just continue the forearm (that is a wrist bent
-      // back 90°+) nor point back along it. Keep the racket line within a natural cone around "across the arm".
-      if (b.RightForeArm) {
-        b.RightHand.getWorldPosition(_v1); b.RightForeArm.getWorldPosition(_v2); _v2.subVectors(_v1, _v2).normalize();
-        const fd = _y.dot(_v2), lim = Math.max(-0.35, Math.min(0.42, fd));
-        if (lim !== fd) {
-          _v1.copy(_y).addScaledVector(_v2, -fd);
-          if (_v1.lengthSq() < 1e-6) _v1.set(0, 0, 1).applyQuaternion(_bodyQ).addScaledVector(_v2, -_v2.z);
-          _v1.normalize();
-          _y.copy(_v1).multiplyScalar(Math.sqrt(1 - lim * lim)).addScaledVector(_v2, lim).normalize();
-        }
-      }
-      _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
-      _z.copy(_fwd).addScaledVector(_y, -_fwd.dot(_y));
-      if (_z.lengthSq() < 1e-4) _z.set(0, 1, 0).addScaledVector(_y, -_y.y);
-      _z.normalize();
-      pm.paddle.getWorldQuaternion(_pq);
-      _cy.set(0, 1, 0).applyQuaternion(_pq); _cz.set(0, 0, 1).applyQuaternion(_pq);
-      // Select the closest face to the last displayed grip, not the
-      // uncorrected animation clip, which can flip at the blend boundary.
-      if(pm.gripState){
-        _qa.copy(pm.gripState.rotation).multiply(pm.paddle.quaternion);
-        _v3.set(0,0,1).applyQuaternion(_qa);
-      }else _v3.copy(_cz);
-      if (_v3.dot(_z)<0) _z.negate();
-      _x.crossVectors(_y, _z).normalize(); _cx.crossVectors(_cy, _cz).normalize();
-      _qa.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
-      _qb.setFromRotationMatrix(_m.makeBasis(_cx, _cy, _cz)).invert();
-      _qa.multiply(_qb);                                                               // world delta: current → desired
-      const ang = 2 * Math.acos(Math.min(1, Math.abs(_qa.w)));
-      const k = wArm * Math.min(1, 1.9 / Math.max(ang, 1e-3));                       // wrist + forearm roll limit
-      _qb.identity().slerp(_qa, k);
-      b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
-      b.RightHand.parent.getWorldQuaternion(_qa).invert();
-      b.RightHand.quaternion.copy(_qa.multiply(_pq));
-      b.RightHand.updateMatrixWorld(true);
-    }
-    // ---- the racket meets the ball: around contact the arm is pulled (two-bone IK on top of the clip) so the
-    // face centre lands on the real contact point — mocap swings are recorded at one height and one stance ----
-    let contactW = 0, impactBlend=0;
-    const targetFace=pm.targetFace??(pm.targetFace=new Fuego.Vector3());
-    {
-      let cw = 0, cx = 0, cy = 0, cz = 0, tau = 0, cp = null;
-      if (sw && sw.cp && sw.t !== undefined && sw.t < 0.3) { cw = 1 - smooth(0.03, 0.3, sw.t); cp = sw.cp; tau = sw.t; }   // let go over the follow-through, not in a blink
-      else if (prep && prep.w > 0 && prep.cp && prep.dt !== undefined && prep.dt < 0.22) { cw = 1 - smooth(0, 0.22, prep.dt); cp = prep.cp; tau = -prep.dt; }   // reach for where the ball WILL be met, never for the ball still in flight
-      // Keep the sweet spot moving through the ball on a continuous path.
-      // Raw clip velocity is unreliable here: wrist IK can change its sign
-      // between the last anticipation frame and the first recorded stroke.
-      if(cp){
-        if(tau>=0 || !pm.cps || Math.hypot(cp[0]-pm.cps[0],cp[1]-pm.cps[1],cp[2]-pm.cps[2])>0.5){
-          pm.cps??=[0,0,0];
-          for(let i=0;i<3;i++)pm.cps[i]=cp[i];
-        }else{
-          const k=damp(24,dt);
-          for(let i=0;i<3;i++)pm.cps[i]+=(cp[i]-pm.cps[i])*k;
-        }
-        const stroke=sw||prep, sign=teamSign(pm.team);
-        const short=stroke.kind==='volley'||stroke.kind==='drop';
-        const rise=stroke.over?-2.3:stroke.kind==='slice'?-0.9:short?0.25:1.15;
-        const arc=0.105*Math.tanh(tau/0.105);
-        cx=pm.cps[0]-sign*(stroke.side||1)*arc*(short?0.4:1.25);
-        cy=pm.cps[1]+rise*arc;
-        cz=pm.cps[2]-sign*(stroke.over?4.6:short?2.45:3.55)*arc;
-      }else pm.cps=null;
-      // the pull itself eases in (a volley prepared with under 0.22 s to go used to start at full strength and
-      // snap the arm in one frame) and lets go a little softer than it arrives
-      pm.cwS = (pm.cwS || 0) + (cw - (pm.cwS || 0)) * damp(cw > (pm.cwS || 0) ? 22 : 30, dt);
-      if (cw < 0.01 && pm.cwS < 0.02) pm.cwS = 0;
-      cw = cp ? pm.cwS : 0;
-      if(cp && Math.abs(tau)<0.15 && pm.paddle.parent===b.RightHand){
-        targetFace.set(cx,cy,cz);
-        impactBlend=1-smooth(0.002,0.15,Math.abs(tau));
-      }
-      contactW = Math.max(cw,impactBlend);
-      if (cw > 0.01 && pm.paddle.parent === b.RightHand) {
-        // tip the racket toward the ball (a low ball: the head drops to it), within what the wrist allows
-        const isServe = (sw && sw.kind === 'serve') || (prep && prep.kind === 'serve');
-        if (!isServe) {
-        b.RightHand.getWorldPosition(_H2); b.RightForeArm.getWorldPosition(_E2);
-        _cpD.set(cx - _H2.x, cy - _H2.y, cz - _H2.z).normalize();
-        _E2.subVectors(_H2, _E2).normalize();
-        const fd = _cpD.dot(_E2), lim = Math.max(-0.35, Math.min(0.42, fd));
-        if (lim !== fd) { _S2.copy(_cpD).addScaledVector(_E2, -fd); if (_S2.lengthSq() > 1e-6) { _S2.normalize(); _cpD.copy(_S2).multiplyScalar(Math.sqrt(1 - lim * lim)).addScaledVector(_E2, lim).normalize(); } }
-        pm.paddle.getWorldQuaternion(_pq); _face.set(0, 1, 0).applyQuaternion(_pq);
-        _qa.setFromUnitVectors(_face, _cpD); _qb.identity().slerp(_qa, cw * 0.6);
-        b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
-        b.RightHand.parent.getWorldQuaternion(_qa).invert(); b.RightHand.quaternion.copy(_qa.multiply(_pq)); b.RightHand.updateMatrixWorld(true);
-        }
-        for (let it = 0; it < (Math.abs(tau)<0.04?5:3); it++) {
-          pm.paddle.updateMatrixWorld(true);
-          _face.set(0, FACE_Y, 0); pm.paddle.localToWorld(_face);
-          _cpD.set(cx - _face.x, cy - _face.y, cz - _face.z);
-          const m = _cpD.length(); if (m < 0.005) break;
-          if (m > 0.8) _cpD.multiplyScalar(0.8 / m);
-          b.RightArm.getWorldPosition(_S2); b.RightForeArm.getWorldPosition(_E2); b.RightHand.getWorldPosition(_H2);
-          _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
-          _H2.add(_cpD);
-          solveLimb(b.RightArm, b.RightForeArm, b.RightHand, _H2, _pole, cw);
-        }
-      }
-    }
-    // ---- anatomy guard: a hand may swing back only beside its own shoulder (the natural depth of a take-back);
-    // it never passes behind the back or behind the spine. Measured in the chest's own frame (from the shoulders,
-    // so it turns with the torso coil); a pose that breaks it is pulled forward by IK, elbow bending as before. ----
-    if (b.LeftArm && b.LeftForeArm && b.LeftHand) {
-      b.RightArm.getWorldPosition(_sR); b.LeftArm.getWorldPosition(_sL);
-      _lat.subVectors(_sR, _sL); _lat.y = 0;
-      const lw = _lat.length();
-      if (lw > 1e-4) {
-        _lat.divideScalar(lw);
-        _chF.crossVectors(_lat, _upW);
-        pm.body.getWorldQuaternion(_bodyQ); _fwd.set(0, 0, 1).applyQuaternion(_bodyQ);
-        if (_chF.dot(_fwd) < 0) _chF.negate();
-        _mid.addVectors(_sR, _sL).multiplyScalar(0.5);
-        const runRelax = 0.14 * Math.min(1, sp / 5);
-        // stroke envelope (racket arm, ground strokes): padel swings are compact — the recorded tennis loop that
-        // lifts the racket behind the head on the take-back and wraps it over the head on the finish is kept
-        // under the shoulder line; volleys and touch shots stay in front of the chest
-        // (the swing state lives on after the hit while the recorded finish plays out: keep the envelope until it blends away)
-        const inSwing = !!(sw && sw.t !== undefined && sw.t < 1.15);
-        const ek = inSwing ? sw.kind : prep && prep.w > 0 ? prep.kind : null;
-        const ew = inSwing ? 1 - smooth(0.8, 1.15, sw.t) : prep && prep.w > 0 ? Math.min(1, prep.w * 1.8) : 0;
-        const ewR = ew * (1 - contactW);   // around contact the ball wins: the racket arm goes where the ball is
-        const tb = inSwing ? 1 - smooth(0, 0.15, sw.t) : 1;          // take-back → finish limits flow over 0.15 s
-        const takeBack = tb > 0.5;
-        const overK = ek === 'smash' || ek === 'bandeja' || ek === 'vibora' || ek === 'por3' || (sw && sw.over) || (prep && prep.over);
-        const touch = ek === 'volley' || ek === 'drop' || ek === 'chiquita';
-        for (const [up, fo, ha, sgn] of (pm.arms || (pm.arms = ARMS(b)))) {
-          ha.getWorldPosition(_H2); _cpD.subVectors(_H2, _mid);
-          const x = _cpD.dot(_lat) * sgn, f = _cpD.dot(_chF);
-          // allowed depth: in front of the chest across the body, down to ~0.24 m behind it beside the shoulder
-          const deep = sgn > 0 ? -0.18 : ek ? -0.1 : -0.18;   // the free arm balances out to the side during a stroke, not back
-          let fmin = x >= 0.3 ? deep : x > 0.05 ? 0.12 + (deep - 0.12) * (x - 0.05) / 0.25 : x > -0.25 ? 0.12 : 0.12 - 0.17 * Math.min(1, (-0.25 - x) / 0.15);
-          fmin -= runRelax;
-          let dy = 0;
-          // the free arm balances at or below shoulder height on ground strokes (overheads point it at the ball)
-          if (sgn < 0 && ek && !overK && ew > 0.01) { const maxL = _sL.y + 0.08; if (_H2.y > maxL) dy = (maxL - _H2.y) * ew; }
-          if (sgn > 0 && ek && ek !== 'serve' && !overK && ew > 0.01) {
-            if (touch) fmin = Math.max(fmin, 0.08 * ewR + fmin * (1 - ewR));
-            // take-back at chest height (volleys and touch shots shorter still), the finish just under the shoulder
-            const maxY = _sR.y + (ek === 'slice' ? 0.22 : lerp(touch ? -0.08 : -0.04, touch ? -0.2 : -0.12, tb));
-            if (_H2.y > maxY) dy = (maxY - _H2.y) * ewR;
-          }
-          const df = f < fmin - 0.004 ? (fmin - f) * (sgn > 0 ? 1 - contactW : 1) : 0;   // at contact the racket hand goes to the ball
-          if (df > 0 || dy < -0.004) {
-            fo.getWorldPosition(_E2); up.getWorldPosition(_S2);
-            _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));
-            _H2.addScaledVector(_chF, df); _H2.y += dy;
-            solveLimb(up, fo, ha, _H2, _pole, 1);
-          }
-        }
-        // the free arm on forehands and overheads. The recorded tennis arm, cut down to the shoulder line above,
-        // stuck straight out sideways like a wing. A player points it at the ball on the take-back (forward on a
-        // forehand, up at the ball on an overhead) and pulls it in to the body as the racket comes through, which
-        // also turns the shoulders. Backhands keep the recorded one: there it balances back, as it should.
-        const fside = inSwing ? sw.side : prep ? prep.side : 1;
-        if (ek && ek !== 'serve' && ew > 0.01 && (overK || fside > 0) && b.LeftArm && b.LeftForeArm && b.LeftHand) {
-          const pull = inSwing ? smooth(-0.02, overK ? 0.22 : 0.3, sw.t) : 0;
-          if (overK) { _tQ.set(-0.14, 0.4, 1.9).lerp(_tO.set(-0.3, 0.22, 1.06), pull); _pole.set(0.75, -0.55, 0.1); }
-          else { _tQ.set(-0.04, 0.48, 1.26).lerp(_tO.set(-0.3, 0.2, 1.1), pull); _pole.set(0.6, -0.62, -0.15); }
-          pm.body.localToWorld(_tA.set(-_tQ.x, _tQ.z, _tQ.y));
-          pm.body.getWorldQuaternion(_bodyQ); _pole.applyQuaternion(_bodyQ);   // elbow down and out to the left (body frame: x = left, y = up, z = forward)
-          solveLimb(b.LeftArm, b.LeftForeArm, b.LeftHand, _tA, _pole, ew * 0.85);
-        }
-        // racket angle on ground strokes: held at an angle, never stood straight up behind or over the head
-        if (ek && ek !== 'serve' && !overK && ew > 0.01 && pm.paddle.parent === b.RightHand) {
-          pm.paddle.getWorldQuaternion(_pq); _face.set(0, 1, 0).applyQuaternion(_pq);
-          const maxEl = lerp(0.8, 0.6, tb);                      // ~35° on the take-back, ~45° on the finish
-          const el = Math.asin(Math.max(-1, Math.min(1, _face.y)));
-          if (el > maxEl) {
-            _cpD.set(_face.x, 0, _face.z);
-            if (_cpD.lengthSq() < 1e-6) _cpD.copy(_chF).negate();
-            _cpD.normalize().multiplyScalar(Math.cos(maxEl)); _cpD.y = Math.sin(maxEl);
-            _qa.setFromUnitVectors(_face, _cpD); _qb.identity().slerp(_qa, ewR);
-            b.RightHand.getWorldQuaternion(_pq); _pq.premultiply(_qb);
-            b.RightHand.parent.getWorldQuaternion(_qa).invert(); b.RightHand.quaternion.copy(_qa.multiply(_pq)); b.RightHand.updateMatrixWorld(true);
-          }
-        }
-      }
-    }
-    settleGrip(pm,dt,!!(sw || prep?.w>0.1),FACE_Y,targetFace,impactBlend,!!sw);
-    pm.paddle.getWorldPosition(_hand); pm.paddle.getWorldQuaternion(_pq);
-    _y.set(0, 1, 0).applyQuaternion(_pq);
-    _v1.copy(_hand).addScaledVector(_y, 0.16); _v2.copy(_hand).addScaledVector(_y, 0.44);
-    updateSwoosh(pm.swoosh, _v1, _v2, !!(sw && sw.p < 0.45 && sw.p > 0));
-    if (pm.ring) pm.ring.material.opacity = 0.6 + Math.sin(performance.now() / 260) * 0.3;
-  }
+  const posePlayer=createBodyController(assets,rtClip,updateSwoosh);
 
   // ---------- Ball: felt + seam, real spin, HDR highlights ----------
   const BALL_R = 0.075;
@@ -1631,22 +837,35 @@ export function createScene(canvas, opts = {}) {
     geo.setIndex(idx); geo.setAttribute('position', new Fuego.BufferAttribute(pos, 3)); geo.setAttribute('color', new Fuego.BufferAttribute(col, 4));
     const m = new Fuego.Mesh(geo, new Fuego.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: Fuego.DoubleSide }));
     m.frustumCulled = false; m.visible = false; scene.add(m);
-    return { m, N, pts: [] };
+    return {m,N,age:new Float32Array(N),count:0};
   }
-  function updateSwoosh(sw, a, b, active) {
-    if (active) { sw.pts.unshift([a.x, a.y, a.z, b.x, b.y, b.z]); if (sw.pts.length > sw.N) sw.pts.length = sw.N; }
-    else if (sw.pts.length) sw.pts.pop();
-    if (sw.pts.length < 2) { sw.m.visible = false; return; }
-    sw.m.visible = true;
-    const pos = sw.m.geometry.attributes.position.array, col = sw.m.geometry.attributes.color.array;
-    for (let i = 0; i < sw.N; i++) {
-      const q = sw.pts[Math.min(i, sw.pts.length - 1)];
-      pos.set([q[0], q[1], q[2]], i * 6); pos.set([q[3], q[4], q[5]], i * 6 + 3);
-      const al = i < sw.pts.length ? 0.32 * (1 - i / sw.pts.length) : 0;
-      col.set([1, 1, 1, al * 0.25], i * 8); col.set([1, 1, 1, al], i * 8 + 4);
+  function updateSwoosh(sw,a,b,active,dt) {
+    // Time-based, allocation-free history. A 30 Hz device must not show
+    // half a second of ghost rackets just because the buffer has 16 slots.
+    const {N,m,age}=sw,attrs=m.geometry.attributes;
+    const pos=attrs.position.array,col=attrs.color.array;
+    const lifetime=.084;
+    let count=sw.count;
+    for(let i=0;i<count;i++)age[i]+=dt;
+    while(count && age[count-1]>=lifetime)count--;
+    if(active){
+      if(count && Math.hypot(pos[3]-b.x,pos[4]-b.y,pos[5]-b.z)>.53)count=0;
+      count=Math.min(N,count+1);
+      age.copyWithin(1,0,count-1);age[0]=0;
+      pos.copyWithin(6,0,6*(count-1));
+      a.toArray(pos,0);b.toArray(pos,3);
     }
-    sw.m.geometry.attributes.position.needsUpdate = true; sw.m.geometry.attributes.color.needsUpdate = true;
-    sw.m.geometry.computeBoundingSphere();
+    sw.count=count;
+    m.visible=count>=2;
+    if(!m.visible)return;
+    for(let i=0;i<N;i++){
+      const k=i*8,alpha=i<count?.19*(1-age[i]/lifetime)**2:0;
+      if(i>=count)pos.copyWithin(6*i,(count-1)*6,count*6);
+      col[k]=col[k+1]=col[k+2]=col[k+4]=col[k+5]=col[k+6]=1;
+      col[k+3]=alpha*.17;col[k+7]=alpha;
+    }
+    attrs.position.needsUpdate=attrs.color.needsUpdate=true;
+    m.geometry.computeBoundingSphere();
   }
 
   // ---------- Particles ----------
@@ -1854,7 +1073,7 @@ export function createScene(canvas, opts = {}) {
     const t0 = performance.now(), tmp = [];
     for (let v = 0; v < (quality==='high'?4:2); v++) {
       const pm = makeRealPlayer(v % 2, ' ', v === 0, v);
-      poseRealPlayer(pm, { x: -3 + v * 2, z: v % 2 ? -6 : 6, yaw: 0, speed: 0, mvx: 0, mvz: 0, swing: null, prep: null, split: 2, mood: 0, ball: [0, 1, 0] }, 0.016);
+      posePlayer(pm, { x: -3 + v * 2, z: v % 2 ? -6 : 6, yaw: 0, speed: 0, mvx: 0, mvz: 0, swing: null, prep: null, split: 2, mood: 0, ball: [0, 1, 0] }, 0.016);
       tmp.push(pm);
     }
     setBall([0, 1, 0], true, '', null);
@@ -1943,8 +1162,8 @@ export function createScene(canvas, opts = {}) {
     if (!pm.rkDecals) {
       // a touch of self-light from the art itself: the face reads in any light, like gloss paint under floodlights
       const mat = new Fuego.MeshStandardMaterial({ transparent: true, alphaTest: 0.35, roughness: 0.38, metalness: 0.1, emissive: 0xffffff, emissiveIntensity: 0.42, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      const front = new Fuego.Mesh(rkGeo, mat); front.position.z = -0.0716; front.rotation.y = Math.PI;
-      const back = new Fuego.Mesh(rkGeo, mat); back.position.z = -0.0184;
+      const front = new Fuego.Mesh(rkGeo, mat); front.position.z = -0.021; front.rotation.y = Math.PI;
+      const back = new Fuego.Mesh(rkGeo, mat); back.position.z = 0.021;
       pm.paddle.add(front, back);
       pm.rkDecals = { mat, front, back };
     }
@@ -1979,13 +1198,10 @@ export function createScene(canvas, opts = {}) {
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
-function tri(x, a, b, c) { return x <= a || x >= c ? 0 : x < b ? (x - a) / (b - a) : (c - x) / (c - b); }
 function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 // exponential smoothing factor: the same feel at any frame rate and no snap on a long frame
 function damp(k, dt) { return 1 - Math.exp(-k * dt); }
 function lerp(a, b, t) { return a + (b - a) * t; }
-function easeIO(t) { t = Math.min(1, Math.max(0, t)); return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
-function ease(t) { return 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3); }
 function roundRect(g, x, y, w, h, r) {
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
   g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();

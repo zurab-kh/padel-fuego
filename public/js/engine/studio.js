@@ -2,10 +2,44 @@
 export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
   const el=id=>document.getElementById(id);
   const views=Array.from(document.querySelectorAll('[data-look]'));
-  let mode=0,model=null,time=0,venue=-1,lag=0;
+  let mode=0,model=null,time=0,venue=-1,lag=0,index=0,frozen=false;
+  const freeze=el('freezeStroke');
+  const shots=[
+    ['Форхенд','drive',1,1],['Бэкхенд','drive',1,-1],['Подача','serve',.85,1],
+    ['Смэш','smash',2.12,1],['Резаный','slice',.78,-1],['С лёта','volley',1.25,1],
+    ['Свеча','lob',.84,1],['Укороченный','drop',1,-1],['Бандеха','bandeja',1.96,1],
+    ['Вибора','vibora',1.98,1],['Чикита','chiquita',.78,1],['Бахада','bajada',1.45,1],
+    ['Por 3','por3',2.12,1]
+  ].map(([label,kind,h,side])=>{
+    const over=h>1.75;
+    return {label,kind,h,side,over,cp:[-side*(over?.2:kind==='serve'?.32:.45),h,4.35]};
+  });
+  function sample(t,dt){
+    const shot=shots[index];
+    scene.posePlayer(model,{x:0,z:4,yaw:0,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:shot.cp,
+      prep:t<0?{...shot,dt:-t,w:Math.min(1,(t+.63)/.4)}:null,
+      swing:t>=0?{...shot,t,p:Math.min(1,t/(shot.over?.62:.55))}:null},dt);
+  }
+  function showShot(){
+    time=0;
+    el('modelName').textContent=shots[index].label+' · ½×';
+    freeze.textContent=frozen?'Продолжить':'Стоп-кадр';
+    freeze.setAttribute('aria-pressed',String(frozen));
+    // Scrub the actual rig from ready to impact, including planted feet.
+    if(frozen){
+      for(let f=-36;f<=0;f++)sample(f/60,1/60);
+      time=1.26;
+    }
+  }
+  freeze.onclick=()=>{
+    if(mode!==3)return;
+    frozen=!frozen;
+    if(frozen)showShot();
+    else {freeze.textContent='Стоп-кадр';freeze.setAttribute('aria-pressed','false');}
+  };
   function close(){
     if(model)scene.removePlayer(model);
-    model=null;mode=0;
+    model=null;mode=0;freeze.hidden=true;frozen=false;
     scene.debugCam(null);
     el('catalog').hidden=true;
     for(const b of views)b.setAttribute('aria-pressed',String(+b.dataset.look===0));
@@ -37,9 +71,11 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     }
     el('modelName').textContent=v===1?heroes[prog.hero].n:r.name;
     el('catalog').hidden=false;
+    if(v===3){freeze.hidden=false;showShot();}
     for(const b of views)b.setAttribute('aria-pressed',String(+b.dataset.look===v));
   }
   function change(d){
+    if(mode===3){index=(index+d+shots.length)%shots.length;showShot();return;}
     if(mode===1){
       prog.hero=(prog.hero+d+heroes.length)%heroes.length;
       store.set('hero',prog.hero);
@@ -61,9 +97,14 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
       if(city()!==venue){venue=city();scene.setVenue(venue)}
       const hero=mode!==2,cam=scene.camera,narrow=cam.aspect<=1;
       const lens=Math.tan(cam.fov*Math.PI/360);
-      const distance=(hero?1.31:0.43)/lens*(narrow?1.18:1);
+      const distance=(mode===3?1.64:hero?1.31:.43)/lens*(narrow?1.18:1);
       const x=narrow?0:distance*lens*Math.min(0.52,cam.aspect*0.20);
-      const y=hero?0.86:1.10;
+      const y=mode===3?1.08:hero?.86:1.10;
+      if(mode===3){
+        scene.debugCam([x-distance*.33,y+.14,4+distance*.945],[x,y,4]);
+        if(!frozen)sample((time%3.38)*.5-.63,dt*.5);
+        return dt;
+      }
       scene.debugCam([x,y,4+distance],[x,y,4]);
       if(hero)scene.posePlayer(model,{x:0,z:4,preview:true,previewTime:time,yaw:-0.12,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:[0,1.3,9]},dt);
       else model.paddle.rotation.set(0.08,time*0.82,-0.27,'ZXY');

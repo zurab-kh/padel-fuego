@@ -1,102 +1,251 @@
-import { Vector3, Quaternion } from './core/space.js';
-import { solveLimb } from './limb.js';
-const shoulder = new Vector3(),
-  elbow = new Vector3(),
-  wrist = new Vector3(),
-  pole = new Vector3();
-const axis = new Vector3(),
-  offset = new Vector3(),
-  tangent = new Vector3(),
-  goal = new Vector3();
-const palm = new Quaternion(),
-  adjust = new Quaternion(),
-  inverse = new Quaternion();
+import {Vector3, Quaternion, Matrix4} from './core/index.js';
+import {solveLimb} from './limb.js';
+import {strokes} from './strike.js';
 
-// Solve the wrist on the intersection of two spheres: reach of both arm
-// segments from the shoulder and the rigid distance from wrist to sweet spot.
-// Keep as much of the recorded face angle as reach allows.
-export function meetBall(b, paddle, faceY, target, weight) {
-  const upper = b.RightArm,
-    lower = b.RightForeArm,
-    hand = b.RightHand;
-  upper.getWorldPosition(shoulder);
-  lower.getWorldPosition(elbow);
-  hand.getWorldPosition(wrist);
-  hand.getWorldQuaternion(palm);
-  const a = shoulder.distanceTo(elbow),
-    c = elbow.distanceTo(wrist);
-  paddle.localToWorld(offset.set(0, faceY, 0)).sub(wrist);
-  const r = offset.length(),
-    d = axis.subVectors(target, shoulder).length();
-  if (Math.min(a, c, r, d) < 1e-5) return;
-  axis.divideScalar(d);
-  offset.divideScalar(r);
-  const cos = axis.dot(offset);
-  const front = (d * d + r * r - ((a + c) * 0.994) ** 2) / (2 * d * r);
-  const back = (d * d + r * r - (Math.abs(a - c) + 0.026) ** 2) / (2 * d * r);
-  const along = Math.min(1, Math.max(-1, Math.max(front, Math.min(back, cos))));
-  tangent.copy(offset).addScaledVector(axis, -cos);
-  if (tangent.lengthSq() < 1e-9) {
-    tangent.set(0, 1, 0);
-    if (Math.abs(axis.y) > 0.96) tangent.set(1, 0, 0);
-    tangent.addScaledVector(axis, -axis.dot(tangent));
+export const SWEET_SPOT=.294;
+const clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
+const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
+const mix=(a,b,t)=>a+(b-a)*t;
+const V=()=>new Vector3(),Q=()=>new Quaternion();
+const x=V(),y=V(),z=V(),across=V(),shoulder=V(),elbow=V(),wrist=V(),goal=V(),pole=V(),
+  normal=V(),offset=V(),ray=V(),tangent=V(),upper=V(),target=V(),delta=V(),up=new Vector3(0,1,0);
+const frame=new Matrix4(),turnStart=Q(),orientation=Q(),handQ=Q(),inv=Q(),turn=Q(),rest=Q(),difference=Q();
+const angle=(a,b)=>2*Math.acos(Math.min(1,Math.abs(a.dot(b))));
+
+// Allocate once per avatar. Never inherit arm roll from a locomotion clip.
+export function createSwing(paddle,hand){
+  const gripInverse=paddle.quaternion.clone().invert();
+  const lever=paddle.position.clone().applyQuaternion(gripInverse);
+  lever.y+=SWEET_SPOT;
+  return {gripInverse,lever,neutral:hand.quaternion.clone(),rotation:Q(),reach:V(),pole:V(),bend:V(),
+    initialized:false,load:0,turn:0,through:0,weight:0,lean:0,side:1};
+}
+
+// One clock for foot pressure, pelvis, shoulders, both arms and the face.
+// Hold a consistent side during the last few centimetres of an interception.
+export function windUp(pm,st,dt){
+  const s=pm.swingRig, action=st.swing || st.prep;
+  const t=st.swing?st.swing.t:st.prep?-Math.max(0,st.prep.dt??.48):-1;
+  const over=!!action?.over;
+  const kind=over && !['smash','bandeja','vibora','por3'].includes(action.kind)?'smash':action?.kind;
+  const p=strokes[kind] || strokes.drive;
+  const load=st.swing?1:ease((st.prep?.w||0)*1.32);
+  const weight=load*(1-ease((t-p.finish)/(p.returnAt-p.finish)));
+  const side=over||kind==='serve'?1:action?.side||1;
+  if(!s.initialized || weight<.1 || t<-.13 || Math.abs((action?.cp?.[0]??st.x)-st.x)>.16)s.side=side;
+  const sign=s.side;
+  s.profile=p;s.kind=kind;s.t=t;s.over=over;s.action=action;
+  s.short=kind==='volley'||kind==='drop'||kind==='chiquita';
+  s.weight=weight;
+  s.load=weight*(1-ease((t+p.load)/p.load));
+  s.through=weight*ease(t/p.finish);
+  const hipLead=ease((t+p.load)/(.9*p.load));
+  const response=dt>0&&dt<.15?1-Math.exp(-dt*17):1;
+  if(!st.swing){
+    s.aim=(s.aim||0)+(clamp(action?.aim||0,-1,1)*.27-(s.aim||0))*response;
+    s.effort=(s.effort??1)+(.8+clamp(action?.power??.5,0,1)*.4-(s.effort??1))*response;
   }
-  tangent
-    .normalize()
-    .multiplyScalar(Math.sqrt(1 - along * along))
-    .addScaledVector(axis, along);
-  adjust.setFromUnitVectors(offset, tangent);
-  palm.premultiply(adjust);
-  goal.copy(target).addScaledVector(tangent, -r);
-  pole.copy(elbow).addScaledVector(wrist, -0.5).addScaledVector(shoulder, -0.5);
-  hand.getWorldQuaternion(adjust).slerp(palm, weight);
-  solveLimb(upper, lower, hand, goal, pole, weight);
-  lower.getWorldQuaternion(inverse).invert();
-  hand.quaternion.copy(inverse.multiply(adjust));
-  hand.updateMatrixWorld();
+  const strength=(s.short?.46:over?.93:1)*(s.effort??1);
+  const gain=dt>0&&dt<.15?1-Math.exp(-dt*29):1;
+  s.turn+=(-sign*weight*strength*mix(.44,-.26,hipLead)-s.turn)*gain;
+  s.lean+=(weight*strength*mix(-.044,.063,ease((t+.16)/.26))-s.lean)*gain;
+  s.pressure=sign*(s.load-.66*s.through)*strength;
+  s.contact=weight-s.load-s.through;
+  s.twist=sign*strength*(-.36*s.load+.31*s.through)+(sign<0?.44:.07)*s.contact;
+  // Let the striking shoulder lead on the backhand and chase a low ball
+  // with the hips, instead of asking the wrist to make up the distance.
+  s.shift=sign*(s.load*.041+s.contact*(sign<0?.103:.036))-(s.through*.034*sign);
+  return s;
 }
 
-
-// Bound the *final* pose after retargeting and IK. The handle never moves
-// relative to the fingers. Below the speed limits there is no filter delay.
-const wanted=new Quaternion(),relative=new Vector3(),previous=new Vector3();
-function constrain(b,state,step,spin,speed){
-  const hand=b.RightHand,lower=b.RightForeArm;
-  hand.getWorldQuaternion(wanted).normalize();
-  const angle=2*Math.acos(Math.min(1,Math.abs(state.rotation.dot(wanted))));
-  if(angle>spin*step)wanted.slerp(state.rotation,1-spin*step/angle);
-  hand.getWorldPosition(wrist);
-  relative.subVectors(wrist,shoulder);
-  const distance=relative.distanceTo(state.reach);
-  if(distance>speed*step){
-    lower.getWorldPosition(elbow);
-    pole.copy(elbow).addScaledVector(wrist,-0.5).addScaledVector(shoulder,-0.5);
-    previous.copy(state.reach).lerp(relative,speed*step/distance).add(shoulder);
-    solveLimb(b.RightArm,lower,hand,previous,pole,1);
-  }else if(angle<=spin*step)return;
-  lower.getWorldQuaternion(inverse).invert();
-  hand.quaternion.copy(inverse.multiply(wanted)).normalize();
-  hand.updateMatrixWorld(true);
+// Court-space face frame. Y points out of the grip. Z is one signed
+// face for the whole motion, including the opposite side on backhands.
+// Unlike projecting "forward" onto the shaft, this has no pole at contact.
+function blade(sign,yaw,pitch,tilt){
+  const a=Math.sin(yaw),b=Math.cos(yaw);
+  across.set(sign*b,0,sign*a);
+  z.set(sign*a*Math.cos(pitch),Math.sin(pitch),-sign*b*Math.cos(pitch));
+  y.crossVectors(across,z).multiplyScalar(Math.cos(tilt)).addScaledVector(across,Math.sin(tilt));
+  x.crossVectors(y,z);
+  orientation.setFromRotationMatrix(frame.makeBasis(x,y,z)).normalize();
 }
 
-export function settleGrip(pm,dt,active,faceY,target,impact,following){
-  const b=pm.bones,hand=b.RightHand;
-  if(!hand || pm.paddle.parent!==hand)return;
-  b.RightArm.getWorldPosition(shoulder);
-  const state=pm.gripState??(pm.gripState={
-    rotation:hand.getWorldQuaternion(new Quaternion()),
-    reach:hand.getWorldPosition(new Vector3()).sub(shoulder)
-  });
-  const step=Math.min(dt,1/30);
-  const continuous=step>0 && dt<0.16;
-  if(continuous)constrain(b,state,step,active?15:6,active?7.5:3.2);
-  if(impact>0){
-    // When the network skips preparation keep the same limits for the
-    // whole follow-through, not only the first late snapshot.
-    if(!following)state.anticipated=true;
-    meetBall(b,pm.paddle,faceY,target,impact);
-    if(continuous)constrain(b,state,step,19,state.anticipated?Infinity:9);
-  }else state.anticipated=false;
-  hand.getWorldQuaternion(state.rotation).normalize();
-  hand.getWorldPosition(state.reach).sub(shoulder);
+function facePose(pm,st,s,sign){
+  const p=s.profile,side=s.side,w=s.weight,t=s.t;
+  const turnIn=ease((t+p.load)/p.load),finish=ease(t/p.finish);
+  const h=s.action?.h??1;
+  const serve=s.kind==='serve',slice=s.kind==='slice',lob=s.kind==='lob';
+  const low=clamp((1.12-h)*.68,-.32,.52);
+  const hitTilt=s.over?-.48:serve?1.98:1.55+low-(lob?.1:0)-(s.kind==='bajada'?.43:0);
+  const backTilt=s.over?.52:serve?2.16:s.short?.96:slice?.82:1.26;
+  const endTilt=s.over?1.42:slice?1.81:lob?.51:s.short?1.27:.85;
+  const velocity=s.action?.velocity;
+  const heading=velocity?clamp(Math.atan2(sign*velocity[0],Math.max(1,-sign*velocity[2])),-.55,.55):0;
+  const aim=mix((s.aim||0)*turnIn,heading*.75,ease(t/.13));
+  const brush=clamp(s.action?.top||0,-3,3)*.045*ease(t/.105);
+  let yaw=(side<0?-Math.PI:0)+side*((1-turnIn)*(s.short?.12:.35)-finish*(s.short?.22:.63))+aim;
+  let tilt=mix(mix(backTilt,hitTilt,turnIn),endTilt,finish);
+  let pitch=side*(p.pitch+Math.max(0,low)*.4+(1-turnIn)*.08-finish*.07-brush);
+  // Blend authored angles, never the two equivalent normals of a plane.
+  yaw=mix(-1.35-(pm.yaw||0),yaw,w);
+  pitch=mix(.05,pitch,w);
+  tilt=mix(.42+Math.min(.2,st.speed*.024||0),tilt,w);
+  if(s.kind==='serve' && st.prep){
+    const wait=(st.prep.sk||0)*(1-w);
+    tilt=mix(tilt,1.96,wait);yaw=mix(yaw,-.37,wait);
+  }
+  if(st.preview){yaw=-.53;pitch=.04;tilt=.42;}
+  if(st.mood && w<.2)tilt=mix(tilt,st.mood>0?.24:1.96,Math.abs(st.mood));
+  blade(sign,yaw,pitch,tilt);
+}
+
+// Project the desired wrist-to-face offset onto the reachable cone.
+// Only rotate as much as required, preserving the selected face and roll.
+function projectReach(s,radius){
+  ray.subVectors(target,shoulder);
+  const d=ray.length(),len=s.lever.length();
+  if(d<1e-5)return;
+  ray.divideScalar(d);
+  offset.copy(s.lever).normalize().applyQuaternion(orientation);
+  const cos=offset.dot(ray),min=(d*d+len*len-radius*radius)/(2*d*len);
+  if(cos>=min)return;
+  tangent.copy(offset).addScaledVector(ray,-cos);
+  if(tangent.lengthSq()<1e-8){
+    tangent.copy(up);
+    if(Math.abs(ray.y)>.9)tangent.set(1,0,0);
+    tangent.addScaledVector(ray,-tangent.dot(ray));
+  }
+  tangent.normalize().multiplyScalar(Math.sqrt(Math.max(0,1-min*min))).addScaledVector(ray,Math.min(1,min));
+  turn.setFromUnitVectors(offset,tangent);
+  orientation.premultiply(turn).normalize();
+}
+
+function driveHand(pm,st,s,sign,dt){
+  const b=pm.bones,arm=b.RightArm,fore=b.RightForeArm,hand=b.RightHand;
+  arm.getWorldPosition(shoulder);fore.getWorldPosition(elbow);hand.getWorldPosition(wrist);
+  const radius=(shoulder.distanceTo(elbow)+elbow.distanceTo(wrist))*.993;
+  const continuous=s.initialized && dt>0 && dt<.15;
+  const t=s.t,w=s.weight,p=s.profile,side=s.side;
+  const cp=s.action?.cp;
+  const contact=cp?w*ease(1-Math.abs(t)/(t<0?p.load:p.finish)):0;
+  // Wrist path outside impact is relative to the moving ribcage.
+  const bob=st.preview?.009*Math.sin(st.previewTime*1.6):0;
+  goal.set(st.preview?.105:-.055,-.295+bob,st.preview?.335:.43);
+  if(s.kind==='serve' && st.prep)goal.lerp(delta.set(.16,-.37,.22),(st.prep.sk||0)*(1-w));
+  if(st.mood)goal.lerp(delta.set(.14,st.mood>0?.36:-.52,.15),Math.abs(st.mood));
+  if(w>0){
+    const high=s.over,short=s.short;
+    const back=s.load/w,follow=s.through/w;
+    const height=clamp((s.action.h??1)-shoulder.y,-.49,.32);
+    upper.set(high?.1:side*.19-.13,high?.32:height,.36);
+    upper.lerp(delta.set(high?.21:side*(short?.31:.46)-.18,
+      high?.18:s.kind==='serve'?-.39:s.kind==='slice'?.01:short?-.15:-.25,
+      high?-.12:short?.28:.025),back);
+    upper.lerp(delta.set(-side*(short?.03:.26)-.1,
+      high?-.32:s.kind==='slice'?-.4:short?-.17:.035,short?.48:.39),follow);
+    goal.lerp(upper,w);
+  }
+  goal.x*=sign;goal.z*=-sign;goal.add(shoulder);
+  if(contact>0){
+    // Continuous, finite arc through the predicted contact point. At t=0
+    // all offsets vanish, also when the shot packet changes the exit speed.
+    const v=s.action.velocity;
+    const power=v?clamp(Math.hypot(...v)/19,.68,1.3):1;
+    const scale=mix(s.effort??1,power,ease(t/.08));
+    const arc=.061*Math.tanh(t/.061)*scale;
+    target.set(cp[0]-sign*side*p.sweep*arc,cp[1]+p.lift*arc,cp[2]-sign*p.speed*arc);
+    if(contact>.1){
+      turnStart.copy(orientation);
+      projectReach(s,radius);
+      orientation.slerp(turnStart,1-ease((contact-.1)/.75));
+    }
+  }
+  if(continuous){
+    const limit=(w>.015?10.2:5.2)*dt;
+    const a=angle(s.rotation,orientation);
+    if(a>limit)orientation.slerp(s.rotation,1-limit/a);
+  }
+  s.rotation.copy(orientation);
+  if(contact>0){
+    offset.copy(s.lever).applyQuaternion(orientation);
+    goal.lerp(target.sub(offset),contact);
+  }
+  // Limit late network arrivals in shoulder space, without slowing a
+  // correctly anticipated contact. A teleport resets pose history.
+  delta.subVectors(goal,shoulder);
+  if(continuous){
+    const bound=dt*(s.over?13:w>.01?9.8:3.1),distance=delta.distanceTo(s.reach);
+    if(distance>bound)delta.lerp(s.reach,1-bound/distance);
+  }
+  goal.copy(shoulder).add(delta);
+  // Solve the bend plane using the actual wrist-to-grip direction.
+  // The elbow belongs behind the fist along that vector. A smaller
+  // outside bias keeps the upper arm off the ribs near full extension.
+  tangent.copy(s.lever);tangent.y-=SWEET_SPOT;
+  tangent.normalize().applyQuaternion(orientation);
+  const over=s.over?w:0;
+  pole.set(sign*(.61+.45*over),-.37+.59*over,sign*(.36+.35*over));
+  pole.addScaledVector(tangent,-1+.14*over);
+  pole.normalize();
+  if(continuous)pole.lerp(s.pole,Math.exp(-dt*37));
+  s.pole.copy(pole);
+  // Transport last frame's elbow plane to the new shoulder-wrist axis.
+  // Limit swivel even when the preferred pole crosses that axis.
+  ray.copy(delta).normalize();
+  pole.addScaledVector(ray,-ray.dot(pole));
+  tangent.copy(s.bend).addScaledVector(ray,-ray.dot(s.bend));
+  if(pole.lengthSq()<.0001)pole.copy(tangent);
+  pole.normalize();
+  if(continuous && tangent.lengthSq()>.001){
+    tangent.normalize();
+    const swivel=Math.atan2(normal.crossVectors(tangent,pole).dot(ray),tangent.dot(pole));
+    const rate=(w>.1?15:9)*dt;
+    pole.copy(tangent).applyAxisAngle(ray,clamp(swivel,-rate,rate));
+  }
+  s.bend.copy(pole);
+  solveLimb(arm,fore,hand,goal,pole,1);
+  hand.getWorldPosition(wrist);fore.getWorldPosition(elbow);
+  s.reach.subVectors(wrist,shoulder);
+  // Split pronation between forearm and wrist around the actual bone
+  // axis. This rotates the forearm mesh without changing either endpoint.
+  handQ.copy(orientation).multiply(s.gripInverse).normalize();
+  fore.getWorldQuaternion(rest);
+  inv.copy(rest).multiply(s.neutral).invert();
+  difference.copy(handQ).multiply(inv);
+  normal.subVectors(wrist,elbow).normalize();
+  const twist=normal.x*difference.x+normal.y*difference.y+normal.z*difference.z;
+  const roll=2*Math.atan2(twist*Math.sign(difference.w),Math.abs(difference.w));
+  const desired=clamp(roll,-1.47,1.47);
+  s.roll=continuous?s.roll+clamp(desired-s.roll,-dt*9,dt*9):desired;
+  turn.setFromAxisAngle(normal,s.roll);
+  rest.premultiply(turn);
+  arm.getWorldQuaternion(inv).invert();
+  fore.quaternion.copy(inv.multiply(rest)).normalize();
+  hand.quaternion.copy(rest.invert().multiply(handQ)).normalize();
+  fore.updateMatrixWorld(true);
+  s.initialized=true;
+}
+
+export function swingArms(pm,st,dt){
+  const s=pm.swingRig,b=pm.bones,sign=pm.team===0?1:-1;
+  if(!s || pm.paddle.parent!==b.RightHand)return;
+  facePose(pm,st,s,sign);
+  driveHand(pm,st,s,sign,dt);
+  if(!b.LeftHand)return;
+  // Counterbalance the take-back, then retract the free arm as the hips
+  // unwind. Stay clear of the hand on a one-handed backhand.
+  b.LeftArm.getWorldPosition(shoulder);
+  goal.set(-.05,-.28,.39);
+  if(st.preview)goal.set(-.09,-.54,.12);
+  else if(s.kind==='serve' && st.prep)goal.lerp(delta.set(.25,-.26,.36),(st.prep.sk||0)*(1-s.weight));
+  else if(st.salute)goal.lerp(delta.set(-.14,.36,.25),st.salute);
+  else {
+    goal.lerp(delta.set(s.side<0?-.3:.12,s.over?.32:-.11,.41),s.load);
+    goal.lerp(delta.set(-.25,-.32,.11),s.contact);
+    goal.lerp(delta.set(-.19,-.31,.15),s.through);
+  }
+  goal.x*=sign;goal.z*=-sign;goal.add(shoulder);
+  pole.set(-sign*.61,-.77,sign*.46);
+  const blend=st.preview?1:mix(.86,.43,clamp((st.speed||0)/5,0,1));
+  solveLimb(b.LeftArm,b.LeftForeArm,b.LeftHand,goal,pole,mix(blend,1,s.weight)*(1-(pm.celeW||0)));
 }
