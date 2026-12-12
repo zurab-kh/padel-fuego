@@ -5,6 +5,20 @@ const lighting = `
   if (obj.flags.z == 2.0) { pixel = vec4(1.0,1.0,1.0,pixel.g); }
   if (obj.flags.z == 1.0) { pixel = vec4(pow(pixel.rgb,vec3(2.2)),pixel.a); }
   vec3 base = pixel.rgb * tint.rgb * obj.color.rgb;
+  if(obj.flags.x>0.5 && obj.opts.w<0.5){
+    base=pixel.rgb * obj.color.rgb;
+    // The last two mask channels carry heel-to-toe distance and sole height.
+    if(tint.g<0.13){
+      float z=tint.r;
+      float h=tint.g;
+      float cuff=1.0-smoothstep(0.094,0.11,h+0.046*smoothstep(0.45,0.98,z));
+      float side=1.0-smoothstep(0.002,0.005,abs(h-0.032-z*0.057));
+      float lace=step(0.42,z)*step(z,0.74)*smoothstep(0.059,0.083,h)*smoothstep(0.3,0.8,cos(z*92.0));
+      vec3 panel=mix(vec3(0.012,0.036,0.076),vec3(0.035,0.35,0.49),side);
+      panel=mix(panel,vec3(0.59,0.69,0.75),max(lace,1.0-smoothstep(0.016,0.022,h)));
+      base=mix(base,panel,cuff);
+    }
+  }
   float opacity = pixel.a * tint.a * obj.color.a;
   if (opacity < obj.glow.a) { discard; }
   vec3 eye = normalize(cam.eye.xyz - world);
@@ -150,6 +164,7 @@ const vertex = `
   }
   vec4 worldN = obj.inverseT*inst*localN;
   vec4 paint = instanceColor*mix(vec4(1.0),color,obj.opts.w);
+  if(obj.flags.x>0.5 && obj.opts.w<0.5){paint=vec4(color.z,color.w,1.0,1.0);}
   vec2 coords = tex*obj.uv.xy+obj.uv.zw;
 `;
 

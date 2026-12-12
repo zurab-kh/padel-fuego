@@ -44,6 +44,7 @@ export function packVertices(o, out) {
           if(type===1)torso+=out[k+16+c];
           if(type===2)head+=out[k+16+c];
         }
+        if(skin && a.shoe){out[k+10]=a.shoe.getX(i);out[k+11]=a.shoe.getY(i);}
         if(skin) motionMasks((out[k+1]-box.min.y)/height,out[k+2]/height,torso,head,out,k+8);
       }
     }

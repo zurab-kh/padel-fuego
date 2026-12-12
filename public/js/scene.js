@@ -1,5 +1,6 @@
-import { footwear, floorLift } from './engine/roster.js';
-import { pinFoot, variantStyle } from './engine/stride.js';
+import {aimBone,solveLimb} from './engine/limb.js';
+import { fitShoes,createStance,resetStance,plantLegs } from './engine/footwork.js';
+import { variantStyle } from './engine/stride.js';
 import { challengers, accessory, dress } from './engine/roster.js';
 import { makeMotion, advanceMotion } from './engine/dynamics.js';
 import { openDisplay } from './engine/native/display.js';
@@ -621,6 +622,7 @@ export function createScene(canvas, opts = {}) {
             ms.forEach((m) => { m.envMapIntensity = 0.7; if (m.map) m.map.anisotropy = 8; });
           }
         }));
+        assets.chars.forEach(c=>fitShoes(c.scene));
         assets.chars.forEach((c) => { try { curlFist(c.scene); } catch (e) { console.warn('fist', e); } });
         assets.paddle.traverse((o) => { if (o.isMesh) { o.castShadow = true; const m = o.material; m.envMapIntensity = 1.2; } });
         assets.ok = true;
@@ -637,21 +639,8 @@ export function createScene(canvas, opts = {}) {
       });
   }
 
-  const _QI = Object.freeze(new THREE.Quaternion());
   const _shk = new THREE.Vector3();
   const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _m = new THREE.Matrix4();
-  function aimBone(bone, child, dirWorld, w) {
-    if (w <= 0.001) return;
-    bone.getWorldPosition(_v1); child.getWorldPosition(_v2);
-    _v2.sub(_v1).normalize();
-    _q1.setFromUnitVectors(_v2, dirWorld);
-    if (w < 1) _q1.slerp(_QI, 1 - w);   // blend toward NO rotation (a constant: _qi is scratch space elsewhere)
-    bone.getWorldQuaternion(_q2);
-    _q1.multiply(_q2);
-    bone.parent.getWorldQuaternion(_q3).invert();
-    bone.quaternion.copy(_q3.multiply(_q1));
-    bone.updateMatrixWorld(true);
-  }
   function twistBone(bone, angle) {
     if (Math.abs(angle) < 1e-3) return;
     bone.getWorldQuaternion(_q2);
@@ -765,38 +754,6 @@ export function createScene(canvas, opts = {}) {
     const k = lerpKey(R, R, 0); k.active = false; k.act = 0; return k;
   }
   const _tA = new THREE.Vector3(), _tP = new THREE.Vector3(), _tO = new THREE.Vector3(), _tQ = new THREE.Vector3();
-  const _S = new THREE.Vector3(), _E = new THREE.Vector3(), _H = new THREE.Vector3(), _d = new THREE.Vector3(), _pp = new THREE.Vector3(), _ET = new THREE.Vector3();
-  // Two-bone IK: place the hand at target, bend the elbow toward the pole direction (world)
-  function solveArm(upper, fore, hand, target, poleDir, w) {
-    if (w <= 0.001) return;
-    upper.getWorldPosition(_S); fore.getWorldPosition(_E); hand.getWorldPosition(_H);
-    const L1 = _S.distanceTo(_E), L2 = _E.distanceTo(_H);
-    _d.copy(target).sub(_S);
-    let dist = _d.length();
-    if (dist < 1e-6 || Math.min(L1,L2)<1e-5) return;
-    const maxR = (L1 + L2) * 0.995, minR = Math.abs(L1 - L2) + 0.02;
-    dist = Math.min(maxR, Math.max(minR, dist));
-    _d.normalize();
-    const a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist);
-    const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
-    _pp.copy(poleDir).addScaledVector(_d, -poleDir.dot(_d));
-    if (_pp.lengthSq() < 1e-6) {
-      // Prefer the current bend if the knee/elbow pole is parallel to the limb.
-      _pp.copy(_E).sub(_S);
-      _pp.addScaledVector(_d,-_pp.dot(_d));
-      if (_pp.lengthSq()<1e-6) {
-        if(Math.abs(_d.y)<0.9) _pp.set(0,-1,0); else _pp.set(0,0,1);
-        _pp.addScaledVector(_d,-_pp.dot(_d));
-      }
-    }
-    _pp.normalize();
-    _ET.copy(_S).addScaledVector(_d, a).addScaledVector(_pp, h);
-    const T = _H.copy(_S).addScaledVector(_d, dist);
-    aimBone(upper, fore, _v3.copy(_ET).sub(_S).normalize(), w);
-    fore.getWorldPosition(_E);
-    aimBone(fore, hand, _tQ.copy(T).sub(_E).normalize(), w);
-  }
-
   // ---------- Right fist ----------
   // The rig has no finger bones (the hand is one open mitt), so the fingers are curled in the mesh itself:
   // every vertex past the knuckle line is wrapped around a cylinder — the racket handle — in hand-bone space.
@@ -1062,11 +1019,11 @@ export function createScene(canvas, opts = {}) {
       });
     }
     dress(model,bones.Head,hero,assets.faces[edition],cap?assets.cap:null);
-    const shoes=footwear(bones,team);
+    const stance=createStance(bones);
     const style=variantStyle(edition+assets.chars.length);
     const motion=makeMotion();
     model.traverse(o=>{ if(o.isSkinnedMesh) o.userData.motion=motion.offset; });
-    return { shoes, motion, style, plant:[{},{}], real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
+    return { stance, motion, style, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
   }
 
   function strokeClipName(kind, side, over) {
@@ -1105,13 +1062,13 @@ export function createScene(canvas, opts = {}) {
   }
   const _fwd = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _hand = new THREE.Vector3(), _bodyQ = new THREE.Quaternion();
   const _upW = new THREE.Vector3(0, 1, 0);
-  const _fl = new THREE.Vector3(), _fr = new THREE.Vector3(), _hw = new THREE.Vector3(), _knee = new THREE.Vector3();
   const _face = new THREE.Vector3(), _cpD = new THREE.Vector3(), _S2 = new THREE.Vector3(), _E2 = new THREE.Vector3(), _H2 = new THREE.Vector3(), _pole = new THREE.Vector3();
   const FACE_Y = 0.294;
   const _sR = new THREE.Vector3(), _sL = new THREE.Vector3(), _lat = new THREE.Vector3(), _chF = new THREE.Vector3(), _mid = new THREE.Vector3();
   const ARMS = (b) => [[b.RightArm, b.RightForeArm, b.RightHand, 1], [b.LeftArm, b.LeftForeArm, b.LeftHand, -1]];   // racket face centre along the handle axis (paddle local, m)
   const _leanAx = new THREE.Vector3(), _leanQ = new THREE.Quaternion(), _yawQ = new THREE.Quaternion(), _upAx = new THREE.Vector3(0, 1, 0);
   const _cx = new THREE.Vector3(), _cy = new THREE.Vector3(), _cz = new THREE.Vector3(), _pq = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
+  const previewBones=['Spine','Spine1','Spine2','Neck','Head'];
   function poseRealPlayer(pm, st, dt) {
     // every clip is bound once, up front, at zero weight: an action created mid-game snapshots the bones' current
     // (already animated) pose as its rest state, and the arms visibly jump on the first frame it plays
@@ -1193,7 +1150,7 @@ export function createScene(canvas, opts = {}) {
     const W = pm._W || (pm._W = {}), LW = pm._LW || (pm._LW = {});   // reused every frame (no garbage)
     W.idle = 1 - smooth(0.25, 1.3, sp); W.walk = tri(sp, 0.4, 1.5, 2.8); W.run = tri(sp, 2.0, 3.6, 5.2); W.sprint = smooth(4.0, 5.6, sp);
     for (const k in LW) LW[k] = 0;
-    if (hasLoco && !turnRun) {
+    if (hasLoco && !turnRun && !st.preview) {
       const mv = smooth(0.25, 1.1, sp), inv = 1 / Math.max(sp, 1e-3);
       const fw = Math.max(0, st.mvz || 0) * inv, bw = Math.max(0, -(st.mvz || 0)) * inv;
       const lf = Math.max(0, st.mvx || 0) * inv, rt = Math.max(0, -(st.mvx || 0)) * inv;
@@ -1264,8 +1221,16 @@ export function createScene(canvas, opts = {}) {
       a.setEffectiveWeight(w);
     }
     // undo last frame's crouch (hips + leg IK) before the clips play: bones no clip rewrites must not accumulate it
-    if (pm.legSaved && pm.bones.Hips) { pm.bones.Hips.position.copy(pm.hipsPre); for (let i = 0; i < pm.legBones.length; i++) pm.legBones[i].quaternion.copy(pm.legPre[i]); pm.legSaved = false; }
+    resetStance(pm.stance,pm.bones.Hips);
     pm.mixer.update(dt);
+    if(st.preview){
+      const rest=assets.rest[pm.hero].m;
+      for(const name of previewBones){
+        const bone=pm.bones[name];
+        if(bone && rest[name])bone.quaternion.slerp(rest[name].q,0.86);
+      }
+      pm.bones.Spine1?.rotateX(0.045+Math.sin(st.previewTime*1.6)*0.012);
+    }
     // smash hop
     let hopT = 0;
     // Start the jump before impact and preserve the height reached at
@@ -1295,13 +1260,6 @@ export function createScene(canvas, opts = {}) {
     pm.reachZ = (pm.reachZ || 0) + (rz - (pm.reachZ || 0)) * damp(18, dt);
     pm.body.position.x = pm.reachX; pm.body.position.z = pm.reachZ;
     pm.g.updateMatrixWorld(true);
-    const lift=floorLift(pm.shoes);
-    pm.lift=Math.max(lift,(pm.lift||0)*Math.exp(-dt*20));
-    if(pm.lift>0.001){
-      pm.body.position.y+=pm.lift;
-      pm.body.updateMatrixWorld(true);
-    }
-
     // ---- knees: get down to a low ball (hips drop, two-bone leg IK keeps both feet planted) ----
     {
       let cr = 0;
@@ -1313,38 +1271,36 @@ export function createScene(canvas, opts = {}) {
       if(sw?.over && sw.t>0.17 && sw.t<0.44) cr=Math.max(cr,0.42*Math.sin(Math.PI*(sw.t-0.17)/0.27));
       if(st.mood<0) cr=Math.max(cr,-st.mood*0.4);
       pm.crouch = (pm.crouch || 0) + ((cr * 0.16 + pm.style.stance*clamp01(1-sp/2)) - (pm.crouch || 0)) * damp(10, dt);
-      const bb = pm.bones;
-      if ((pm.crouch > 0.004 || (sp>0.4 && sp<5.7 && quality!=='low')) && bb.Hips && bb.LeftUpLeg && bb.LeftLeg && bb.LeftFoot && bb.RightUpLeg && bb.RightLeg && bb.RightFoot) {
-        if (!pm.legBones) { pm.legBones = [bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, bb.RightUpLeg, bb.RightLeg, bb.RightFoot]; pm.legPre = pm.legBones.map(() => new THREE.Quaternion()); pm.hipsPre = new THREE.Vector3(); }
-        pm.hipsPre.copy(bb.Hips.position); for (let i = 0; i < pm.legBones.length; i++) pm.legPre[i].copy(pm.legBones[i].quaternion); pm.legSaved = true;
-        bb.LeftFoot.getWorldPosition(_fl); bb.RightFoot.getWorldPosition(_fr);
-        const support=hopT<0.015 && sp>0.4 && Math.abs(st.mood||0)<0.05;
-        pinFoot(pm.plant[0],_fl,dt,support);pinFoot(pm.plant[1],_fr,dt,support);
-        bb.Hips.getWorldPosition(_hw); _hw.y -= pm.crouch;
-        bb.Hips.parent.worldToLocal(_hw); bb.Hips.position.copy(_hw); bb.Hips.updateMatrixWorld(true);
-        pm.body.getWorldQuaternion(_bodyQ); _knee.set(0, 0, 1).applyQuaternion(_bodyQ);
-        solveArm(bb.LeftUpLeg, bb.LeftLeg, bb.LeftFoot, _fl, _knee, 1);
-        solveArm(bb.RightUpLeg, bb.RightLeg, bb.RightFoot, _fr, _knee, 1);
-        pm.model.updateMatrixWorld(true);
-      }
+      plantLegs(pm,st,dt,base+pm.yaw,hopT);
     }
 
-    if(!pm.legSaved){pm.plant[0].locked=false;pm.plant[1].locked=false;}
     // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
     const b = pm.bones;
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
     const K = strokeKeys(sw, prep, st.mood || 0);
+    if(st.preview && pm.stance){
+      const breath=Math.sin(st.previewTime*1.6);
+      K.hand.set(0.158,0.314,pm.stance.legs[0].hipY+0.12+0.008*breath);
+      K.rd.set(0.12,0.24,0.96);
+      K.pole.set(0.68,-0.35,-0.52);
+      K.lhand.set(-0.286,0.129,pm.stance.legs[0].hipY-0.032+0.008*breath);
+      K.tw=0;
+    }
     const runK = Math.min(1, sp / 5);
     // procedural arm weight flows between the clip-driven pose and the stroke path (never a 0 → 1 step)
-    const wBase = (0.85 - runK * 0.35) * (1 - (pm.mocapLocoW || 0));
+    const wBase = st.preview?1:(0.85 - runK * 0.35) * (1 - (pm.mocapLocoW || 0));
     const wArm = (wBase + (1 - wBase) * (K.act || 0)) * (1 - pm.strokeW) * (1 - (pm.celeW || 0));
     // torso coil: shoulders turn back on the take-back and unwind through contact
     if (b.Spine) twistBone(b.Spine, K.tw * 0.45 * wArm);
     if (b.Spine2 || b.Spine1) twistBone(b.Spine2 || b.Spine1, K.tw * 0.55 * wArm);
     const toWorld = (v, out) => pm.body.localToWorld(out.set(-v.x, v.z, v.y)); // (R,F,U) → world
-    solveArm(b.RightArm, b.RightForeArm, b.RightHand, toWorld(K.hand, _tA), toWorld(K.pole, _tP).sub(pm.body.getWorldPosition(_tO)), wArm);
+    solveLimb(b.RightArm, b.RightForeArm, b.RightHand, toWorld(K.hand, _tA), toWorld(K.pole, _tP).sub(pm.body.getWorldPosition(_tO)), wArm);
     if (b.LeftArm && b.LeftForeArm && b.LeftHand)
-      solveArm(b.LeftArm, b.LeftForeArm, b.LeftHand, toWorld(K.lhand, _tA), toWorld(_tQ.set(-0.6, -0.4, -0.7), _tP).sub(pm.body.getWorldPosition(_tO)), wArm * 0.9);
+      solveLimb(b.LeftArm, b.LeftForeArm, b.LeftHand, toWorld(K.lhand, _tA), toWorld(_tQ.set(-0.6, -0.4, -0.7), _tP).sub(pm.body.getWorldPosition(_tO)), wArm * 0.9);
+    if(st.preview && b.LeftHand){
+      const tip=b.LeftHand.children.find(c=>c.isBone);
+      if(tip)aimBone(b.LeftHand,tip,_v3.set(-0.14,-0.97,0.18).normalize().applyQuaternion(pm.body.quaternion),1);
+    }
     // head follows the ball
     if (st.ball && (b.Neck || b.Head)) {
       pm.body.getWorldQuaternion(_bodyQ); _fwd.set(0, 0, 1).applyQuaternion(_bodyQ); _fwd.y = 0; _fwd.normalize();
@@ -1467,7 +1423,7 @@ export function createScene(canvas, opts = {}) {
           b.RightArm.getWorldPosition(_S2); b.RightForeArm.getWorldPosition(_E2); b.RightHand.getWorldPosition(_H2);
           _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));       // keep the elbow bending the way it does now
           _H2.add(_cpD);
-          solveArm(b.RightArm, b.RightForeArm, b.RightHand, _H2, _pole, cw);
+          solveLimb(b.RightArm, b.RightForeArm, b.RightHand, _H2, _pole, cw);
         }
       }
     }
@@ -1518,7 +1474,7 @@ export function createScene(canvas, opts = {}) {
             fo.getWorldPosition(_E2); up.getWorldPosition(_S2);
             _pole.copy(_E2).sub(_tA.copy(_S2).add(_H2).multiplyScalar(0.5));
             _H2.addScaledVector(_chF, df); _H2.y += dy;
-            solveArm(up, fo, ha, _H2, _pole, 1);
+            solveLimb(up, fo, ha, _H2, _pole, 1);
           }
         }
         // the free arm on forehands and overheads. The recorded tennis arm, cut down to the shoulder line above,
@@ -1532,7 +1488,7 @@ export function createScene(canvas, opts = {}) {
           else { _tQ.set(-0.04, 0.48, 1.26).lerp(_tO.set(-0.3, 0.2, 1.1), pull); _pole.set(0.6, -0.62, -0.15); }
           pm.body.localToWorld(_tA.set(-_tQ.x, _tQ.z, _tQ.y));
           pm.body.getWorldQuaternion(_bodyQ); _pole.applyQuaternion(_bodyQ);   // elbow down and out to the left (body frame: x = left, y = up, z = forward)
-          solveArm(b.LeftArm, b.LeftForeArm, b.LeftHand, _tA, _pole, ew * 0.85);
+          solveLimb(b.LeftArm, b.LeftForeArm, b.LeftHand, _tA, _pole, ew * 0.85);
         }
         // racket angle on ground strokes: held at an angle, never stood straight up behind or over the head
         if (ek && ek !== 'serve' && !overK && ew > 0.01 && pm.paddle.parent === b.RightHand) {

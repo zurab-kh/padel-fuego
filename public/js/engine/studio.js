@@ -18,6 +18,16 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     scene.setBall([0,0,0],false);
     model=scene.makePlayer(1,'',false,prog.hero,prog.cap);
     if(model.label)model.label.visible=false;
+    if(v===1 && model.stance){
+      // A soft contact patch at each sole uses the existing shadow texture.
+      model.shadow.visible=false;
+      for(const leg of model.stance.legs){
+        leg.patch=model.shadow.clone();
+        leg.patch.visible=true;
+        leg.patch.scale.set(0.33,0.65,1);
+        model.g.add(leg.patch);
+      }
+    }
     const r=rackets().find(r=>r.id===prog.racket) || rackets()[0];
     scene.setRacket(model,r);
     if(v===2){
@@ -56,7 +66,7 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
       const x=narrow?0:-distance*lens*Math.min(0.85,cam.aspect*0.21);
       const y=hero?0.86:1.10;
       scene.debugCam([x,y,4+distance],[x,y,4]);
-      if(hero)scene.posePlayer(model,{x:0,z:4,yaw:Math.sin(time*0.8)*0.43,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:[0,1.3,9]},dt);
+      if(hero)scene.posePlayer(model,{x:0,z:4,preview:true,previewTime:time,yaw:-0.12,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:[0,1.3,9]},dt);
       else model.paddle.rotation.set(0.08,time*0.82,-0.27,'ZXY');
       return dt;
     }};

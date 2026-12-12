@@ -5,7 +5,8 @@ import { readTour, recordTour, stops, validCity } from '../public/js/engine/tour
 import { Replay } from '../public/js/engine/replay.js';
 import { FuegoEngine, FrameClock } from '../public/js/engine/runtime.js';
 import { C, computeTraj } from '../public/js/physics.js';
-import { Vector3, Quaternion, GLTFLoader } from '../public/js/vendor/geometry.js';
+import {fitShoes,createStance,resetStance,plantLegs} from '../public/js/engine/footwork.js';
+import { Vector3, Quaternion, GLTFLoader, Group, MeshStandardMaterial, MeshoptDecoder } from '../public/js/vendor/geometry.js';
 
 test('career progression, rematches, locked events and corrupted saves',()=>{
   let state=readTour(null);
@@ -87,5 +88,61 @@ test('TripoSR assets decode with outward faces, vertex colours and mobile triang
       volume+=a.dot(v.cross(w))/6;
     }
     assert.ok(volume>0,name);
+  }
+});
+
+test('all eight rigs keep both original soles grounded at rest, release for a jump and recover',async()=>{
+  // Decode the game geometry with the bundled CPU library. No DOM textures needed.
+  const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+    .register(()=>({name:'TestMaterial',loadMaterial:()=>Promise.resolve(new MeshStandardMaterial())}));
+  const pt=new Vector3(),across=new Vector3();
+  for(let id=1;id<=8;id++){
+    const buf=readFileSync('public/assets/models/player'+id+'.glb');
+    const {scene}=await loader.parseAsync(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.length),'');
+    fitShoes(scene);
+    const bones={},body=new Group();
+    scene.traverse(o=>{if(o.isBone)bones[o.name.replace(/^.*mixamorig:?/,'')]=o});
+    body.add(scene);
+    const stance=createStance(bones);
+    assert.ok(stance,'rig '+id);
+    const pm={body,bones,stance,crouch:0.018,strokeW:0};
+    const original=stance.bones.map(b=>b.quaternion.clone());
+    const mesh=scene.getObjectByProperty('isSkinnedMesh',true);
+    const pos=mesh.geometry.attributes.position;
+    assert.equal(mesh.geometry.attributes.shoe.count,pos.count);
+    const yaw=0.25;
+    for(const preview of [true,false]){
+      const st={x:0,z:0,speed:0,preview,previewTime:0};
+      for(let frame=0;frame<100;frame++){
+        resetStance(stance,bones.Hips);
+        const jump=frame>=35 && frame<=55?0.17*Math.sin((frame-35)*Math.PI/20):0;
+        st.speed=frame>8 && frame<30?3.5:0;
+        st.previewTime=frame/60;
+        body.rotation.y=yaw;body.position.y=jump;body.updateMatrixWorld(true);
+        plantLegs(pm,st,1/60,yaw,jump);
+        for(const leg of stance.legs){
+          const ankle=leg.foot.getWorldPosition(pt);
+          assert.ok(Number.isFinite(ankle.y));
+          if(frame===45)assert.ok(ankle.y>leg.height+0.155,'both feet leave floor');
+          if(frame===0||frame===99)assert.ok(ankle.distanceTo(leg.goal)<0.001);
+        }
+      }
+      const low=[Infinity,Infinity],min=[Infinity,Infinity],max=[-Infinity,-Infinity];
+      for(let i=0;i<pos.count;i++){
+        pt.fromBufferAttribute(pos,i);
+        mesh.applyBoneTransform(i,pt).applyMatrix4(mesh.matrixWorld);
+        if(pt.y>0.08)continue;
+        const side=pt.x<0?1:0,angle=yaw+stance.legs[side].sign*0.145;
+        const z=pt.dot(across.set(Math.sin(angle),0,Math.cos(angle)));
+        min[side]=Math.min(min[side],z);max[side]=Math.max(max[side],z);
+        low[side]=Math.min(low[side],pt.y);
+      }
+      for(const i of [0,1]){
+        assert.ok(low[i]>=-0.001 && low[i]<0.008,'sole gap '+id+' '+low[i]);
+        assert.ok(max[i]-min[i]>0.22 && max[i]-min[i]<0.285,'shoe length '+id+' '+(max[i]-min[i]));
+      }
+      resetStance(stance,bones.Hips);
+      stance.bones.forEach((b,i)=>assert.ok(b.quaternion.equals(original[i]),'no accumulated twist'));
+    }
   }
 });

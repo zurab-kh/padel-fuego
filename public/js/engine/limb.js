@@ -1,0 +1,48 @@
+import {Vector3,Quaternion} from '../vendor/geometry.js';
+
+// Scratch storage is reused by both arms and both legs, one limb at a time.
+const _v1=new Vector3(),_v2=new Vector3(),_v3=new Vector3(),_tQ=new Vector3();
+const _q1=new Quaternion(),_q2=new Quaternion(),_q3=new Quaternion(),_QI=new Quaternion();
+export function aimBone(bone, child, dirWorld, w) {
+  if (w <= 0.001) return;
+  bone.getWorldPosition(_v1); child.getWorldPosition(_v2);
+  _v2.sub(_v1).normalize();
+  _q1.setFromUnitVectors(_v2, dirWorld);
+  if (w < 1) _q1.slerp(_QI, 1 - w);
+  bone.getWorldQuaternion(_q2);
+  _q1.multiply(_q2);
+  bone.parent.getWorldQuaternion(_q3).invert();
+  bone.quaternion.copy(_q3.multiply(_q1));
+  bone.updateMatrixWorld(true);
+}
+const _S = new Vector3(), _E = new Vector3(), _H = new Vector3(), _d = new Vector3(), _pp = new Vector3(), _ET = new Vector3();
+// Two-bone IK: place the hand at target, bend the elbow toward the pole direction (world)
+export function solveLimb(upper, fore, hand, target, poleDir, w) {
+  if (w <= 0.001) return;
+  upper.getWorldPosition(_S); fore.getWorldPosition(_E); hand.getWorldPosition(_H);
+  const L1 = _S.distanceTo(_E), L2 = _E.distanceTo(_H);
+  _d.copy(target).sub(_S);
+  let dist = _d.length();
+  if (dist < 1e-6 || Math.min(L1,L2)<1e-5) return;
+  const maxR = (L1 + L2) * 0.995, minR = Math.abs(L1 - L2) + 0.02;
+  dist = Math.min(maxR, Math.max(minR, dist));
+  _d.normalize();
+  const a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist);
+  const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+  _pp.copy(poleDir).addScaledVector(_d, -poleDir.dot(_d));
+  if (_pp.lengthSq() < 1e-6) {
+    // Prefer the current bend if the knee/elbow pole is parallel to the limb.
+    _pp.copy(_E).sub(_S);
+    _pp.addScaledVector(_d,-_pp.dot(_d));
+    if (_pp.lengthSq()<1e-6) {
+      if(Math.abs(_d.y)<0.9) _pp.set(0,-1,0); else _pp.set(0,0,1);
+      _pp.addScaledVector(_d,-_pp.dot(_d));
+    }
+  }
+  _pp.normalize();
+  _ET.copy(_S).addScaledVector(_d, a).addScaledVector(_pp, h);
+  const T = _H.copy(_S).addScaledVector(_d, dist);
+  aimBone(upper, fore, _v3.copy(_ET).sub(_S).normalize(), w);
+  fore.getWorldPosition(_E);
+  aimBone(fore, hand, _tQ.copy(T).sub(_E).normalize(), w);
+}

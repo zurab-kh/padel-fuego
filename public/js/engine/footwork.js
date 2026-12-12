@@ -1,0 +1,170 @@
+import {solveLimb} from './limb.js';
+import {Float32BufferAttribute,Matrix4,Quaternion,Vector3} from '../vendor/geometry.js';
+import {pinFoot} from './stride.js';
+
+const up=new Vector3(0,1,0);
+const clamp=v=>Math.max(0,Math.min(1,v));
+const smooth=v=>clamp(v)**2*(3-2*clamp(v));
+
+// Keep the artist's textured sneakers. Work once per source GLB in metres,
+// before cloning the rig. The packed position attribute is in mesh units.
+export function fitShoes(root){
+  root.updateMatrixWorld(true);
+  root.traverse(mesh=>{
+    if(!mesh.isSkinnedMesh || mesh.geometry.userData.fitted)return;
+    const geo=mesh.geometry,pos=geo.attributes.position;
+    const {bones,boneInverses}=mesh.skeleton;
+    const p=new Vector3(),delta=new Vector3();
+    const shoe=new Float32Array(pos.count*2).fill(1);
+    for(const side of ['Left','Right']){
+      const index=bones.findIndex(b=>b.name.endsWith(side+'Foot'));
+      const foot=bones[index],toe=foot?.children.find(b=>b.isBone);
+      if(!toe)continue;
+      const ankle=foot.getWorldPosition(new Vector3());
+      const axis=toe.getWorldPosition(new Vector3()).sub(ankle);
+      axis.y=0;axis.normalize();
+      const lateral=up.clone().cross(axis);
+      const toWorld=new Matrix4().multiplyMatrices(foot.matrixWorld,boneInverses[index]).multiply(mesh.bindMatrix);
+      const inverse=toWorld.clone().invert();
+      const vertices=[];
+      let heel=Infinity,tip=-Infinity,inner=Infinity,outer=-Infinity;
+      for(let i=0;i<pos.count;i++){
+        p.fromBufferAttribute(pos,i).applyMatrix4(toWorld);
+        if(p.y>ankle.y+0.02 || p.x*ankle.x<0)continue;
+        const h=p.y;
+        p.sub(ankle);
+        const x=p.dot(lateral),z=p.dot(axis);
+        if(Math.abs(x)>0.15 || Math.abs(z)>0.30)continue;
+        vertices.push({i,h,x,z});
+        if(h>0.08)continue;
+        heel=Math.min(heel,z);tip=Math.max(tip,z);
+        inner=Math.min(inner,x);outer=Math.max(outer,x);
+      }
+      if(!(tip-heel>0.15 && outer-inner>0.05))continue;
+      const leg=foot.position.length()+foot.parent.position.length();
+      const length=Math.min(0.274,leg*0.345);
+      const sx=Math.min(1,0.105/(outer-inner)),sz=Math.min(1,length/(tip-heel));
+      for(const {i,h,x,z} of vertices){
+        const blend=smooth((ankle.y+0.02-h)/0.08);
+        shoe[2*i]=(z-heel)/(tip-heel);
+        shoe[2*i+1]=h;
+        delta.copy(lateral).multiplyScalar((x-(inner+outer)/2)*(sx-1))
+          .addScaledVector(axis,(z-(heel+tip)/2)*(sz-1));
+        p.fromBufferAttribute(pos,i).applyMatrix4(toWorld).addScaledVector(delta,blend).applyMatrix4(inverse);
+        pos.setXYZ(i,p.x,p.y,p.z);
+      }
+    }
+    geo.setAttribute('shoe',new Float32BufferAttribute(shoe,2));
+    pos.needsUpdate=true;
+    geo.computeBoundingSphere();
+    geo.userData.fitted=true;
+  });
+}
+
+// Sample the ankle frame in the model's rest pose. Each rig has a different
+// foot pitch, toe-out angle and ankle height above the bottom of its shoe.
+export function createStance(b){
+  if(!b.Hips)return null;
+  const legs=[];
+  for(const side of ['Left','Right']){
+    const upper=b[side+'UpLeg'],lower=b[side+'Leg'],foot=b[side+'Foot'];
+    const toe=foot?.children.find(o=>o.isBone);
+    if(!upper||!lower||!toe)return null;
+    const ankle=foot.getWorldPosition(new Vector3());
+    const axis=toe.getWorldPosition(new Vector3()).sub(ankle);
+    const q=foot.getWorldQuaternion(new Quaternion());
+    const bind=new Quaternion().setFromAxisAngle(up,-Math.atan2(axis.x,axis.z)).multiply(q);
+    const hip=upper.getWorldPosition(new Vector3());
+    const inv=q.clone().invert();
+    axis.y=0;axis.normalize();
+    const sole=z=>axis.clone().multiplyScalar(z).addScaledVector(up,-ankle.y).applyQuaternion(inv);
+    legs.push({upper,lower,foot,toe,heel:sole(-0.06),tip:sole(0.17),sign:side==='Left'?1:-1,bind,height:ankle.y,
+      toeQ:toe.quaternion.clone(),hipY:hip.y,
+      goal:new Vector3(),orientation:new Quaternion(),anchor:{}});
+  }
+  const bones=legs.flatMap(l=>[l.upper,l.lower,l.foot,l.toe]);
+  return {legs,bones,rest:bones.map(b=>b.quaternion.clone()),hips:new Vector3(),
+    pelvis:b.Hips.quaternion.clone(),pelvisPre:new Quaternion(),saved:false};
+}
+
+export function resetStance(s,hips){
+  if(!s?.saved)return;
+  hips.position.copy(s.hips);hips.quaternion.copy(s.pelvisPre);
+  for(let i=0;i<s.bones.length;i++)s.bones[i].quaternion.copy(s.rest[i]);
+  s.saved=false;
+}
+
+const hip=new Vector3(),goal=new Vector3(),pole=new Vector3();
+const q=new Quaternion(),parent=new Quaternion(),heading=new Quaternion();
+export function plantLegs(pm,st,dt,yaw,jump){
+  const s=pm.stance;
+  if(!s)return;
+  const hips=pm.bones.Hips,sp=st.speed||0;
+  // Release the two planted feet into a real stride, stroke or jump.
+  const still=1-smooth((sp-0.12)/1.15);
+  s.idle=s.idle===undefined || dt>0.1?still:s.idle+(still-s.idle)*(1-Math.exp(-dt*23));
+  const stand=s.idle*(1-pm.strokeW)*(1-(pm.celeW||0))*
+    (1-smooth(jump/0.045))*(1-smooth(Math.abs(st.mood||0)*2));
+  s.hips.copy(hips.position);s.pelvisPre.copy(hips.quaternion);
+  for(let i=0;i<s.bones.length;i++)s.rest[i].copy(s.bones[i].quaternion);
+  s.saved=true;
+  heading.setFromAxisAngle(up,yaw);
+  const preview=!!st.preview;
+  const halfWidth=preview?0.192:0.235;
+  const bend=preview?0.034:0.055;
+  const sway=preview?Math.sin(st.previewTime*1.6)*0.012:0;
+  const contact=jump<0.015 && sp>0.4 && sp<5.7 && Math.abs(st.mood||0)<0.05;
+  let lift=0;
+  for(const l of s.legs){
+    l.foot.getWorldPosition(l.goal);
+    l.foot.getWorldQuaternion(l.orientation);
+    const low=Math.min(goal.copy(l.heel).applyQuaternion(l.orientation).y,
+      goal.copy(l.tip).applyQuaternion(l.orientation).y)+l.goal.y;
+    lift=Math.max(lift,-low);
+    pinFoot(l.anchor,l.goal,dt,contact,low);
+    goal.set(l.sign*halfWidth,l.height+0.003,l.sign*0.044-0.024).applyQuaternion(heading);
+    goal.x+=st.x;goal.z+=st.z;
+    l.goal.lerp(goal,stand);
+  }
+  // Correct only ground penetration. Never lower a jumping or swinging foot.
+  pm.lift=Math.max(Math.min(lift,0.07),(pm.lift||0)*Math.exp(-dt*22))*(1-stand);
+  if(pm.lift>0.0005){
+    pm.body.position.y+=pm.lift;
+    pm.body.updateMatrixWorld(true);
+    for(const l of s.legs)l.goal.y+=pm.lift;
+  }
+  hips.quaternion.slerp(s.pelvis,stand*(preview?0.86:0.56));
+  hips.getWorldPosition(hip);
+  goal.set(sway,0,-0.05).applyQuaternion(heading);
+  hip.x+=(st.x+goal.x-hip.x)*stand;
+  hip.z+=(st.z+goal.z-hip.z)*stand;
+  // Extend out of the ready crouch at takeoff and flex again on landing.
+  const crouch=pm.crouch*(1-smooth(jump/0.115));
+  hip.y-=crouch;
+  // Retain a little flexion in both knees even on the shorter rigs.
+  let correction=Infinity;
+  for(const l of s.legs){
+    l.upper.getWorldPosition(goal);
+    correction=Math.min(correction,l.hipY-bend-goal.y);
+  }
+  hip.y+=correction*stand;
+  hips.position.copy(hips.parent.worldToLocal(hip));hips.updateMatrixWorld(true);
+  for(const l of s.legs){
+    pole.set(l.sign*0.29,0,1).applyQuaternion(heading);
+    const weight=Math.max(stand, l.anchor.locked?1:0, smooth(crouch/0.04));
+    solveLimb(l.upper,l.lower,l.foot,l.goal,pole,weight);
+    // Preserve the ankle's world orientation across knee IK. A planted
+    // sole is level. A running foot retains the roll from the animation.
+    q.setFromAxisAngle(up,yaw+l.sign*0.145).multiply(l.bind);
+    l.orientation.slerp(q,stand);
+    l.lower.getWorldQuaternion(parent).invert();
+    l.foot.quaternion.copy(parent.multiply(l.orientation));
+    l.toe.quaternion.slerp(l.toeQ,stand);
+    l.foot.updateMatrixWorld(true);
+    if(l.patch){
+      l.patch.position.set(0,0,0.058).applyQuaternion(heading).add(l.goal).sub(pm.g.position);
+      l.patch.position.y=0.006;
+      l.patch.rotation.set(-Math.PI/2,yaw+l.sign*0.145,0,'YXZ');
+    }
+  }
+}
