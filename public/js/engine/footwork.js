@@ -94,7 +94,7 @@ export function resetStance(s,hips){
   s.saved=false;
 }
 
-const hip=new Vector3(),goal=new Vector3(),pole=new Vector3();
+const hip=new Vector3(),rayFoot=new Vector3(),goal=new Vector3(),pole=new Vector3();
 const q=new Quaternion(),parent=new Quaternion(),heading=new Quaternion();
 export function plantLegs(pm,st,dt,yaw,jump){
   const s=pm.stance;
@@ -103,8 +103,10 @@ export function plantLegs(pm,st,dt,yaw,jump){
   // Release the two planted feet into a real stride or jump.
   const still=1-smooth((sp-0.12)/1.15);
   s.idle=s.idle===undefined || dt>0.1?still:s.idle+(still-s.idle)*(1-Math.exp(-dt*23));
-  const stand=s.idle*(1-(pm.celeW||0))*
-    (1-smooth(jump/0.045))*(1-smooth(Math.abs(st.mood||0)*2));
+  // The airborne ankle targets travel with the centre of mass. Dropping
+  // IK mid-jump would expose the vertical root motion of the source clip.
+  const air=smooth(jump/.13);
+  const stand=Math.max(s.idle,air)*(1-(pm.celeW||0))*(1-smooth(Math.abs(st.mood||0)*2));
   s.hips.copy(hips.position);s.pelvisPre.copy(hips.quaternion);
   for(let i=0;i<s.bones.length;i++)s.rest[i].copy(s.bones[i].quaternion);
   s.saved=true;
@@ -126,6 +128,15 @@ export function plantLegs(pm,st,dt,yaw,jump){
   const bend=preview?0.034:0.055;
   const sway=preview?Math.sin(st.previewTime*1.6)*0.012:s.load*0.038;
   const contact=jump<0.015 && sp>0.4 && sp<5.7 && Math.abs(st.mood||0)<0.05;
+  // A lunge starts over the support leg. Place the leading shoe, then
+  // bring the trailing foot under the hips only on the widest reaches.
+  const dx=pm.reachX||0,dz=pm.reachZ||0,distance=Math.hypot(dx,dz);
+  const localX=dx*Math.cos(s.soleYaw)-dz*Math.sin(s.soleYaw);
+  const localZ=dx*Math.sin(s.soleYaw)+dz*Math.cos(s.soleYaw);
+  if(!s.lead || (s.span||0)<.085 || dt>.12){
+    s.lead=Math.abs(localX)>.25*Math.abs(localZ)?Math.sign(localX):Math.sign(localZ)||1;
+  }
+  s.span=distance;
   let lift=0;
   for(const l of s.legs){
     l.foot.getWorldPosition(l.goal);
@@ -135,11 +146,11 @@ export function plantLegs(pm,st,dt,yaw,jump){
     lift=Math.max(lift,-low);
     pinFoot(l.anchor,l.goal,dt,contact,low);
     goal.set(l.sign*halfWidth,l.height+0.003,l.sign*0.044-0.024).applyQuaternion(heading);
-    // Step toward a wide ball before moving the pelvis over that foot.
-    // Leave the first 12 cm to the weight transfer inside the stance.
-    const dx=pm.reachX||0,dz=pm.reachZ||0,distance=Math.hypot(dx,dz);
-    const step=distance>.12?(distance-.12)/distance:0;
+    const lead=l.sign===s.lead;
+    const phase=smooth((distance-(lead?.085:.34))/(lead?.19:.18));
+    const step=phase*Math.max(0,distance-(lead?.035:.32))/Math.max(.001,distance);
     goal.x+=st.x+step*dx;goal.z+=st.z+step*dz;
+    goal.y+=jump+air*(l.sign<0?.035:.065)+(lead?.052:.035)*4*phase*(1-phase);
     l.goal.lerp(goal,stand);
   }
   // Correct only ground penetration. Never lower a jumping or swinging foot.
@@ -151,17 +162,33 @@ export function plantLegs(pm,st,dt,yaw,jump){
   }
   hips.quaternion.slerp(s.pelvis,stand*(preview?0.86:0.56));
   hips.getWorldPosition(hip);
+  const startX=hip.x,startZ=hip.z;
   goal.set(sway,0,-0.05).applyQuaternion(heading);
   hip.x+=(st.x+goal.x+pm.body.position.x-hip.x)*stand;
   hip.z+=(st.z+goal.z+pm.body.position.z-hip.z)*stand;
   // Extend out of the ready crouch at takeoff and flex again on landing.
-  const crouch=(pm.crouch+Math.abs(s.load)*.028)*(1-smooth(jump/0.115));
+  const crouch=(pm.crouch+Math.abs(s.load)*.028)*(1-smooth(jump/.245));
   hip.y-=crouch;
   // Retain a little flexion in both knees even on the shorter rigs.
   let correction=Infinity;
   for(const l of s.legs){
     l.upper.getWorldPosition(goal);
-    correction=Math.min(correction,l.hipY-bend-goal.y);
+    correction=Math.min(correction,l.hipY+jump-bend-goal.y);
+  }
+  // Lower the pelvis over a wide base instead of pulling a grounded
+  // ankle sideways when the trailing knee reaches full extension.
+  if(stand>.01 && distance>.08){
+    for(const l of s.legs){
+      l.upper.getWorldPosition(goal);
+      l.lower.getWorldPosition(pole);
+      const thigh=goal.distanceTo(pole);
+      l.foot.getWorldPosition(rayFoot);
+      const span=.988*(thigh+pole.distanceTo(rayFoot));
+      const x=goal.x+hip.x-startX-l.goal.x;
+      const z=goal.z+hip.z-startZ-l.goal.z;
+      const drop=goal.y-l.goal.y-Math.sqrt(Math.max(0,span*span-x*x-z*z));
+      correction=Math.min(correction,Math.max(-.15,-drop));
+    }
   }
   hip.y+=correction*stand-crouch*stand*.83;
   hips.position.copy(hips.parent.worldToLocal(hip));hips.updateMatrixWorld(true);

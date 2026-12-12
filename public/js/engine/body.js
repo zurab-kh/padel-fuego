@@ -104,9 +104,11 @@ export function createBodyController(assets,rtClip,updateSwoosh){
     // critically damped spring, not a first-order chase: a target that steps (prep side flips, a swing starting)
     // changes the turn's acceleration, never its speed, so the shoulders and the racket arm don't jerk
     {
-      const W = 13, h = Math.min(dt, 0.05);
-      pm.yawV = (pm.yawV || 0) + (W * W * (target - pm.yaw) - 2 * W * (pm.yawV || 0)) * h;
-      pm.yaw += pm.yawV * h;
+      // Exact critically damped response even when a frame is delayed.
+      const W=14,h=Math.min(dt,.1),decay=Math.exp(-W*h);
+      const error=pm.yaw-target,velocity=pm.yawV||0,c=velocity+W*error;
+      pm.yaw=target+(error+h*c)*decay;
+      pm.yawV=(velocity-h*W*c)*decay;
     }
     pm.g.position.set(st.x, 0, st.z);
     // lean into acceleration (start, stop, cut) from the ankles; eased off while striking
@@ -222,14 +224,19 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       }
       pm.bones.Spine1?.rotateX(0.045+Math.sin(st.previewTime*1.6)*0.012);
     }
-    // Shoulder counter-rotation follows distance travelled. Ease back to
-    // the recorded stroke as the racket approaches the contact solver.
-    if(!st.preview && sp>0.3 && !st.mood){
-      pm.stridePhase=((pm.stridePhase||0)+dt*sp*2.7*pm.style.cadence)%(2*Math.PI);
-      const weight=smooth(0.3,3.6,sp)*(1-pm.strokeW)*(1-(prep?.w||0));
-      pm.bones.Spine1?.rotateY(Math.sin(pm.stridePhase)*0.064*weight);
-      pm.bones.Spine2?.rotateX(0.046*weight);
-    }
+    // Use the actual feet of the blended clip as the running clock so
+    // the arms stay in step during transitions from shuffle to sprint.
+    swing.run=st.preview||st.mood?0:smooth(.35,4.2,sp)*(1-swing.weight)*(1-swing.serveReady);
+    if(swing.run>0 && pm.bones.RightFoot && pm.bones.LeftFoot){
+      pm.bones.RightFoot.getWorldPosition(_v1);
+      pm.bones.LeftFoot.getWorldPosition(_v2);
+      _v1.sub(_v2);
+      const stride=-(_v1.x*Math.sin(base+pm.yaw)+_v1.z*Math.cos(base+pm.yaw));
+      pm.pump=(pm.pump||0)+(Math.tanh(stride*2.1)-(pm.pump||0))*damp(32,dt);
+      pm.bones.Spine1?.rotateY(-pm.pump*.082*swing.run);
+      pm.bones.Spine2?.rotateX(.046*swing.run);
+    }else pm.pump=0;
+    swing.pump=pm.pump*swing.run;
     // smash hop
     let hopT = 0;
     // Start the jump before impact and preserve the height reached at
@@ -237,8 +244,8 @@ export function createBodyController(assets,rtClip,updateSwoosh){
     if (prep?.over && !sw) {
       // Higher balls require a full push off the court. Keep the centre
       // of mass on a parabola through impact, with a bounded peak.
-      const extension=clamp01((.91-(pm.stance?.legs[0].hipY??.91))/.08)*.067;
-      const height=Math.min(.38,pm.style.jump+.125+extension+Math.max(0,prep.h-2.12)*.46)*smooth(1.8,2.12,prep.h);
+      const rise=pm.style.jump+.04+(1.41-swing.shoulderY)*.88;
+      const height=Math.min(.38,Math.max(.14,rise)+Math.max(0,prep.h-2.12)*.72)*smooth(1.8,2.12,prep.h);
       const u=clamp01(1-Math.max(0,prep.dt)/Math.max(0.14,Math.sqrt(2*height/9.81)));
       hopT=height*u*(2-u);
       pm.takeoff=hopT;
@@ -275,6 +282,8 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       if(st.mood<0) cr=Math.max(cr,-st.mood*0.4);
       cr=Math.max(cr,swing.load*(swing.over?.46:.24));
       if(!swing.over)cr=Math.max(cr,clamp01((1.07-(swing.action?.h??1))/.53)*swing.weight);
+      // Extend the knees as the player pushes off, before leaving the floor.
+      if(prep?.over && prep.h>1.8)cr*=.25+.75*smooth(.22,.37,prep.dt??.4);
       pm.crouch = (pm.crouch || 0) + ((cr * 0.16 + pm.style.stance*clamp01(1-sp/2)) - (pm.crouch || 0)) * damp(10, dt);
       plantLegs(pm,st,dt,base+pm.yaw,hopT);
     }
@@ -294,7 +303,18 @@ export function createBodyController(assets,rtClip,updateSwoosh){
     if (st.ball && (b.Neck || b.Head)) {
       pm.body.getWorldQuaternion(_bodyQ); _fwd.set(0, 0, 1).applyQuaternion(_bodyQ); _fwd.y = 0; _fwd.normalize();
       _v1.set(st.ball[0] - st.x, 0, st.ball[2] - st.z);
-      if (_v1.lengthSq() > 0.04) { _v1.normalize(); const ang = Math.atan2(_fwd.x * _v1.z - _fwd.z * _v1.x, _fwd.dot(_v1)); twistBone(b.Neck || b.Head, -Math.max(-1.1, Math.min(1.1, ang)) * (st.mood < 0 ? 0 : 0.7)); }
+      const range=_v1.length();
+      let yaw=0,pitch=0;
+      if(range>.2 && !(st.mood<0)){
+        _v1.divideScalar(range);
+        const ang=Math.atan2(_fwd.x*_v1.z-_fwd.z*_v1.x,_fwd.dot(_v1));
+        yaw=-Math.max(-1.1,Math.min(1.1,ang))*.7;
+        pitch=Math.atan2(st.ball[1]-b.Head.getWorldPosition(_v2).y,Math.max(.7,range))*.36;
+      }
+      const step=Math.min(.35,dt*6.4);
+      pm.gaze=(pm.gaze||0)+Math.max(-step,Math.min(step,(yaw-(pm.gaze||0))*damp(15,dt)));
+      pm.nod=(pm.nod||0)+(pitch-(pm.nod||0))*damp(12,dt);
+      twistBone(b.Neck || b.Head,pm.gaze);
     }
     // keep the head level: mocap clips and the body lean tip it; a player holds the head upright and turns it
     if (b.Head && pm.headUp) {
@@ -304,9 +324,19 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       if(st.mood<0) {
         _fwd.set(0,0,1).applyQuaternion(pm.body.quaternion).multiplyScalar(-st.mood*0.38).add(_upW).normalize();
         _q1.setFromUnitVectors(_v3, _fwd);
-      } else _q1.setFromUnitVectors(_v3, _upW);
+      } else {
+        _fwd.set(0,0,1).applyQuaternion(pm.body.quaternion).multiplyScalar(-(pm.nod||0)).add(_upW).normalize();
+        _q1.setFromUnitVectors(_v3,_fwd);
+      }
       _qi.identity().slerp(_q1, w);
       _q1.copy(_qi).multiply(_q2);
+      // Clamp the final world-space turn as well as the gaze target.
+      // A new locomotion clip may move the neck in the same frame.
+      if(pm.lastHead && dt>0 && dt<.15){
+        const a=2*Math.acos(Math.min(1,Math.abs(_q1.dot(pm.lastHead))));
+        if(a>dt*11)_q1.slerp(pm.lastHead,1-dt*11/a);
+      }
+      (pm.lastHead??=new Fuego.Quaternion()).copy(_q1);
       b.Head.parent.getWorldQuaternion(_q3).invert();
       b.Head.quaternion.copy(_q3.multiply(_q1));
       b.Head.updateMatrixWorld(true);

@@ -86,15 +86,25 @@ export function animateHands(pm,s,dt){
     pm.digits=[];
     pm.model.traverse(o=>{if(o.userData.digit)pm.digits.push(o)});
     pm.squeeze=0;
+    pm.curls=new Float32Array(5);
   }
-  const pulse=s.contact*s.profile.grip;
-  const demand=.22*s.load+pulse+.24*s.through;
-  pm.squeeze+=(demand-pm.squeeze)*(1-Math.exp(-dt*(demand>pm.squeeze?34:14)));
+  // Load the fingers before impact. A soft block stays loose for longer.
+  const effort=clamp(((s.effort??1)-.8)*2.5);
+  const pulse=s.contact*s.profile.grip*(.87+.28*effort);
+  const shock=s.t>=0?(s.action?.contact?.impulse||0)*.085*Math.exp(-16*s.t):0;
+  const demand=clamp((.15+.18*effort)*s.load+pulse+.24*s.through+shock);
+  pm.squeeze+=(demand-pm.squeeze)*(1-Math.exp(-dt*(demand>pm.squeeze?38:14)));
+  // Little and ring fingers anchor the handle, index and thumb guide it.
+  for(let d=0;d<5;d++){
+    const current=pm.curls[d];
+    const rate=demand>current?53-d*6:12+d*2;
+    pm.curls[d]+=(demand-current)*(1-Math.exp(-dt*rate));
+  }
   for(const bone of pm.digits){
     const {right,d,j,axis}=bone.userData.digit;
     // Right-hand rest geometry already wraps the handle. Only release
     // outward from that stop. The free hand opens during the take-back.
-    const curl=right?-.09*(1-clamp(pm.squeeze)):.14+.08*s.through-.12*s.load;
+    const curl=right?-.09*(1-pm.curls[d]):.14+.08*s.through-.12*s.load+.06*s.serveReady+.04*(s.run||0);
     const weight=d===4?.65:1.13-d*.11;
     const angle=Math.max(-.12,Math.min(.29,curl*weight*(j===1?1.12:j===2?.62:1)));
     bone.quaternion.setFromAxisAngle(axis,angle);

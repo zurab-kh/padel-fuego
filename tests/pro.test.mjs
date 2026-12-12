@@ -123,6 +123,7 @@ test('server history interpolates at contact and bounds the lag window',()=>{
   g.tick(10.02);g.tick(10.04);
   const mid=g.paths[1].at(10.03,g.players[1]);
   assert.ok(Math.abs(mid.x-x-0.1875)<1e-5);
+  assert.ok(mid.vx>0 && mid.vx<=6.25 && Number.isFinite(mid.vz),'lost historical player velocity');
   const cmd={rid:1,ts:11.72,hit:{s:1,t0:11.72,kind:'serve',power:0.5}};
   assert.ok(!make().input(0,cmd,12,0.01));
   assert.ok(make().input(0,cmd,12,0.15));

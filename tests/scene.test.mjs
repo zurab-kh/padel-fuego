@@ -297,6 +297,9 @@ test('all stroke profiles present the correct face, swing through contact and li
             roll+=2*Math.atan2(Math.abs(r.y),Math.abs(r.w));
           }
           previous=q;
+          const local=pm.bones.RightHand.quaternion;
+          const wristAngle=2*Math.acos(Math.min(1,Math.abs(local.dot(pm.swingRig.neutral))));
+          assert.ok(wristAngle<1.6,label+' wrist fold '+wristAngle+' at '+f);
           if(f===-1)before=pm.paddle.localToWorld(new Vector3(0,.294,0));
           if(f===0){
             const hit=pm.paddle.localToWorld(new Vector3(0,.294,0));
@@ -483,6 +486,170 @@ test('service motion drops the head without a reverse flick and still reaches th
       if(i===0)assert.ok(head.distanceTo(new Vector3(...contact.centre))<.001);
     }
     scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('sprint turns carry the racket in front of the runner and pump both arms',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const [vx,vz] of [[0,5],[5,0],[0,-5],[-5,0]]){
+    const pm=scene.makePlayer(0,'',false,5);
+    const reach=[[],[]];
+    for(let i=0;i<120;i++){
+      const x=vx*i/60,z=vz*i/60;
+      scene.posePlayer(pm,{x,z,yaw:0,mvx:-vx,mvz:-vz,speed:5,split:2,mood:0,ball:[x,1,z-6]},1/60);
+      if(i<60)continue;
+      for(const [j,key] of ['Right','Left'].entries()){
+        const shoulder=pm.bones[key+'Arm'].getWorldPosition(new Vector3());
+        const hand=pm.bones[key+'Hand'].getWorldPosition(new Vector3());
+        reach[j].push(hand.sub(shoulder).applyAxisAngle(new Vector3(0,1,0),-pm.yaw).z);
+      }
+    }
+    assert.ok(Math.max(...reach[0])<-.13,'racket arm trails through chest');
+    for(const a of reach)assert.ok(Math.max(...a)-Math.min(...a)>.09,'arm frozen');
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('wide return lifts the lead shoe and leaves the planted shoe on the court',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const side of [-1,1]){
+    const pm=scene.makePlayer(0,'',false,0),pos=l=>l.foot.getWorldPosition(new Vector3());
+    const lead=pm.stance.legs[side===1?1:0],support=pm.stance.legs[side===1?0:1];
+    let start,peak=0,drift=0;
+    for(let f=-48;f<=0;f++){
+      const prep={kind:'drive',h:.98,side,dt:-f/60,cp:[side*.78,.98,4.65],reach:[side*.32,0],w:Math.max(0,Math.min(1,(f+36)/22))};
+      scene.posePlayer(pm,{x:0,z:5,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:prep.cp,prep},1/60);
+      if(f===-36)start=pos(support);
+      if(start){
+        peak=Math.max(peak,pos(lead).y-lead.height);
+        drift=Math.max(drift,pos(support).distanceTo(start));
+      }
+    }
+    assert.ok(peak>.025 && peak<.095,'sliding step '+peak);
+    assert.ok(drift<.018,'lost support '+drift);
+    assert.ok(pos(lead).y<lead.height+.012,'late footfall');
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('a smash clears both shoes and settles the hips without sinking through the court',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(let id=0;id<8;id++){
+    const pm=scene.makePlayer(0,'',false,id),cp=[.2,2.12,4.65];
+    const plan={kind:'smash',side:1,h:2.12,over:true,cp};
+    let previousHip;
+    for(let i=-48;i<=45;i++){
+      const t=i/60;
+      scene.posePlayer(pm,{x:0,z:5,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+        prep:t<0?{...plan,dt:-t,w:Math.min(1,(t+.8)*3)}:null,
+        swing:t>=0?{...plan,t,p:Math.min(t/.62,1)}:null},1/60);
+      const height=pm.bones.Hips.getWorldPosition(new Vector3()).y;
+      if(previousHip!==undefined)assert.ok(Math.abs(height-previousHip)<.075,'abrupt vertical step '+id+' '+i);
+      previousHip=height;
+      for(const leg of pm.stance.legs){
+        const q=leg.foot.getWorldQuaternion(new Quaternion()),foot=leg.foot.getWorldPosition(new Vector3());
+        const low=foot.y+Math.min(...[leg.heel,leg.tip].map(p=>p.clone().applyQuaternion(q).y));
+        assert.ok(low>=-.005,'shoe under court '+id+' '+i+' '+low);
+        if(!i)assert.ok(low>.16,'missing jump '+low);
+        if(i>36)assert.ok(low<.012,'floating shoe '+low);
+      }
+    }
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('free hand supports the ready racket and releases for the backswing',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(let id=0;id<8;id++){
+    const pm=scene.makePlayer(id%2,'',false,id),sign=id%2?-1:1;
+    const cp=[sign*.45,1,sign*4.65];
+    for(let f=-60;f<=24;f++){
+      const prep=f>0?{kind:'drive',h:1,cp,side:1,dt:.8-f/60,w:f/24}:null;
+      scene.posePlayer(pm,{x:0,z:5*sign,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,prep},1/60);
+      const throat=pm.paddle.localToWorld(new Vector3(0,.134,0));
+      const palm=new Vector3(...scene.leftPalm(pm,[]));
+      if(!f)assert.ok(palm.distanceTo(throat)<.095,'unsupported '+id+' '+palm.distanceTo(throat));
+      if(f===24)assert.ok(palm.distanceTo(throat)>.22,'trapped support arm');
+    }
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('head tracking smooths a direction reversal across the body',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  const pm=scene.makePlayer(0,'',false,2);
+  let prev;
+  for(let i=0;i<70;i++){
+    scene.posePlayer(pm,{x:0,z:5,yaw:0,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:[i<35?3:-3,1.8,4.85]},1/60);
+    const q=pm.bones.Head.getWorldQuaternion(new Quaternion()).normalize();
+    if(prev)assert.ok(2*Math.acos(Math.min(1,Math.abs(prev.dot(q))))<.22,'head snapped');
+    prev=q;
+  }
+  scene.removePlayer(pm);scene.dispose();
+});
+
+test('grip pressure anticipates power and the last fingers tighten before the index',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  const pressures=[];
+  for(const power of [0,1]){
+    const pm=scene.makePlayer(0,'',false,2),cp=[.45,1,4.65];
+    const fingers=()=>pm.digits.filter(b=>b.userData.digit.right && b.userData.digit.j===1);
+    let relaxed;
+    for(let i=-48;i<=-3;i++){
+      const prep=i<-36?null:{kind:'drive',h:1,cp,side:1,dt:-i/60,w:Math.min(1,(i+36)/16),power};
+      scene.posePlayer(pm,{x:0,z:5,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,prep},1/60);
+      if(i===-38)relaxed=fingers().map(b=>b.quaternion.clone());
+    }
+    const change=fingers().map((b,i)=>2*Math.acos(Math.min(1,Math.abs(b.quaternion.dot(relaxed[i])))));
+    pressures.push(pm.squeeze);
+    assert.ok(change[0]>change[3] && change[3]>.01);
+    scene.removePlayer(pm);
+  }
+  assert.ok(pressures[1]>pressures[0]+.08,'power should affect preparation');
+  scene.dispose();
+});
+
+test('match contact keeps the volley elbow down and extends the arm on a smash',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const [kind,h] of [['volley',1.25],['drive',1],['smash',2.12]]){
+    const over=kind==='smash',cp=[over?-.2:-.69,h,4.35];
+    const contact=collideBlade({player:{x:0,z:4},team:1,kind,aim:0,power:.6,
+      from:[cp[0],h,4.4],to:cp,predicted:cp,dt:C.DT,radius:C.RS});
+    for(let id=0;id<14;id++){
+      const pm=scene.makePlayer(1,'',false,id),plan={kind,h,cp,over,side:1,contact};
+      for(let f=-36;f<=0;f++){
+        const t=f/60;
+        scene.posePlayer(pm,{x:0,z:4,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+          prep:f<0?{...plan,dt:-t,w:Math.min(1,(t+.63)/.4)}:null,swing:f===0?{...plan,t,p:0}:null},1/60);
+      }
+      const pos=o=>o.getWorldPosition(new Vector3());
+      const a=pos(pm.bones.RightArm),b=pos(pm.bones.RightForeArm),w=pos(pm.bones.RightHand);
+      const label=kind+' #'+id;
+      if(over)assert.ok(a.distanceTo(w)>.77*(a.distanceTo(b)+b.distanceTo(w)),label+' folded smash');
+      else assert.ok(b.y<a.y-.045,label+' raised elbow '+(b.y-a.y));
+      const hit=pm.paddle.localToWorld(new Vector3(0,.294,0));
+      assert.ok(hit.distanceTo(new Vector3(...contact.centre))<.003,label+' missed contact');
+      scene.removePlayer(pm);
+    }
   }
   scene.dispose();
 });

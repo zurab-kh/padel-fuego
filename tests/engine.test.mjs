@@ -159,3 +159,18 @@ test('both court ends share impulse, eccentricity, aim and finite assisted reach
     assert.notEqual(launch(edge).tp,launch(centre).tp);
   }
 });
+
+test('racket motion transfers bounded approach speed and lateral momentum on either team',()=>{
+  for(const team of [0,1]){
+    const s=team?-1:1,to=[.45*s,1,4.65*s];
+    const hit=(vx,vz)=>collideBlade({player:{x:0,z:5*s,vx:vx*s,vz:vz*s},team,kind:'drive',
+      aim:0,power:.6,from:[to[0],1,to[2]-16*C.DT*s],to,predicted:to,dt:C.DT,radius:C.RS});
+    const approach=hit(0,-4),retreat=hit(0,4),still=hit(0,0);
+    assert.ok(approach.impulse>still.impulse && still.impulse>retreat.impulse);
+    assert.ok(hit(0,-100).normalSpeed-still.normalSpeed<2);
+    const launch=impact=>makeShot({kind:'drive',team,p:to,impact,power:.6,rnd:()=>.5});
+    assert.ok(Math.hypot(...launch(approach).v)>Math.hypot(...launch(retreat).v));
+    assert.ok(s*(launch(hit(4,0)).v[0]-launch(hit(-4,0)).v[0])>.02);
+    assert.deepEqual(launch(still),launch(hit(0,0)));
+  }
+});

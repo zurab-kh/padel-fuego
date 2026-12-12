@@ -552,6 +552,13 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     const bite=impact.impulse*impact.oblique;
     tp+=clamp(impact.y*3.1*bite,-.34,.34);
     sp+=clamp(impact.x*4.2*bite,-.47,.47);
+    if(impact.friction && kind!=='serve'){
+      // Convert the signed brush into a small adjustment to the
+      // stroke's authored spin. Touch shots absorb more of the slip.
+      const k=touch?.12:.23;
+      tp+=clamp(impact.friction[1]*k,-.23,.23);
+      sp+=clamp(impact.friction[0]*k,-.26,.26);
+    }
   }
   const v = solve(p, tx, tz, T, sp, clear, tp);
   if(impact && !exact){
@@ -562,7 +569,11 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     const exit=impact.normalSpeed+impact.impulse/.058-impact.closing;
     const correction=clamp(exit-vn,-.45*Math.abs(vn),.32*Math.abs(vn))*(touch?.075:.16);
     const slip=clamp(impact.impulse*.26,0,.42);
-    for(let i=0;i<3;i++)v[i]+=n[i]*correction+slip*(blade[i]-n[i]*impact.normalSpeed)*.11;
+    for(let i=0;i<3;i++){
+      const tangent=slip*(blade[i]-n[i]*impact.normalSpeed)*.11;
+      const drag=kind!=='serve' && impact.friction?impact.friction[i]*(touch?.055:.115):0;
+      v[i]+=n[i]*correction+tangent+drag;
+    }
   }
 
   // ---- the stroke's imperfection, as launch errors
@@ -580,7 +591,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     const th = Math.atan2(v[1], vh) + ePitch, yaw = Math.atan2(v[0], v[2]) + eYaw;
     v[0] = Math.sin(yaw) * Math.cos(th) * spd0; v[2] = Math.cos(yaw) * Math.cos(th) * spd0; v[1] = Math.sin(th) * spd0;
   }
-  const contact=impact?{centre:impact.centre,side:impact.side,yaw:impact.yaw,
+  const contact=impact?{centre:impact.centre,velocity:impact.velocity,side:impact.side,yaw:impact.yaw,
     tilt:impact.tilt,pitch:impact.pitch,x:impact.x,y:impact.y,
     impulse:impact.impulse,effort:impact.effort,timeBack:impact.timeBack}:undefined;
   return { ...(contact?{contact}:{}), p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(rnd() * 99998) };

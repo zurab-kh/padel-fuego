@@ -14,7 +14,9 @@ export function contactAngles(kind,h,over){
   const low=clamp((1.12-h)*.68,-.32,.52);
   return {
     pitch:(strokes[kind]||strokes.drive).pitch+Math.max(0,low)*.4,
-    tilt:over?-.76:kind==='serve'?1.98:1.55+low-(kind==='lob'?.1:kind==='bajada'?.43:0)
+    // Keep the head above the wrist on rising balls and chest-high
+    // volleys. Open the shaft towards the floor only for low pickups.
+    tilt:over?-.76:kind==='serve'?1.98:clamp(1.16+(1-h)*1.65-(kind==='volley'?.19:0),.43,2.1)
   };
 }
 
@@ -83,9 +85,13 @@ export function prepareBlade(player,team,kind,aim,power,predicted,radius){
   const reach=sub(predicted,anchor);
   // Footwork and height adjustment leave the last few cm to the face.
   const extent=Math.hypot(reach[0],reach[1]*.73,reach[2]);
-  const assist=Math.min(.965-.105*clamp((extent-.26)/.72,0,1)**2,.88/Math.max(.001,extent));
+  const assist=Math.min(.965-.12*clamp((extent-.26)/.72,0,1)**2,.88/Math.max(.001,extent));
   const centre=add(add(anchor,reach,assist),n,-radius-HALF_DEPTH);
-  const velocity=[-sign*side*profile.sweep*effort,profile.lift*effort,-sign*profile.speed*effort];
+  // Carry some of the player's court velocity through the shoulder.
+  // Limit the vector as a whole so diagonal movement has no advantage.
+  const vx=player.vx||0,vz=player.vz||0;
+  const carry=serve?0:profile.grip*.3*Math.min(1,6.25/Math.max(.001,Math.hypot(vx,vz)));
+  const velocity=[vx*carry-sign*side*profile.sweep*effort,profile.lift*effort,vz*carry-sign*profile.speed*effort];
   return {centre,axes,velocity,side,yaw,pitch,tilt,effort};
 }
 
@@ -112,6 +118,11 @@ export function collideBlade({player,team,kind,aim,power,from,to,predicted,dt,ra
   const centreAt=add(start,velocity,dt*hit.fraction);
   const timeBack=dt*(1-hit.fraction);
   const ball=add(from,sub(to,from),hit.fraction);
+  // Relative surface speed projected onto the plane. The tangential
+  // impulse is limited by the normal impulse at grazing contacts.
+  const slip=add(relative,n,speed*dt);
+  const grip=Math.min(.11,impulse*2.7*dt/Math.max(1e-6,Math.hypot(...slip)));
+  const friction=slip.map(v=>-v*grip/dt);
   return {centre:centreAt,ball,timeBack,x,y,side,yaw,tilt,pitch,effort,
-    oblique,normalSpeed,impulse,normal:n,velocity,closing:speed};
+    oblique,normalSpeed,impulse,normal:n,velocity,friction,closing:speed};
 }
