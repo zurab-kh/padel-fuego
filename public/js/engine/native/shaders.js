@@ -1,0 +1,266 @@
+// Material model shared by the two drivers. Shader bodies use only constructors,
+// local declarations and arithmetic common to both languages.
+const lighting = `
+  vec4 pixel = sampleMap(uv);
+  if (obj.flags.z == 2.0) { pixel = vec4(1.0,1.0,1.0,pixel.g); }
+  if (obj.flags.z == 1.0) { pixel = vec4(pow(pixel.rgb,vec3(2.2)),pixel.a); }
+  vec3 base = pixel.rgb * tint.rgb * obj.color.rgb;
+  float opacity = pixel.a * tint.a * obj.color.a;
+  if (opacity < obj.glow.a) { discard; }
+  vec3 eye = normalize(cam.eye.xyz - world);
+  vec3 n = normalize(norm);
+  if (dot(n,eye)<0.0) { n = -n; }
+  float mode = obj.flags.y;
+  vec3 lit = base;
+  float q = cam.right.w;
+  vec3 emission = obj.glow.rgb;
+  if (obj.flags.w>0.5) { emission = emission * pixel.rgb; }
+  if (mode == 4.0) {
+    float edge = abs(dot(n,eye));
+    opacity = smoothstep(0.0,0.87,uv.y)*(1.0-smoothstep(0.97,1.0,uv.y))*edge*edge*0.095;
+  } else if (mode > 0.0) {
+    float rough = clamp(obj.surface.x,0.08,1.0);
+    float metal = obj.surface.y;
+    if (mode == 2.0) {
+      float line = smoothstep(0.13,0.75,base.r);
+      emission = emission + vec3(0.57,0.81,0.92)*line;
+      if (q>0.0) {
+        vec3 detail = fiber(uv*vec2(14.0,28.0));
+        n = normalize(n + vec3(detail.x,0.0,-detail.y)*0.28);
+        rough = 0.79+0.12*detail.z;
+      }
+    }
+    vec3 sun = normalize(vec3(-5.4,17.0,-4.8));
+    float visibility = 1.0;
+    if (obj.opts.x>0.5 && q>0.0) {
+      vec4 clip = cam.light * vec4(world+n*0.014,1.0);
+      vec3 p = clip.xyz/clip.w*0.5+vec3(0.5);
+      if (max(abs(p.x-0.5),abs(p.y-0.5))<0.499) { visibility = shadow(p); }
+    }
+    float nv = clamp(dot(n,eye),0.0,1.0);
+    float fres = pow(1.0-nv,4.0);
+    vec3 refl = reflect(-eye,n);
+    vec3 sky = mix(vec3(0.075,0.065,0.11),vec3(0.33,0.43,0.56),n.y*0.5+0.5);
+    vec3 radiance = sky + vec3(1.04,0.92,0.79)*max(dot(n,sun),0.0)*visibility;
+    radiance = radiance + vec3(0.24,0.35,0.49)*max(dot(n,normalize(vec3(6.0,7.0,11.0))),0.0);
+    vec3 gloss = vec3(0.0);
+    if (q>1.5) {
+      for (int i=0;i<4;i++) {
+        float sx = 1.0-2.0*float(i&1);
+        float sz = 1.0-2.0*float(i>>1);
+        vec3 toLamp = vec3(4.48*sx,5.93,6.0*sz)-world;
+        vec3 l = normalize(toLamp);
+        float cone = dot(l,normalize(vec3(sx*4.93,5.93,sz*2.28)));
+        float flux = smoothstep(0.73,0.985,cone)*22.0/(6.0+dot(toLamp,toLamp));
+        vec3 lamp = mix(vec3(1.0,0.56,0.29),vec3(0.34,0.76,1.0),0.5+0.5*sx);
+        radiance = radiance+lamp*flux*max(dot(l,n),0.0);
+        gloss = gloss+lamp*flux*pow(max(dot(refl,l),0.0),mix(125.0,8.0,rough))*(1.0-rough);
+      }
+    } else { radiance = radiance + vec3(0.2); }
+    vec3 env = mix(vec3(0.015,0.09,0.13),vec3(0.30,0.42,0.6),smoothstep(-0.15,0.38,refl.y));
+    float band = abs(refl.y-0.13);
+    vec3 led = mix(vec3(1.0,0.23,0.04),vec3(0.04,0.58,1.0),smoothstep(-0.28,0.28,refl.x));
+    env = env + led*(1.0-smoothstep(0.005,0.025+rough*0.13,band))*(1.0-rough)*2.1;
+    vec3 f0 = mix(vec3(0.035),base,metal);
+    lit = base*radiance*(1.0-0.7*metal) + env*(f0+vec3(fres*0.36))*(1.0-rough*0.79) + gloss*(f0+vec3(0.23));
+    if (mode == 3.0) {
+      float rim = smoothstep(0.45,0.5,abs(uv.x-0.5));
+      lit = env*0.8 + gloss + vec3(0.05,0.22,0.30)*rim;
+      opacity = 0.058+0.30*fres+0.06*rim+0.11*min(1.0,length(gloss));
+    }
+    if (obj.flags.x>0.5) {
+      lit = lit + vec3(0.16,0.24,0.35)*fres + base*0.19;
+    }
+  }
+  float dist = length(world-cam.eye.xyz);
+  float fog = smoothstep(14.0,42.0,dist)*obj.opts.y*0.19;
+  return vec4(mix(lit,vec3(0.022,0.038,0.088),fog)+emission,opacity);
+`;
+
+const vertex = `
+  vec4 pos = vec4(position,1.0);
+  vec4 localN = vec4(normal,0.0);
+  if (obj.flags.x>0.5) {
+    mat4 skin = rig.pose[int(ids.x)]*weights.x + rig.pose[int(ids.y)]*weights.y +
+                rig.pose[int(ids.z)]*weights.z + rig.pose[int(ids.w)]*weights.w;
+    pos = skin*pos;
+    localN = skin*localN;
+  }
+  vec4 wp = obj.model * inst * pos;
+  if (obj.flags.x>0.5) {
+    float wave = 0.79+0.21*sin(obj.cloth.w+position.y*35.0+position.x*16.0);
+    wp = wp + vec4(obj.cloth.xyz*(color.x*wave)+obj.hair.xyz*color.y,0.0);
+  }
+  if (obj.surface.z>0.0) {
+    wp = wp + vec4(cam.right.xyz*(tex.x-0.5)*obj.surface.z + cam.up.xyz*(tex.y-0.5)*obj.surface.w,0.0);
+  }
+  vec4 worldN = obj.inverseT*inst*localN;
+  vec4 paint = instanceColor*mix(vec4(1.0),color,obj.opts.w);
+  vec2 coords = tex*obj.uv.xy+obj.uv.zw;
+`;
+
+const bright = `
+  vec3 c = sceneColor(uv+stepUV*vec2(-1.0,-1.0))+sceneColor(uv+stepUV*vec2(1.0,-1.0))+
+           sceneColor(uv+stepUV*vec2(-1.0,1.0))+sceneColor(uv+stepUV*vec2(1.0,1.0));
+  c = c*0.25;
+  return vec4(c*smoothstep(0.80,1.43,max(c.r,max(c.g,c.b))),1.0);
+`;
+const finish = `
+  vec3 c = sceneColor(uv);
+  vec3 glow = vec3(0.0);
+  if (bloomOn) {
+    for (int i=-1;i<=1;i++) {
+      for (int j=-1;j<=1;j++) {
+        vec2 shift = vec2(float(i),float(j))*stepUV;
+        glow = glow + halo(uv+shift*3.4)*0.018+halo(uv+shift*6.6)*0.006;
+      }
+    }
+  }
+  vec2 xy = uv*2.0-vec2(1.0);
+  c = (c+glow)*(1.0-0.075*dot(xy,xy));
+  vec3 film = c*(c*2.51+vec3(0.03))/(c*(c*2.43+vec3(0.59))+vec3(0.14));
+  return vec4(pow(clamp(film,vec3(0.0),vec3(1.0)),vec3(0.454545)),1.0);
+`;
+
+// Both backends use the same std140 layout. Slots are padded to 256 bytes.
+const blocks = `
+layout(std140) uniform Camera { mat4 vp; mat4 light; vec4 eye; vec4 right; vec4 up; } cam;
+layout(std140) uniform ObjectData { mat4 model; mat4 inverseT; vec4 color; vec4 glow; vec4 uv; vec4 flags; vec4 surface; vec4 opts; vec4 cloth; vec4 hair; } obj;
+`;
+const head = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+export const glScene = {
+  vs: head+blocks+`
+layout(std140) uniform Rig { mat4 pose[32]; } rig;
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec2 tex;
+layout(location=3) in vec4 color;
+layout(location=4) in vec4 ids;
+layout(location=5) in vec4 weights;
+layout(location=6) in mat4 inst;
+layout(location=10) in vec4 instanceColor;
+out vec3 world, norm;
+out vec4 tint;
+out vec2 uv;
+uniform bool shadowPass;
+void main(){`+vertex+`
+  world=wp.xyz;
+  norm=worldN.xyz;
+  tint=paint;
+  uv=coords;
+  gl_Position=(shadowPass ? cam.light : cam.vp)*wp;
+  gl_Position.z+=obj.opts.z*gl_Position.w;
+}`,
+  fs: head+blocks+`
+in vec3 world,norm;
+in vec4 tint;
+in vec2 uv;
+uniform sampler2D albedo, fibers;
+uniform highp sampler2DShadow depthMap;
+out vec4 frag;
+vec4 sampleMap(vec2 p){return texture(albedo,p);}
+vec3 fiber(vec2 p){return texture(fibers,p).xyz*2.0-1.0;}
+float shadow(vec3 p){
+  float r=0.78/cam.up.w;
+  p.z-=0.00035;
+  return 0.25*(texture(depthMap,p+vec3(r,r,0.0))+texture(depthMap,p+vec3(-r,r,0.0))+
+               texture(depthMap,p+vec3(r,-r,0.0))+texture(depthMap,p+vec3(-r,-r,0.0)));
+}
+vec4 shade(){`+lighting+`}
+void main(){frag=shade();}`,
+  depth:head+'void main(){}',
+  screen:head+`out vec2 uv;
+void main(){uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(uv*2.0-1.0,0.0,1.0);}`,
+  post:head+`
+in vec2 uv;
+uniform sampler2D sceneMap, glowMap;
+uniform bool extract, bloomOn;
+uniform vec2 stepUV;
+out vec4 frag;
+vec3 sceneColor(vec2 p){return texture(sceneMap,p).rgb;}
+vec3 halo(vec2 p){return texture(glowMap,p).rgb;}
+vec4 highpass(){`+bright+`}
+vec4 composite(){`+finish+`}
+void main(){frag=extract ? highpass() : composite();}`
+};
+
+function wg(body) {
+  return body.replace(/\b(vec[234]|mat4|float|int) (\w+)\s*=/g,'var $2: $1 =')
+    .replace(/\bvec([234])\b/g,'vec$1f').replace(/\bmat4\b/g,'mat4x4f')
+    .replace(/\bfloat\b/g,'f32').replace(/\bint\b/g,'i32')
+    .replace('i>>1','i>>1u');
+}
+
+export const gpuScene = `
+struct Camera { vp:mat4x4f, light:mat4x4f, eye:vec4f, right:vec4f, up:vec4f }
+struct Item { model:mat4x4f, inverseT:mat4x4f, color:vec4f, glow:vec4f, uv:vec4f, flags:vec4f, surface:vec4f, opts:vec4f, cloth:vec4f, hair:vec4f }
+struct Rig { pose:array<mat4x4f,32> }
+@group(0) @binding(0) var<uniform> cam:Camera;
+@group(1) @binding(0) var<uniform> obj:Item;
+@group(1) @binding(1) var<uniform> rig:Rig;
+@group(2) @binding(0) var albedo:texture_2d<f32>;
+@group(2) @binding(1) var texSampler:sampler;
+@group(0) @binding(1) var depthMap:texture_depth_2d;
+@group(0) @binding(2) var depthSampler:sampler_comparison;
+@group(0) @binding(3) var fibers:texture_2d<f32>;
+@group(0) @binding(4) var grassSampler:sampler;
+struct Varyings {
+  @builtin(position) clip:vec4f,
+  @location(0) world:vec3f,
+  @location(1) norm:vec3f,
+  @location(2) uv:vec2f,
+  @location(3) tint:vec4f
+}
+struct Input {
+  @location(0) position:vec3f, @location(1) normal:vec3f,
+  @location(2) tex:vec2f, @location(3) color:vec4f,
+  @location(4) ids:vec4f, @location(5) weights:vec4f,
+  @location(6) a:vec4f, @location(7) b:vec4f,
+  @location(8) c:vec4f, @location(9) d:vec4f,
+  @location(10) instanceColor:vec4f
+}
+fn transform(v:Input, isDepth:bool)->Varyings {
+  let position=v.position; let normal=v.normal; let tex=v.tex; let color=v.color;
+  let ids=v.ids; let weights=v.weights; let instanceColor=v.instanceColor;
+  let inst=mat4x4f(v.a,v.b,v.c,v.d);
+`+wg(vertex)+`
+  var clip=cam.vp*wp;
+  if(isDepth){clip=cam.light*wp;}
+  clip.z=(clip.z+clip.w+obj.opts.z*clip.w)*0.5;
+  return Varyings(clip,wp.xyz,worldN.xyz,coords,paint);
+}
+@vertex fn vertexMain(v:Input)->Varyings {return transform(v,false);}
+@vertex fn depthMain(v:Input)->@builtin(position) vec4f {return transform(v,true).clip;}
+fn sampleMap(p:vec2f)->vec4f{return textureSample(albedo,texSampler,p);}
+fn fiber(p:vec2f)->vec3f{return textureSample(fibers,grassSampler,p).xyz*2.0-1.0;}
+fn shadow(p:vec3f)->f32{
+  let coord=vec2f(p.x,1.0-p.y);
+  let r=0.78/cam.up.w; let z=p.z-0.00035;
+  return 0.25*(textureSampleCompareLevel(depthMap,depthSampler,coord+vec2f(r,r),z)+
+     textureSampleCompareLevel(depthMap,depthSampler,coord+vec2f(-r,r),z)+
+     textureSampleCompareLevel(depthMap,depthSampler,coord+vec2f(r,-r),z)+
+     textureSampleCompareLevel(depthMap,depthSampler,coord-vec2f(r,r),z));
+}
+@fragment fn fragmentMain(v:Varyings)->@location(0) vec4f {
+  let world=v.world; let norm=v.norm; let uv=v.uv; let tint=v.tint;
+`+wg(lighting)+`}`;
+
+export const gpuPost = `
+@group(0) @binding(0) var image:texture_2d<f32>;
+@group(0) @binding(1) var bloom:texture_2d<f32>;
+@group(0) @binding(2) var linearSampler:sampler;
+struct Quad { @builtin(position) pos:vec4f, @location(0) uv:vec2f }
+@vertex fn screen(@builtin(vertex_index) i:u32)->Quad {
+  let xy=vec2f(f32((i<<1u)&2u),f32(i&2u));
+  return Quad(vec4f(xy*2.0-vec2f(1.0),0.0,1.0),vec2f(xy.x,1.0-xy.y));
+}
+fn sceneColor(p:vec2f)->vec3f{return textureSampleLevel(image,linearSampler,p,0.0).rgb;}
+fn halo(p:vec2f)->vec3f{return textureSampleLevel(bloom,linearSampler,p,0.0).rgb;}
+@fragment fn downsample(v:Quad)->@location(0) vec4f { return textureSampleLevel(image,linearSampler,v.uv,0.0); }
+@fragment fn extract(v:Quad)->@location(0) vec4f {
+  let uv=v.uv; let stepUV=vec2f(1.0)/vec2f(textureDimensions(image));
+`+wg(bright)+`}
+@fragment fn composite(v:Quad)->@location(0) vec4f {
+  let uv=v.uv; let stepUV=vec2f(1.0)/vec2f(textureDimensions(image));
+  let bloomOn=textureDimensions(bloom).x>1u;
+`+wg(finish)+`}`;

@@ -1,3 +1,4 @@
+import { glassE, fenceContact, remainingTime } from './engine/contact.js';
 // PADEL FUEGO — deterministic ball physics + padel rules.
 // World: x = width (-5..5), y = up, z = length (-10..10). Net at z = 0.
 // Team 0 lives at z > 0, team 1 at z < 0.
@@ -85,8 +86,6 @@ export function sideWall(az) {
   if (az >= 6) return [3, 3];
   return [0, 3];
 }
-// padel glass: a fast ball loses much of its pace on it (≈0.6 at a gentle 5 m/s, ≈0.4 at 18 m/s)
-const glassE = (vn) => clamp(0.68 - 0.014 * vn, 0.36, 0.64);
 // open below the lintel, except the net post standing in the middle of the opening (1 m high)
 const inDoor = (az, y) => az <= COURT.doorZ[1] && y < COURT.doorH && (az >= COURT.doorZ[0] || y > 1.02);
 const nearPost = (u) => Math.abs(u - Math.round(u / COURT.postEvery) * COURT.postEvery) < 0.07;
@@ -135,12 +134,7 @@ export function computeTraj(shot) {
   };
   // Welded mesh swallows pace and scatters the ball; posts and frames kick it hard and wild.
   // Deterministic per shot (seeded), so every client sees the same bounce.
-  const fenceBounce = (i, vn, vt, vyy, hard) => {
-    const r1 = rr(i, 1), r2 = rr(i, 2), r3 = rr(i, 3), r4 = rr(i, 4), r5 = rr(i, 5);
-    const an = Math.abs(vn);
-    if (hard) return [-vn * (0.5 + 0.35 * r1), vt * 0.6 + (r2 - 0.5) * 0.9 * an, vyy * 0.6 + (r3 - 0.2) * 0.5 * an];
-    return [-vn * (0.08 + 0.3 * r1), vt * (0.2 + 0.45 * r2) + (r3 - 0.5) * (1.5 + an * 0.15), vyy * (0.1 + 0.5 * r4) + (r5 - 0.55) * (1.5 + an * 0.2)];
-  };
+  const fenceBounce = (i,vn,vt,vy,hard) => fenceContact(i,vn,vt,vy,hard,rr);
   const scrambleSpin = (i) => { const k = 0.1 + 0.3 * rr(i, 7); st.wx = st.wx * k + (rr(i, 8) - 0.5) * 120; st.wy = st.wy * k + (rr(i, 9) - 0.5) * 120; st.wz *= k; };
 
   for (let i = 0; i <= n; i++) {
@@ -225,11 +219,13 @@ export function computeTraj(shot) {
         const sp0 = Math.hypot(st.vx, st.vy, st.vz);
         const glass = ny <= C.BACK_GLASS - 0.03;
         const hard = !glass && (nearPost(nx + C.W) || ny < C.BACK_GLASS + 0.06);
+        const remaining = remainingTime(nz, C.L - C.R, st.vz, DT);
         nz = Math.sign(nz) * (C.L - C.R);
         if (glass) impact(st, 0, 0, -Math.sign(nz), glassE(Math.abs(st.vz)), C.MU_GLASS);
         else { [st.vz, st.vx, st.vy] = fenceBounce(i, st.vz, st.vx, st.vy, hard); scrambleSpin(i); if (!hard && rr(i, 6) < 0.04) stuck = true; }
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, 0, -Math.sign(nz), sp0);
         if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
+        nz += st.vz * remaining;
       }
       // side walls
       const [gTop, mTop] = sideWall(Math.abs(nz));
@@ -237,11 +233,13 @@ export function computeTraj(shot) {
         const sp0 = Math.hypot(st.vx, st.vy, st.vz);
         const glass = ny <= gTop - 0.03;
         const hard = !glass && (nearPost(Math.abs(nz)) || Math.abs(ny - gTop) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[0]) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[1]) < 0.06);
+        const remaining = remainingTime(nx, C.W - C.R, st.vx, DT);
         nx = Math.sign(nx) * (C.W - C.R);
         if (glass) impact(st, -Math.sign(nx), 0, 0, glassE(Math.abs(st.vx)), C.MU_GLASS);
         else { [st.vx, st.vz, st.vy] = fenceBounce(i, st.vx, st.vz, st.vy, hard); scrambleSpin(i); if (!hard && rr(i, 6) < 0.04) stuck = true; }
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, -Math.sign(nx), 0, sp0);
         if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
+        nx += st.vx * remaining;
       }
       if (Math.abs(nx) > C.W + 0.35 || Math.abs(nz) > C.L + 0.35) {
         exited = true;
@@ -538,7 +536,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     const th = Math.atan2(v[1], vh) + ePitch, yaw = Math.atan2(v[0], v[2]) + eYaw;
     v[0] = Math.sin(yaw) * Math.cos(th) * spd0; v[2] = Math.cos(yaw) * Math.cos(th) * spd0; v[1] = Math.sin(th) * spd0;
   }
-  return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(Math.random() * 99998) };
+  return { p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(rnd() * 99998) };
 }
 
 /**

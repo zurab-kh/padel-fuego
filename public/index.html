@@ -145,6 +145,15 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .board .pt{font-family:'Bebas Neue','Oswald';font-size:20px;width:30px;text-align:right;line-height:1}
 .board .srv{width:7px;height:7px;border-radius:50%;background:var(--ball);box-shadow:0 0 8px var(--ball);visibility:hidden}
 .board .srv.on{visibility:visible}
+#hud .board{border-radius:11px;background:rgba(6,15,34,.88);padding:5px 11px;gap:0;box-shadow:0 3px 14px #0003}
+#hud .board .tr{min-height:25px;letter-spacing:.025em}
+#hud .board .tr+.tr{border-top:1px solid #ffffff21}
+#hud .board .pt{font-variant-numeric:tabular-nums;color:#f5fbff}
+#hud .board .gm{color:#bbcadc}
+@media (prefers-reduced-motion:no-preference){
+ .screen:not(.hidden)>.screen-inner{animation:panelIn .18s ease-out both}
+ @keyframes panelIn{from{opacity:0;translate:0 7px}to{opacity:1;translate:0 0}}
+}
 .oro{margin-top:3px;font-size:9px;font-weight:700;letter-spacing:.12em;text-align:center;border-radius:99px;padding:2px 0;background:rgba(255,210,63,.18);color:var(--gold)}
 .netstat{font-size:10px;color:var(--muted);text-align:right;min-width:42px;white-space:nowrap;font-variant-numeric:tabular-nums}
 #toast{position:absolute;left:0;right:0;top:calc(var(--sat) + 144px);text-align:center;pointer-events:none}

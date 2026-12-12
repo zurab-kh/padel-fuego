@@ -1,8 +1,10 @@
+import { assistAim } from './engine/contact.js';
+import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import { chooseShot } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
-import { createScene } from './scene.js';
+import { openScene } from './scene.js';
 import { Sound } from './audio.js';
 import { updater } from './update.js';
 import { RACKETS, racketById, levelOf, matchXP, STAT_NAMES, paintRacketCard } from './rackets.js';
@@ -854,6 +856,7 @@ function updateMe(dt, now) {
           const q = ci.d < 0.42 + 0.035 * swt && age < 0.38 ? 'perfect' : ci.d < 0.85 + 0.04 * swt ? 'good' : 'stretch';
           const g = gesture(swipe);
           const sel = selectShot(g, ci);
+          if (swipeClass(g) !== 'tap') sel.aim = assistAim(sel.aim,sel.power);
           // timing bends the ball: early contact pulls it cross-court, late pushes it down the line
           const receding = ci.d > lastD + 0.004;
           const late = q !== 'perfect' && receding && swipe.at > cmin.t + 0.02;
@@ -1027,7 +1030,7 @@ function updatePlayers(dt, now, poseDt) {
     const rs = rightSign(t), ts = teamSign(t);
     const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
     let mood = 0;
-    if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil && t === moodTeam) mood = 0.8 * clamp((moodUntil - now) / 0.4, 0, 1);
+    if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil) mood = (t === moodTeam ? 0.8 : -0.65) * clamp((moodUntil - now) / 0.4, 0, 1) * clamp((now + 1.2 - moodUntil) / 0.18, 0, 1);
     const rk = racketOfSlot(i); if (p.mesh && p.mesh.rkId !== rk.id) scene.setRacket(p.mesh, rk);
     const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
     if (poseDt) scene.posePlayer(p.mesh, st, poseDt);   // posed once per frame, not once per sub-step
@@ -1150,8 +1153,8 @@ function renderBall(now) {
   now -= ballDebt;
   const b = ballPos(now);
   if (ballCorr) {   // a late shot: the drawn ball glides onto the true trajectory over ~0.1 s instead of teleporting
-    const k = Math.exp(-(performance.now() - ballCorrAt) / ballCorrTau);
-    if (k < 0.01) ballCorr = null;
+    const k = ballCorrection(performance.now()-ballCorrAt, ballCorrTau);
+    if (!k) ballCorr = null;
     else { b[0] += ballCorr[0] * k; b[1] = Math.max(0.03, b[1] + ballCorr[1] * k); b[2] += ballCorr[2] * k; }
   }
   const vis = G.phase !== 'lobby' && G.phase !== 'over';
@@ -1176,13 +1179,16 @@ function renderBall(now) {
   if (ti) ti.glass = offGlass(myTeam(), now + ti.dt);
   lastTiming = ti;
   const aimSw = dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18 ? dragSwipe : swipe;
+  if (aimSw && mySlot >= 0 && (G.phase==='rally'||G.phase==='serve')) {
+    scene.setPower(players[mySlot],gesture(aimSw).power,myTeam());
+  } else scene.setPower(null);
   if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
     const over = ti && ti.by > 1.75;
     const sk = swipeKind(g, ti), kind = sk.kind === 'por3' ? 'smash' : sk.kind;
     const pw = kind === 'auto' ? 0.45 : g.power;
     const depth = { bajada: 7 + pw * 2.3, chiquita: 2 + pw * 1.2, auto: 6.5, lob: 8.5 + pw * 0.95, smash: 5 + pw * 1.8, bandeja: 7.6 + pw * 1.4, vibora: 7 + pw * 1.5, drop: 1.9, drive: 6.6 + pw * 2.8, volley: 5 + pw * 3, slice: 6.4 + pw * 2.4 }[kind];
-    const ax = kind === 'auto' ? autoAim(t) : g.aim;
+    const ax = kind === 'auto' ? autoAim(t) : assistAim(g.aim, pw);
     const low = ti && ti.by < 0.5 && !over;
     let spread = (0.22 + 0.95 * pw * pw) * (low ? 1.3 : 1) * ({ smash: 1.25, lob: 0.72, drop: 0.75 }[kind] || 1) * 0.85;
     const x = clamp(rs * ax * 4.45, -4.8, 4.8);
@@ -1612,22 +1618,25 @@ function peerHit(peer, c) {
 function pushSample(p, t, x, z) {
   if (!p || !fin(t) || !fin(x) || !fin(z)) return;
   const b = p.nb || (p.nb = []);
-  if (b.length && t <= b[b.length - 1].t) return;
-  const nowS = performance.now() / 1000;
-  const pn = performance.now(), stalled = pn - (window.__pfLastFrame || pn) > (window.__pfHitchMs || 90) || pn - (window.__pfStallAt || -1e9) < 250;
-  if (p.lastArr && !stalled) { const ia = nowS - p.lastArr; Net.jit = Net.jit * 0.92 + Math.min(0.12, Math.abs(ia - 0.05)) * 0.08; }
-  p.lastArr = nowS;
-  // how old this player's snapshots are when they reach us (their uplink + our downlink, on the shared clock):
-  // the cushion must cover the slow ones, or the buffer runs dry and the player is guessed, then snapped back
-  if (netClock() && !stalled) {
-    const age = clamp(hostNow() - t, 0, 1);
-    p.ageHi = p.ageHi == null ? age : p.ageHi + (age - p.ageHi) * (age > p.ageHi ? 0.25 : 0.012);
+  const last = b[b.length - 1];
+  if (last && t === last.t) return;
+  if (!last || t > last.t) {
+    const nowS = performance.now() / 1000;
+    const pn = performance.now(), stalled = pn - (window.__pfLastFrame || pn) > (window.__pfHitchMs || 90) || pn - (window.__pfStallAt || -1e9) < 250;
+    if (p.lastArr && !stalled) { const ia = nowS - p.lastArr; Net.jit = Net.jit * 0.92 + Math.min(0.12, Math.abs(ia - 0.05)) * 0.08; }
+    p.lastArr = nowS;
+    // how old this player's snapshots are when they reach us (their uplink + our downlink, on the shared clock):
+    // the cushion must cover the slow ones, or the buffer runs dry and the player is guessed, then snapped back
+    if (netClock() && !stalled) {
+      const age = clamp(hostNow() - t, 0, 1);
+      p.ageHi = p.ageHi == null ? age : p.ageHi + (age - p.ageHi) * (age > p.ageHi ? 0.25 : 0.012);
+    }
   }
   // the new snapshot changes the curve near the point being drawn (a guess past the last snapshot, or the last
   // segment's end tangent): measure the step in position and speed it makes there and keep it as an offset that
   // eases out, so the drawn player never jumps or changes pace in a single frame
   const rt = p.lastRt, has = rt != null && b.length && sampleRemote(p, rt, _ra) && sampleRemote(p, rt - 0.02, _rb);
-  b.push({ t, x, z }); if (b.length > 40) b.shift();
+  if (!insertSnapshot(b,t,x,z)) return;
   if (has && sampleRemote(p, rt, _rc) && sampleRemote(p, rt - 0.02, _rd)) {
     const dx = _ra[0] - _rc[0], dz = _ra[1] - _rc[1];
     if (dx * dx + dz * dz < 2.25) {
@@ -1637,30 +1646,6 @@ function pushSample(p, t, x, z) {
   }
 }
 const _ra = [0, 0], _rb = [0, 0], _rc = [0, 0], _rd = [0, 0];
-function sampleRemote(p, rt, out) {
-  const b = p.nb; if (!b || !b.length) return false;
-  if (rt <= b[0].t) { out[0] = b[0].x; out[1] = b[0].z; return true; }
-  for (let i = b.length - 1; i >= 0; i--) {
-    if (b[i].t > rt) continue;
-    const a = b[i], c = b[i + 1];
-    if (c) {
-      // a smooth curve through the snapshots (cubic Hermite, tangents from the neighbours): straight segments
-      // would change the player's speed abruptly at every snapshot, a visible stutter 20 times a second
-      const h = Math.max(1e-4, c.t - a.t), k = (rt - a.t) / h, pr = b[i - 1], nx = b[i + 2];
-      const max = pr ? (c.x - pr.x) / (c.t - pr.t) * h : c.x - a.x, maz = pr ? (c.z - pr.z) / (c.t - pr.t) * h : c.z - a.z;
-      const mcx = nx ? (nx.x - a.x) / (nx.t - a.t) * h : c.x - a.x, mcz = nx ? (nx.z - a.z) / (nx.t - a.t) * h : c.z - a.z;
-      const k2 = k * k, k3 = k2 * k, h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
-      out[0] = h00 * a.x + h10 * max + h01 * c.x + h11 * mcx; out[1] = h00 * a.z + h10 * maz + h01 * c.z + h11 * mcz;
-      return true;
-    }
-    // ran out of snapshots (loss / a late packet): coast on the last velocity for a moment, easing off
-    const pr = b[i - 1], dt = Math.min(0.25, rt - a.t), ease = dt * (1 - dt / 0.5);
-    if (pr && a.t > pr.t) { out[0] = a.x + ((a.x - pr.x) / (a.t - pr.t)) * ease; out[1] = a.z + ((a.z - pr.z) / (a.t - pr.t)) * ease; }
-    else { out[0] = a.x; out[1] = a.z; }
-    return true;
-  }
-  return false;
-}
 const _rs = [0, 0];
 
 function processClientHits() {
@@ -2111,7 +2096,7 @@ document.addEventListener('visibilitychange', reportStatus);
 function exitToMenu() {
   inGame = false; paused = false; G = null; traj = null; coach = null; coachHide();
   players.forEach((p) => scene.removePlayer(p.mesh)); players = [];
-  scene.setBall([0, 0, 0], false); scene.setLanding(null); scene.setTiming(null);
+  scene.setBall([0, 0, 0], false); scene.setLanding(null); scene.setTiming(null); scene.setPower(null);
   show('menu');
   updater.resume();
 }
@@ -2700,8 +2685,9 @@ function processLobbyHost() {
 }
 
 // ---------------------------------------------------------------- boot
-function boot() {
-  try { scene = createScene($('c'), { quality: S.gfx }); } catch (e) {
+async function boot() {
+  try { scene = await openScene($('c'), { quality: S.gfx }); } catch (e) {
+    console.error('Fuego startup', e);
     $('loading').textContent = 'WebGL недоступен в этом браузере. Открой игру в Chrome или Safari.'; return;
   }
   setupNameGate();
@@ -2739,7 +2725,7 @@ function boot() {
   seg('leftySeg', S.lefty ? 1 : 0, (v) => { S.lefty = v === '1'; store.set('lefty', S.lefty); });
   seg('sensSeg', S.sens, (v) => { S.sens = +v; store.set('sens', +v); });
   seg('hapticSeg', S.haptic ? 1 : 0, (v) => { S.haptic = v === '1'; store.set('haptic', S.haptic); if (S.haptic) buzz(20); });
-  const openSettings = (from) => { settingsFrom = from; $('setVer').textContent = verText(); show('settings'); };
+  const openSettings = (from) => { settingsFrom = from; $('setVer').textContent = verText() + ' · ' + (scene.metrics().backend || 'Three.js').toUpperCase(); show('settings'); };
   const closeSettings = () => show(settingsFrom);
   $('menuSettings').addEventListener('click', () => openSettings('menu'));
   $('pauseSettings').addEventListener('click', () => openSettings('pause'));
@@ -2792,7 +2778,7 @@ function boot() {
   $('newsBtn').addEventListener('click', () => openNews(false));
   $('newsOk').addEventListener('click', () => show(newsFrom));
   $('newsBack').addEventListener('click', () => show(newsFrom));
-  $('setVer').textContent = verText();
+  $('setVer').textContent = verText() + ' · ' + (scene.metrics().backend || 'Three.js').toUpperCase();
   if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, netStats, get isHost() { return isHost; }, get botMem() { return botMem; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
   const bar = $('loadBar'), lt = $('loadText');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); show('menu'); updater.ready(); startAccount(); };

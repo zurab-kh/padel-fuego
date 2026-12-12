@@ -51,6 +51,7 @@ export function addTurf(court) {
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; court.add(floor);
   // Paint is the only part of the linear albedo with a bright red channel.
   // Read the existing texture sample so line radiance follows filtering and wear.
+  floor.material.userData.fuego = 2;
   floor.material.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
@@ -90,13 +91,14 @@ export function addTurf(court) {
   apron.receiveShadow = true;
   court.add(apron);
 
-  return level => {
+  function detail(level) {
     const detailed = level !== 'low';
     if (detailed === !!floor.material.normalMap) return;
     floor.material.normalMap = detailed ? turfN.tn : null;
     floor.material.roughnessMap = detailed ? turfN.tr : null;
     floor.material.needsUpdate = true;
-  };
+  }
+  return { detail, fibers: turfN.tn };
 }
 
 export function courtGlass() {
@@ -106,6 +108,7 @@ export function courtGlass() {
     color: 0x67b4c6, roughness: 0.14, metalness: 0.22, transparent: true,
     opacity: 0.068, envMapIntensity: 1.5, side: THREE.DoubleSide, depthWrite: false
   });
+  mat.userData.fuego = 3;
   mat.forceSinglePass = true;
   mat.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `

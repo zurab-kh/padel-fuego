@@ -31,6 +31,7 @@ function lightShafts(root) {
         #include <colorspace_fragment>
       }`
   });
+  material.userData.fuego = 4;
   const beams = new THREE.InstancedMesh(geo, material, 4);
   const axis = new THREE.Vector3(0, 1, 0), tmp = new THREE.Object3D();
   let i = 0;
