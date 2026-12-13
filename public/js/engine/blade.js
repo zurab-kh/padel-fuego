@@ -106,23 +106,41 @@ export function collideBlade({player,team,kind,aim,power,from,to,predicted,dt,ra
   const depth=dot(sub(to,centre),n)-radius-HALF_DEPTH;
   const end=add(centre,n,clamp(depth+Math.min(.003,speed*dt*.2),-.116,.116));
   const start=add(end,velocity,-dt);
-  const local=(b,c)=>axes.map(a=>dot(sub(b,c),a));
-  const hit=sweepFace(local(from,start),local(to,end),radius);
+  // Sweep in the rotating frame. At 240 Hz the maximum face turn over
+  // a tick is under one degree. Interpolate the ball in blade-local space.
+  const profile=strokes[kind]||strokes.drive;
+  const anglesAt=back=>basis(team?-1:1,side,yaw-side*profile.yawRate*effort*back,
+    pitch-profile.pitchRate*effort*back,tilt-profile.tiltRate*effort*back);
+  const initial=anglesAt(dt);
+  const local=(b,c,frame)=>frame.map(a=>dot(sub(b,c),a));
+  const hit=sweepFace(local(from,start,initial),local(to,end,axes),radius);
   if(!hit)return null;
   const [x,y]=hit.point;
   const miss=Math.hypot(x,y);
   const oblique=clamp(hit.normal[2],0,1);
   if(oblique<.08)return null; // a scrape past the edge cannot reverse the ball
-  const normalSpeed=dot(velocity,n);
-  const impulse=.058*speed*oblique*impulseFactor(strokes[kind]||strokes.drive,miss);
+  const back=dt*(1-hit.fraction);
+  const normal=anglesAt(back)[2];
+  // Different parts of the face move at different speeds. Evaluate
+  // v + omega cross r using the change of the three basis vectors.
+  const surface=velocity.slice();
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++)
+    surface[j]+=(axes[i][j]-initial[i][j])*hit.point[i]/dt;
+  const normalSpeed=dot(surface,normal);
+  const travel=sub(to,from);
+  const closing=normalSpeed-dot(travel,normal)/dt;
+  if(closing<=.1)return null;
+  const impulse=.058*closing*oblique*impulseFactor(profile,miss);
   const centreAt=add(start,velocity,dt*hit.fraction);
-  const timeBack=dt*(1-hit.fraction);
+  const timeBack=back;
   const ball=add(from,sub(to,from),hit.fraction);
   // Relative surface speed projected onto the plane. The tangential
   // impulse is limited by the normal impulse at grazing contacts.
-  const slip=add(relative,n,speed*dt);
+  const slip=add(add(travel,surface,-dt),normal,closing*dt);
   const grip=Math.min(.11,impulse*2.7*dt/Math.max(1e-6,Math.hypot(...slip)));
   const friction=slip.map(v=>-v*grip/dt);
-  return {centre:centreAt,ball,timeBack,x,y,side,yaw,tilt,pitch,effort,
-    oblique,normalSpeed,impulse,normal:n,velocity,friction,closing:speed};
+  return {centre:centreAt,ball,timeBack,x,y,side,effort,
+    yaw:yaw-side*profile.yawRate*effort*back,tilt:tilt-profile.tiltRate*effort*back,
+    pitch:pitch-profile.pitchRate*effort*back,
+    oblique,normalSpeed,impulse,normal,velocity,surface,friction,closing};
 }

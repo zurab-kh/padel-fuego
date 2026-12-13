@@ -22,7 +22,7 @@ export function transfer(s,st,dt){
     s.vx=vx;s.vz=vz;
   }
   s.prevX=st.x;s.prevZ=st.z;
-  const a=s.action,cp=a?.contact?.centre||a?.cp;
+  const a=s.action,cp=s.target||a?.contact?.centre||a?.cp;
   const width=cp?Math.abs(cp[0]-st.x):.5;
   const height=a?.h??1;
   const ground=!s.over && s.kind!=='serve';

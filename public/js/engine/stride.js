@@ -33,21 +33,59 @@ for(const s of styles){
   s.outside=.61+s.touch*.07;
   s.balance=.042+s.patience*.018;
 }
+export const rosterSize=styles.length;
+export const rosterHero=(id,fallback=0)=>Number.isInteger(id)&&id>=0&&id<rosterSize?id:fallback;
 export const variantStyle = (index) => styles[index] || styles[0];
 
-// Finite traction. Spend the first part of a reversal braking the planted
-// leg, then accelerate in the new direction. Clamp the vector, not each axis.
-export function driveVelocity(p, wx, wz, dt, response = 14) {
-  const time = Math.max(0, Math.min(dt, 0.12));
+// Distances in metres, time in seconds. Response and drag are rates (1/s).
+export const movement = {
+  speed: 5.6, acceleration: 30, braking: 37, response: 14, friction: 15,
+  plantWindow: .16, plantBrake: .28,
+  splitDuration: .38, lean: .105, turnRate: 15, breathPeriod: 3.65,
+};
+
+// Integrate bounded acceleration and exponential drag together. Split at
+// 120 Hz so a reversal crosses zero on the same foot even on a slow frame.
+// stepX/stepZ are this step's displacement. The caller still owns court clipping.
+export function driveVelocity(p, wx, wz, dt, response = movement.response) {
+  const time = Math.max(0, Math.min(dt, .12));
+  p.stepX = p.stepZ = p.ax = p.az = 0;
   if (!time) return;
-  const dx = wx - p.vx,
-    dz = wz - p.vz,
-    change = Math.hypot(dx, dz);
-  const braking = p.vx * dx + p.vz * dz < 0;
-  const limit = braking ? 37 : 30;
-  const k = Math.min(1 - Math.exp(-response * time), (limit * time) / Math.max(change, 0.00001));
-  p.vx += dx * k;
-  p.vz += dz * k;
+  const count = Math.ceil(time * 120), h = time / count;
+  const startX = p.vx, startZ = p.vz;
+  const idle = wx === 0 && wz === 0;
+  const rate = idle ? Math.max(response, movement.friction) : response;
+  const blend = -Math.expm1(-rate * h);
+  for (let i=0; i<count; i++) {
+    const dx = wx - p.vx, dz = wz - p.vz;
+    const braking = p.vx * dx + p.vz * dz < 0;
+    const limit = braking ? movement.braking : movement.acceleration;
+    const k = Math.min(blend, limit * h / Math.max(Math.hypot(dx,dz), 1e-8));
+    p.stepX += (p.vx + .5 * dx * k) * h;
+    p.stepZ += (p.vz + .5 * dz * k) * h;
+    p.vx += dx * k;
+    p.vz += dz * k;
+  }
+  p.ax = (p.vx - startX) / time;
+  p.az = (p.vz - startZ) / time;
+}
+
+// Brake along the approach vector, keeping lateral control for the last step.
+export function arrivalSpeed(distance, speed, response) {
+  return Math.min(speed, Math.sqrt(2 * movement.braking * distance),
+    distance * Math.min(7.5, response * .85));
+}
+
+// A committed swing can brake an overshoot. Never steer, accelerate or
+// stop a runner still chasing the interception, even with a buffered swipe.
+export function plantScale(p, wx, wz, prediction, now) {
+  if (!prediction) return 1;
+  const left = prediction.at-now;
+  if (left<0 || left>=movement.plantWindow) return 1;
+  const dx=prediction.x-p.x, dz=prediction.z-p.z;
+  if (Math.hypot(dx,dz)>.58 || dx*wx+dz*wz > .08*Math.hypot(wx,wz)) return 1;
+  const u=1-left/movement.plantWindow;
+  return 1-movement.plantBrake*u*u*(3-2*u);
 }
 
 // Shared strike envelope, measured from the supporting hip. It includes a
@@ -70,10 +108,13 @@ export function coverLane(lane, ballX, depth, style) {
 // weight-bearing part of a stride. Release before toe-off or a pivot.
 export function pinFoot(anchor, p, dt, support, clearance = p.y - 0.09) {
   // The actual sole may be grounded even on a rig with a high ankle.
-  if (!support || dt > 0.08 || clearance > 0.06) {
+  if (!support || !(dt>0 && dt<=.08) || clearance > 0.06) {
     anchor.locked = false;
+    anchor.released = false;
     return;
   }
+  if(anchor.released && clearance>.023)anchor.released=false;
+  if(anchor.released)return;
   if (!anchor.locked) {
     if (clearance > 0.015) return;
     anchor.locked = true;
@@ -84,11 +125,13 @@ export function pinFoot(anchor, p, dt, support, clearance = p.y - 0.09) {
   anchor.t += dt;
   const dx = anchor.x - p.x,
     dz = anchor.z - p.z;
-  if (dx * dx + dz * dz > 0.0256 || anchor.t > 0.18) {
+  const distance=Math.hypot(dx,dz);
+  if (distance > .205 || anchor.t > .20) {
+    anchor.released=true;
     anchor.locked = false;
     return;
   }
-  const blend = Math.max(0, Math.min(1, (0.06 - clearance) * 24, (0.18 - anchor.t) * 22));
+  const blend = Math.max(0, Math.min(1, (0.06 - clearance) * 24, (.20-anchor.t)*19,(.205-distance)*12));
   p.x += dx * blend;
   p.z += dz * blend;
 }

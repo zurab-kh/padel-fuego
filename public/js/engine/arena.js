@@ -1,3 +1,4 @@
+import {clubhouse} from './clubhouse.js';
 import {pavilion} from './pavilion.js';
 import * as F from './core/index.js';
 import { FuegoGLB } from './core/index.js';
@@ -26,107 +27,23 @@ function lightShafts(root) {
   return beams;
 }
 
-function stands(root) {
-  const rand = seededRandom(2026);
-  const boxes = [], seats = [];
-  const amber = new F.Color(2.9, 0.51, 0.075), ice = new F.Color(0.05, 1.15, 2.1);
-  for (const sign of [-1, 1]) {
-    for (let row = 0; row < 9; row++) {
-      const z = sign * (16.6 + row * 0.72), y = 0.64 + row * 0.42;
-      boxes.push([0, y / 2, z, 32, y, 0.76, 0x0b1223]);
-      for (let k = -25; k <= 25; k++) {
-        const x = k * 0.6;
-        if (Math.abs(k) % 12 === 6) {
-          boxes.push([x, y + 0.015, z - sign * 0.34, 0.52, 0.032, 0.065, x < 0 ? amber : ice]);
-        } else {
-          seats.push([x, y + 0.27, z]);
-        }
-      }
-      // A section along each sideline, beyond the playable run-off.
-      const x = sign * (12.45 + row * 0.76);
-      boxes.push([x, y / 2, 0, 0.8, y, 30, 0x0b1429]);
-      for (let k = -23; k <= 23; k++) {
-        if (k % 11 === 0) boxes.push([x - sign * 0.37, y, k * 0.63, 0.05, 0.04, 0.52, sign < 0 ? amber : ice]);
-        else seats.push([x, y + 0.28, k * 0.63]);
-      }
-    }
-    for (const x of [-7.75, 7.75]) {
-      boxes.push([x, 0.58, sign * 15.5, 1.8, 1.16, 1.3, 0x101b2f]);
-      boxes.push([x, 1.16, sign * 15.5, 1.8, 0.045, 1.3, x < 0 ? amber : ice]);
-    }
-    for (let k = 0; k < 2; k++) {
-      boxes.push([0, 4.61 + 1.48*k, sign * 22.1, 31, 0.12, 0.2, 0x080d18]);
-      for (const x of [-1,1]) boxes.push([x*9.8, 4.65 + 1.48*k, sign*21.95, 10.8, 0.055, 0.12, x < 0 ? amber : ice]);
+// Seated spectators occupy the two galleries beside the trophies.
+function gallery(root){
+  const seats=[],rand=seededRandom(2112);
+  for(const s of [-1,1])for(const x of [-1,1]){
+    for(let i=0;i<8;i++){
+      seats.push([x*(1.1+i*.58),.78,s*15.42]);
+      seats.push([x*(1.27+i*.58),1.08,s*15.83]);
     }
   }
-  const geo = new F.BoxGeometry(), mat = new F.MeshBasicMaterial();
-  const tmp = new F.Object3D(), color = new F.Color();
-  function batch(items) {
-    const m = new F.InstancedMesh(geo, mat, items.length);
-    items.forEach(([x,y,z,w,h,d,c],i) => {
-      tmp.position.set(x,y,z);
-      tmp.scale.set(w,h,d);
-      tmp.updateMatrix();
-      m.setMatrixAt(i,tmp.matrix);
-      m.setColorAt(i,color.set(c));
-    });
-    root.add(m);
-    return m;
-  }
-  batch(boxes);
-  const chairs = crowd(seats, root, rand);
-  const logo = canvasTex(1024, 176, (g,w,h) => {
-    g.fillStyle = '#090f20'; g.fillRect(0,0,w,h);
-    g.font = 'italic 900 102px Arial Black, Arial, sans-serif';
-    g.textBaseline = 'middle';
-    g.textAlign = 'right'; g.fillStyle = '#e5faff'; g.fillText('PADEL', w/2-12, h/2+6, 365);
-    g.textAlign = 'left'; g.fillStyle = '#ff742c'; g.fillText('FUEGO', w/2+12, h/2+6, 365);
-    for (const x of [40, 918]) for (let i=0;i<3;i++) {
-      g.fillStyle = x < 500 ? '#ff742c' : '#2edaff';
-      g.save(); g.translate(x+i*21,54); g.transform(1,0,-0.23,1,0,0); g.fillRect(0,0,12,68); g.restore();
-    }
-  });
-  const face = new F.MeshBasicMaterial({ map: logo, color: new F.Color(1.7,1.7,1.7) });
-  const panel = new F.PlaneGeometry(8.7,1.5);
-  for (const sign of [-1,1]) {
-    const signboard = new F.Mesh(panel,face);
-    signboard.position.set(0,5.37,sign*21.88);
-    signboard.rotation.y = sign < 0 ? 0 : Math.PI;
-    root.add(signboard);
-  }
-  return chairs;
-}
-
-// One shared sheet per venue. The upper seam stays attached to the rail.
-function banners(root){
-  const textures=[];
-  const flags=new F.Group(),geo=new F.PlaneGeometry(1.42,3.8,5,14);
-  const cloth=new F.MeshStandardMaterial({roughness:0.91,side:F.DoubleSide});
-  cloth.userData.fuego=9;
-  for(const end of [-1,1])for(const x of [-14,-10,-6,6,10,14]){
-    const flag=new F.Mesh(geo,cloth);
-    flag.rotation.y=end>0?Math.PI:0;
-    flag.position.set(x,7.92,end*22.05);
-    flags.add(flag);
-  }
-  root.add(flags);
-  return {flags,set(city){
-    cloth.map=textures[city]??(textures[city]=canvasTex(256,640,(g,w,h)=>{
-      const [ink,accent,name]=[['#ff5820','#fff3c9','MIAMI'],['#492897','#73ffff','DUBAI'],['#005078','#d7ff70','BARCELONA']][city];
-      g.fillStyle=ink;g.fillRect(0,0,w,h);
-      g.fillStyle='#06152b';g.fillRect(22,0,w-44,h-36);
-      g.fillStyle=accent;
-      for(let i=0;i<3;i++){g.save();g.translate(57+51*i,30);g.transform(1,0,-0.23,1,0,0);g.fillRect(0,0,33,90);g.restore()}
-      g.translate(w*.5,361);g.rotate(-Math.PI/2);
-      g.font='italic 900 78px Arial, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(name,0,0,413);
-    }));
-  },dispose(){textures.forEach(t=>t.dispose())}};
+  return crowd(seats,root,rand);
 }
 
 export function buildArena(scene) {
   const root = new F.Group();
   scene.add(root);
-  const beams = lightShafts(root), seats = stands(root), signs=banners(root);
+  const beams=lightShafts(root),seats=gallery(root),clubs=[];
+  let level='high',current=-1;
   let hall,live = true;
   const trophies = new F.Group();
   root.add(trophies);
@@ -148,7 +65,7 @@ export function buildArena(scene) {
     for (const z of [-1,1]) for (const x of [-1,1]) {
       tmp.position.set(x * 7.75, 1.18, z * 15.5);
       tmp.rotation.y = (z > 0 ? Math.PI : 0) + x * z * 0.22;
-      tmp.scale.setScalar(2.55);
+      tmp.scale.setScalar(1.48);
       tmp.updateMatrix();
       cups.setMatrixAt(i++, tmp.matrix);
     }
@@ -159,16 +76,23 @@ export function buildArena(scene) {
       if(city===3 && !hall){hall=pavilion();scene.add(hall)}
       root.visible=city!==3;
       if(hall)hall.visible=!root.visible;
-      if(!root.visible)return;
-      signs.set(city);
-      root.scale.y=city===1?0.83:0.68;
-      beams.scale.y=1/root.scale.y;
+      current=city;
+      if(root.visible && !clubs[city]){
+        const club=clubs[city]=clubhouse(city);
+        root.add(club.root);
+      }
+      clubs.forEach((c,i)=>{c.root.visible=i===city;});
+      clubs[city]?.quality(level);
+      beams.visible=level==='high' && city===1;
     },
-    quality(level) {
-      signs.flags.visible=seats.visible = trophies.visible = level !== 'low';
-      beams.visible = level === 'high';
+    view(cameraZ){clubs[current]?.view(cameraZ);},
+    quality(value) {
+      level=value;
+      seats.visible=trophies.visible=level!=='low';
+      beams.visible=level==='high' && current===1;
+      clubs[current]?.quality(level);
     },
-    dispose() { live = false; signs.dispose(); }
+    dispose(){ live=false; }
   };
 }
 

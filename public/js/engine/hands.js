@@ -19,9 +19,10 @@ export function bindDigits(frame,records,right){
   const buckets=names.map(()=>[]);
   for(const r of points){
     const across=(r.w-lo)/(hi-lo);
-    const thumb=across>.96 && r.u<.71*length;
+    const thumb=r.digit!=null?r.digit===4:across>.96 && r.u<.71*length;
+    if(r.m.geometry.attributes.digit && (r.digit==null || (thumb && r.u<length*.28)))continue;
     if(r.u<length*(thumb?.12:.36))continue;
-    const digit=thumb?4:Math.min(3,Math.floor(clamp(across)*4));
+    const digit=r.digit??(thumb?4:Math.min(3,Math.floor(clamp(across)*4)));
     r.p=new Vector3().fromBufferAttribute(r.m.geometry.attributes.position,r.i).applyMatrix4(r.toLocal);
     r.along=thumb?Math.hypot(r.w-(hi+lo)/2,r.u-.11*length):r.u;
     buckets[digit].push(r);
@@ -104,7 +105,7 @@ export function animateHands(pm,s,dt){
     const {right,d,j,axis}=bone.userData.digit;
     // Right-hand rest geometry already wraps the handle. Only release
     // outward from that stop. The free hand opens during the take-back.
-    const curl=right?-.09*(1-pm.curls[d]):.14+.08*s.through-.12*s.load+.06*s.serveReady+.04*(s.run||0)+s.twoHand*(.28+.12*pulse);
+    const curl=right?(pm.studioRig?-.026:-.09)*(1-pm.curls[d]):.14+.08*s.through-.12*s.load+.06*s.serveReady+.04*(s.run||0)+s.twoHand*(.28+.12*pulse);
     const weight=d===4?.65:1.13-d*.11;
     const angle=Math.max(-.12,Math.min(.29+(right?0:.23*s.twoHand),curl*weight*(j===1?1.12:j===2?.62:1)));
     bone.quaternion.setFromAxisAngle(axis,angle);

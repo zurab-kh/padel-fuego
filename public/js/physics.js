@@ -7,7 +7,7 @@ import { glassE, fenceContact, remainingTime } from './engine/contact.js';
 
 export const C = {
   W: 5, L: 10, NET_H: 0.88, R: 0.06, G: 9.8, DT: 1 / 240,
-  SERVICE: 6.95, BACK_GLASS: 3, BACK_TOP: 4, MAX_T: 7,
+  SERVICE: 6.95, SERVE_X: .51, BACK_GLASS: 3, BACK_TOP: 4, MAX_T: 7,
   KD: 0.018,   // quadratic air drag (1/m): ½·ρ·Cd·A/m for a 57 g, 6.7 cm ball
   KS: 8e-4,    // Magnus: a = KS · (ω × v)  (ω in rad/s)
   RS: 0.0335,  // real ball radius for spin / contact mechanics
@@ -394,7 +394,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   const rp = rk ? rk.pow || 0 : 0, rc = rk ? rk.ctl || 0 : 0, rsn = rk ? rk.spn || 0 : 0;   // racket: power, control, spin (-2..2)
   const ts = teamSign(team), rs = rightSign(team);
   if(kind==='serve' && !impact){
-    const player={x:p[0]-ts*.32,z:p[2]+ts*.35};
+    const player={x:p[0]-ts*C.SERVE_X,z:p[2]+ts*.35};
     impact=collideBlade({player,team,kind,aim,power,from:[p[0],p[1]-.7*C.DT,p[2]],
       to:p,predicted:p,dt:C.DT,radius:C.RS});
   }
@@ -564,7 +564,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   if(impact && !exact){
     // Retain assist for trajectory and clearance. Transfer the measured
     // normal impulse and a bounded tangential impulse into the launch.
-    const n=impact.normal,blade=impact.velocity;
+    const n=impact.normal,blade=impact.surface||impact.velocity;
     const vn=v[0]*n[0]+v[1]*n[1]+v[2]*n[2];
     const exit=impact.normalSpeed+impact.impulse/.058-impact.closing;
     const correction=clamp(exit-vn,-.45*Math.abs(vn),.32*Math.abs(vn))*(touch?.075:.16);

@@ -50,7 +50,7 @@ export function dress(model,head,hero,face,cap) {
   const pivot=head.getWorldPosition(new Vector3());
   if(hero && face) {
     // Crop once in bind space. Never mutate the base player's shared index.
-    model.traverse(o=>{if(o.isSkinnedMesh)o.geometry=bodyMesh(o,pivot)});
+    model.traverse(o=>{if(o.isSkinnedMesh)o.geometry=bodyMesh(o,pivot);});
     const part=face.clone();
     part.quaternion.copy(orient);
     part.position.set(0,-0.052,hero.forward).applyQuaternion(orient);

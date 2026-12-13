@@ -18,6 +18,13 @@ export const strokes={
   vibora:  profile(7.9,-2.5,3, -0.09,.24,.26,.74,.93,-0.6),
   por3:    profile(10,-5.1,2.7,-0.20,.26,.29,.78,1.0, 0)
 };
+// Angular velocities at impact (rad/s), in the same yaw, pitch and
+// shaft tilt convention as blade.basis and the procedural wrist.
+for(const [kind,p] of Object.entries(strokes)){
+  p.yawRate=-.18*p.sweep;
+  p.pitchRate=kind==='serve'?.28:-.24*p.brush;
+  p.tiltRate=kind==='smash'||kind==='por3'?2.9:-.42*p.lift;
+}
 const clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 
 // A reduced mass collision. An eccentric impact spends impulse turning

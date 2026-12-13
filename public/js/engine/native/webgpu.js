@@ -60,6 +60,7 @@ export async function webGPU(canvas, fail) {
     layout:pipeLayout(lensLayout),vertex:{module:post,entryPoint:'screen'},
     fragment:{module:post,entryPoint,targets:[{format:target}]}
   });
+  const portrait=full('portraitView',format);
   const bright=full('extract','rgba16float'), output=full('composite',format), mip=full('downsample','rgba8unorm');
   function screen(encoder,view,pipeline,group) {
     const pass=encoder.beginRenderPass({colorAttachments:[{view,loadOp:'clear',storeOp:'store'}]});
@@ -172,7 +173,7 @@ export async function webGPU(canvas, fail) {
     if(quality!=='low') paint(enc,items,true);
     paint(enc,items,false);
     if(quality==='high') {screen(enc,targets.blur,bright,targets.extract);stats.calls++;}
-    screen(enc,context.getCurrentTexture().createView(),output,targets.finish);
+    screen(enc,context.getCurrentTexture().createView(),scene.userData.portrait?portrait:output,targets.finish);
     stats.calls++;
     device.queue.submit([enc.finish()]);
   }

@@ -2,3 +2,4 @@ node_modules/
 .superdesign/
 *.log
 data/
+__pycache__/

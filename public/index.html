@@ -147,6 +147,11 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #hud .board .tr+.tr{border-top:1px solid #ffffff21}
 #hud .board .pt{font-variant-numeric:tabular-nums;color:#f5fbff}
 #hud .board .gm{color:#bbcadc}
+@media (min-aspect-ratio: 3/2) and (min-width: 720px) {
+  #hud .top{justify-content:flex-start;gap:12px}
+  #hud .netstat{margin-left:auto}
+  #hud .board .tn{max-width:min(160px,14vw)}
+}
 @media (prefers-reduced-motion:no-preference){
  .screen:not(.hidden)>.screen-inner{animation:panelIn .18s ease-out both}
  @keyframes panelIn{from{opacity:0;translate:0 7px}to{opacity:1;translate:0 0}}

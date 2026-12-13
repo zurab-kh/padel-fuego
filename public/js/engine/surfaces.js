@@ -94,15 +94,14 @@ export function addTurf(court) {
   }
   // Bind the pair atomically so a slow normal map can never be replaced
   // by a cached white texture. Keep the painted apron on decode failure.
-  let stone, hall=false, disposed=false;
+  let stone,disposed=false;
   function applyApron(){
-    const use=hall && stone?.image && stone.detail.image;
+    const use=stone?.image && stone.detail.image;
     apron.material.map=use?stone:apronMap;
     apron.material.userData.fuego=use?11:1;
   }
   function venue(city){
-    hall=city===3;
-    if(hall && !stone){
+    if(!stone){
       stone=new F.CanvasTexture(null);
       stone.detail=new F.CanvasTexture(null);
       stone.colorSpace=F.SRGBColorSpace;

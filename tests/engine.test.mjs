@@ -174,3 +174,21 @@ test('racket motion transfers bounded approach speed and lateral momentum on eit
     assert.deepEqual(launch(still),launch(hit(0,0)));
   }
 });
+
+test('rotating racket transfers the velocity of the material point on each court end',()=>{
+  for(const team of [0,1]){
+    const s=team?-1:1;
+    const at=x=>{
+      const to=[s*x,1,s*4.65];
+      return collideBlade({player:{x:0,z:s*5},team,kind:'drive',power:.6,aim:0,
+        from:[s*x,1,s*(4.65-16*C.DT)],to,predicted:to,dt:C.DT,radius:C.RS});
+    };
+    const centre=at(.45),edge=at(1.19);
+    const delta=hit=>Math.hypot(...hit.surface.map((v,i)=>v-hit.velocity[i]));
+    assert.ok(delta(edge)>delta(centre));
+    for(const hit of [centre,edge]){
+      assert.ok(Math.abs(hit.normalSpeed-hit.normal.reduce((a,n,i)=>a+n*hit.surface[i],0))<1e-8);
+      assert.ok(Math.abs(Math.hypot(...hit.normal)-1)<1e-7);
+    }
+  }
+});

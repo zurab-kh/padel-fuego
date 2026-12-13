@@ -8,7 +8,7 @@ import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
-import {driveVelocity,variantStyle,inReach,coverLane} from './engine/stride.js';
+import {driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,inReach,coverLane} from './engine/stride.js';
 import { chooseShot } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { openScene } from './scene.js';
@@ -119,6 +119,7 @@ let mySlot = 0;
 let pauseAccum = 0, pauseStart = 0;
 let players = [];          // per slot runtime
 // ---- rackets & progression (saved on this device) ----
+import {glassTurn as turnAtGlass} from './engine/performance.js';
 // the playable heroes (looks only: same speed and reach for everyone); eight base rigs and six tour challengers
 const HEROES = [
   { n: 'Пабло', d: 'Мадрид' }, { n: 'Лусия', d: 'Севилья' }, { n: 'Марта', d: 'Барселона' }, { n: 'Диего', d: 'Буэнос-Айрес' },
@@ -127,7 +128,9 @@ const HEROES = [
   { n:'Вега', d:'Мадрид' }, { n:'Энцо', d:'Буэнос-Айрес' }, { n:'Юна', d:'Сеул' },
 ];
 const heroOk = (h) => Number.isInteger(h) && h >= 0 && h < HEROES.length;
-const prog = { cap:store.get('cap',false)===true, xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), hero: heroOk(store.get('hero', 0)) ? store.get('hero', 0) : 0, practiceXp: 0 };
+const savedHero = store.get('hero', 0);
+if (!heroOk(savedHero)) store.set('hero', 0);
+const prog = { cap:store.get('cap',false)===true, xp: Math.max(0, +store.get('xp', 0) || 0), racket: store.get('racket', 'start'), hero: heroOk(savedHero) ? savedHero : 0, practiceXp: 0 };
 const myLevel = () => levelOf(prog.xp).level;
 // a racket opens at its level; the game's owner (signed in with the owner key) has every racket open
 const rkOpen = (r) => account.owner || r.lvl <= myLevel();
@@ -222,7 +225,7 @@ function servePositions(){return startingPositions(nSlots(),G.srv,G.score.p).pos
 function serveReceiver(){return startingPositions(nSlots(),G.srv,G.score.p).receiver;}
 function serveHandPos(s) {
   const p = players[s], t = slotTeam(s);
-  return [p.x + rightSign(t) * 0.32, 0.85, p.z - teamSign(t) * 0.35];
+  return [p.x + rightSign(t) * C.SERVE_X, 0.85, p.z - teamSign(t) * 0.35];
 }
 
 // why a hit can't stand ('' = it can): the same rules for the host's own swings, bots and remote players
@@ -573,7 +576,7 @@ function designated(t, now) {
 
 function speedOf(s) {
   if (G.slots[s].k === 'bot') return DIFF[G.diff].speed;
-  return 5.4;
+  return movement.speed;
 }
 
 function ballComing(t, now) {
@@ -621,7 +624,7 @@ function moveToward(p, tx, tz, speed, dt, accel = 12) {
   const [wx0, wz0, fin] = routeTo(p, tx, tz);
   const dx = wx0 - p.x, dz = wz0 - p.z, d = Math.hypot(dx, dz);
   let wx = 0, wz = 0;
-  if (d > 0.05) { const sp = fin ? Math.min(speed, d * 6) : speed; wx = (dx / d) * sp; wz = (dz / d) * sp; }
+  if (d > 0.05) { const sp = fin ? arrivalSpeed(d, speed, accel) : speed; wx = (dx / d) * sp; wz = (dz / d) * sp; }
   driveVelocity(p,wx,wz,dt,accel);
 }
 // between points everyone walks back to their serve spot; someone far away (out through the opening) jogs, so
@@ -739,7 +742,7 @@ function botThink(s, dt, now) {
   // a real first step: a bot needs a moment to get up to speed (a sprint takes ~0.3–0.5 s), so pace and angles beat it
   if (G.phase === 'point') { if (now - G.phaseAt > walkBackFrom(p)) walkBack(p, s, now, dt, BOT_ACCEL[G.diff]); else moveToward(p, p.x, p.z, 0, dt, BOT_ACCEL[G.diff]); }
   else if (G.phase !== 'serve') moveToward(p, target[0], target[1], d.speed, dt, BOT_ACCEL[G.diff]);
-  else { const f = Math.pow(0.8, dt * 60); p.vx *= f; p.vz *= f; }   // the same slow-down at 30, 60 or 120 fps
+  else driveVelocity(p,0,0,dt);   // the same slow-down at 30, 60 or 120 fps
   // hit
   if (G.phase === 'rally') {
     if (ballComing(t, now)) botPlanAhead(s, now);
@@ -805,11 +808,13 @@ function updateMe(dt, now) {
   let jx = joy.active ? joy.vx : kx, jy = joy.active ? joy.vy : ky;
   const mag = Math.hypot(jx, jy);
   const serving = G.phase === 'serve' && G.srv === mySlot;
-  if (serving) { const f = Math.pow(0.7, dt * 60); p.vx *= f; p.vz *= f; }
+  if (serving) driveVelocity(p,0,0,dt,22);
   else if (mag > 0.08) {
     const m = Math.min(1, mag);
-    const wx = (jx / mag) * m * rs * 5.6, wz = (jy / mag) * m * ts * 5.6;
-    driveVelocity(p,wx,wz,dt);
+    const wx = (jx / mag) * m * rs * movement.speed, wz = (jy / mag) * m * ts * movement.speed;
+    const plant = swipe && G.phase==='rally' && traj && p.plant?.shot===traj.shot
+      ? plantScale(p, wx, wz, p.plant, now) : 1;
+    driveVelocity(p,wx*plant,wz*plant,dt);
   } else if (G.phase === 'point' && now - G.phaseAt > walkBackFrom(p)) {
     walkBack(p, mySlot, now, dt);
   } else {
@@ -817,10 +822,10 @@ function updateMe(dt, now) {
     // the ball arrives within 0.6 s, the player takes that last small step; otherwise they stand still.
     const ic = G.phase === 'rally' && ballComing(t, now) && designated(t, now) === mySlot ? getIC(mySlot, now, 3, 0.02) : null;
     if (ic && ic.t - now < 0.6 && Math.hypot(ic.x - p.x, ic.z - p.z) < 0.3) moveToward(p, ic.x, ic.z, 1.6, dt);
-    else driveVelocity(p,0,0,dt,13);
+    else driveVelocity(p,0,0,dt,movement.friction);
   }
   const ox = p.x, oz = p.z;
-  p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, t, ox, oz);
+  p.x += p.stepX; p.z += p.stepZ; clampHalf(p, t, ox, oz);
 
   if (pendingServe && (!serving || pendingServe.rid !== G.rid)) pendingServe = null;
   if (pendingServe && now >= pendingServe.at) {
@@ -978,13 +983,18 @@ function timingInfo(now) {
   const p = players[mySlot], t = myTeam(), ts = teamSign(t), rs = rightSign(t), fwd = -ts;
   const i0 = idxAt(traj, now);
   let best = 1e9, bi = -1;
+  // Extrapolate only the last step. A long prediction assumes the player
+  // would keep sprinting straight through the ball after releasing input.
+  const stop = Math.min(.13, Math.hypot(p.vx,p.vz)/(2*movement.braking));
   for (let i = i0; i < Math.min(traj.n, i0 + 260); i += 2) {
     if (!hittableIdx(traj, i, t)) continue;
     const bx = traj.P[i * 3], by = traj.P[i * 3 + 1], bz = traj.P[i * 3 + 2];
     const iy = by > 1.75 ? clamp(by, 2, 2.6) : 1;
+    const horizon = Math.min(stop, Math.max(0,traj.t0+i*C.DT-now));
+    const x = p.x + p.vx*horizon, z = p.z + p.vz*horizon;
     const d = Math.min(
-      Math.hypot(bx - (p.x + rs * 0.45), (by - iy) * 0.6, bz - (p.z + fwd * 0.35)),
-      Math.hypot(bx - (p.x - rs * 0.45), (by - iy) * 0.6, bz - (p.z + fwd * 0.35)));
+      Math.hypot(bx - (x + rs * 0.45), (by - iy) * 0.6, bz - (z + fwd * 0.35)),
+      Math.hypot(bx - (x - rs * 0.45), (by - iy) * 0.6, bz - (z + fwd * 0.35)));
     if (d < best) { best = d; bi = i; }
   }
   if (bi < 0 || best > 1.2) return null;
@@ -999,7 +1009,7 @@ function updatePlayers(dt, now, poseDt) {
   for (let i = 0; i < players.length; i++) {
     if (i === mySlot) continue;
     const p = players[i], s = G.slots[i];
-    if (isHost && s.k === 'bot') { botThink(i, dt, now); const ox = p.x, oz = p.z; p.x += p.vx * dt; p.z += p.vz * dt; clampHalf(p, slotTeam(i), ox, oz); }
+    if (isHost && s.k === 'bot') { botThink(i, dt, now); const ox = p.x, oz = p.z; p.x += p.stepX; p.z += p.stepZ; clampHalf(p, slotTeam(i), ox, oz); }
     else {
       const ox = p.x, oz = p.z;
       // each remote player is drawn just far enough in the past that their next snapshot is already here
@@ -1024,6 +1034,10 @@ function updatePlayers(dt, now, poseDt) {
     }
   }
   const ball = ballPos(now);
+  // One prediction per match tick. HUD may be behind during hit-stop.
+  timingAt=now;
+  liveTiming=timingInfo(now);
+  if(liveTiming) liveTiming.glass=offGlass(myTeam(),now+liveTiming.dt);
   for (let i = 0; i < players.length; i++) {
     const p = players[i], t = slotTeam(i);
     p.speed = Math.hypot(p.vx, p.vz);
@@ -1037,12 +1051,13 @@ function updatePlayers(dt, now, poseDt) {
       else if (el >= 0 && el < 1.25) sw = { p: Math.min(1, ph), t: el, kind: k, side: p.swing.side, contact:p.swing.contact, velocity:p.swing.velocity, top:p.swing.top, h: p.swing.h, cp: p.swing.cp, over, reach: p.swing.reach }; else if (el >= 1.25) p.swing = null;
     }
     const rs = rightSign(t), ts = teamSign(t);
-    const split = p.splitT ? (now - p.splitT) / 0.38 : 2;
+    const split = p.splitT ? (now - p.splitT) / movement.splitDuration : 2;
     let mood = 0;
     if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil) mood = (t === moodTeam ? 0.8 : -0.65) * clamp((moodUntil - now) / 0.4, 0, 1) * clamp((now + 1.2 - moodUntil) / 0.18, 0, 1);
     const rk = racketOfSlot(i); if (p.mesh && p.mesh.rkId !== rk.id) scene.setRacket(p.mesh, rk);
-    const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
+    const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, vx:p.vx, vz:p.vz, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
     const prep=st.prep;
+    if(i===mySlot && !prep?.cp)p.plant=null;
     if(prep?.cp && prep.dt<.29){
       prep.contact=prepareBlade(p,t,prep.kind,prep.aim,prep.power,prep.cp,C.RS);
     }
@@ -1054,6 +1069,7 @@ function updatePlayers(dt, now, poseDt) {
       const path=u*u*(3-2*u),v=6*u*(1-u)/2.08;
       st.z+=ts*dz*path;st.x+=dx*path;
       st.mvx=dx*ts*v;st.mvz=dz*v;
+      st.vx=-st.mvx*rs;st.vz=-st.mvz*ts;
       st.speed=Math.hypot(st.mvx,st.mvz);
       if(u>0.22)st.prep=null;
     }
@@ -1083,7 +1099,7 @@ function prepFor(i, now) {
   if (!ballComing(t, now)) return null;
   let dt, bx, by;
   let cp = null;
-  if (i === mySlot) { const ti = lastTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; cp = [ti.bx, ti.by, ti.bz]; }
+  if (i === mySlot) { const ti = liveTiming; if (!ti) return null; dt = ti.dt; bx = ti.bx; by = ti.by; cp = [ti.bx, ti.by, ti.bz]; }
   else {
     if (designated(t, now) !== i) return null;
     const ic = getIC(i, now, speedOf(i), 0.05); if (!ic) return null;
@@ -1094,21 +1110,30 @@ function prepFor(i, now) {
   const side = Math.sign((bx - p.x) * rightSign(t)) || 1;
   const near = Math.abs(players[i].z) < 4.5, over = by > 1.75;
   // the stroke already decided (the player's swipe waiting for the ball, a bot's plan) shapes the take-back
+  if(i===mySlot){
+    const plant=p.plant??={};
+    plant.shot=traj.shot;
+    plant.at=now+dt;
+    plant.x=bx-rightSign(t)*side*.45;
+    plant.z=cp[2]+teamSign(t)*.35;
+  }
   const pk = plannedKind(i);
   const kind = pk && OVER_KINDS.has(pk) === over ? pk : over ? 'smash' : near ? 'volley' : 'drive';
   const intent=i===mySlot?(swipe?gesture(swipe):dragSwipe?gesture(dragSwipe):null):pk?botMem[i]?.plan?.c:null;
-  return { w, side, h: by, cp, over, kind, dt, aim:intent?.aim, power:intent?.power, reach: reachVec(i,bx,cp[2],over?.4:side) };
+  const glassTurn=turnAtGlass(traj.events,now-traj.t0,dt,p.x,p.z,t);
+  const pace=Math.hypot(...traj.shot.v);
+  return { w, side, h: by, cp, over, kind, dt, shotId:traj.shot.s, glassTurn, pace, aim:intent?.aim, power:intent?.power, reach: reachVec(i,bx,cp[2],over?.4:side) };
 }
 function plannedKind(i) {
   if (i === mySlot) {
     if (!swipe || G.phase !== 'rally') return null;
-    const k = swipeKind(gesture(swipe), lastTiming).kind;
+    const k = swipeKind(gesture(swipe), liveTiming).kind;
     return k === 'auto' ? null : k;
   }
   const pl = botMem[i] && botMem[i].plan;
   return pl && traj && pl.s === traj.shot.s ? pl.c.kind : null;
 }
-let lastTiming = null;
+let lastTiming = null, liveTiming = null, timingAt = -Infinity;
 let perfStreak = 0;
 // when the server's racket meets the ball (null while still waiting)
 function serveAt(i) {
@@ -1127,7 +1152,7 @@ function ballPos(now) {
     const s = G.srv; const p = players[s];
     if (!p) return [0, -5, 0];
     const t = slotTeam(s);
-    const cx = p.x + rightSign(t) * 0.32, cz = p.z - teamSign(t) * 0.35;   // where the racket meets it
+    const cx = p.x + rightSign(t) * C.SERVE_X, cz = p.z - teamSign(t) * 0.35;   // where the racket meets it
     const palm = p.mesh && scene.leftPalm(p.mesh, palmTmp);
     const at = serveAt(s);
     if (at !== null && at - now < SERVE_WINDUP) {
@@ -1207,8 +1232,8 @@ function renderBall(now) {
     const t = myTeam();
     scene.setServeBox(-(Math.sign(players[mySlot].x) || 1), -teamSign(t), t === 0 ? 0xff7a1a : 0x22d3ff);
   } else scene.setServeBox(null);
-  const ti = timingInfo(now);
-  if (ti) ti.glass = offGlass(myTeam(), now + ti.dt);
+  const ti = now===timingAt ? liveTiming : timingInfo(now);
+  if (ti && ti!==liveTiming) ti.glass = offGlass(myTeam(), now + ti.dt);
   lastTiming = ti;
   const aimSw = dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18 ? dragSwipe : swipe;
   if (aimSw && mySlot >= 0 && (G.phase==='rally'||G.phase==='serve')) {

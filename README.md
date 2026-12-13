@@ -1,4 +1,4 @@
-# Padel Fuego 6.0.0 · Pro Tour
+# Padel Fuego 6.1.0 · Pro Tour
 
 Для Windows-архива см. [START-RU.txt](START-RU.txt). [Устройство движка и тесты](ENGINE.md).
 
@@ -10,6 +10,7 @@
 
 - `server.js` — Node.js: отдаёт игру из `public/` и держит WebSocket-комнаты (`/ws`) для мультиплеера.
 - `public/` — игра на Fuego Engine. Ядро сцены и анимации расположено в `js/engine/core`, драйверы WebGPU и WebGL2 в `js/engine/native`.
+- Сохранили 14 героев из версии 6.0 и их прежние номера.
 - В версии 3.1 просмотр 3D использует дополнительные портреты TripoSR. Матчи используют облегчённые модели. Подробнее в ENGINE.md.
 - `render.yaml` — развёртывание на Render.com.
 

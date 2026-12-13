@@ -12,15 +12,17 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     ['Смэш','smash',2.12,1],['Резаный','slice',.78,-1],['С лёта','volley',1.25,1],
     ['Свеча','lob',.84,1],['Укороченный','drop',1,-1],['Бандеха','bandeja',1.96,1],
     ['Вибора','vibora',1.98,1],['Чикита','chiquita',.78,1],['Бахада','bajada',1.45,1],
-    ['Por 3','por3',2.12,1],['Двуручный бэкхенд','drive',1,-1,true]
-  ].map(([label,kind,h,side,twoHanded])=>{
+    ['Por 3','por3',2.12,1],['Низкая защита','slice',.65,1,false,.81,14],
+    ['Перехват','volley',1.18,-1,false,.70,22],['Двуручный бэкхенд','drive',1,-1,true]
+  ].map(([label,kind,h,side,twoHanded,width,pace=12])=>{
     const over=h>1.75;
-    const cp=[-side*(over?.2:kind==='serve'?.32:side<0?.58:.69),h,4.35];
-    const incoming=kind==='serve'?[0,.7,0]:[0,over?-3:-.2,-12];
+    const reach=width?[-side*(width-.45),0]:null;
+    const cp=[-side*(width??(over?.2:kind==='serve'?C.SERVE_X:side<0?.58:.69)),h,4.35];
+    const incoming=kind==='serve'?[0,.7,0]:[0,over?-3:-.2,-pace];
     const impact=collideBlade({player:{x:0,z:4},team:1,kind,aim:0,power:.6,
       from:cp.map((x,i)=>x-incoming[i]*C.DT),to:cp,predicted:cp,dt:C.DT,radius:C.RS});
     const result=makeShot({team:1,kind,p:cp,impact,aim:0,power:.6,rnd:()=>.5});
-    return {label,kind,h,side,twoHanded,over,cp:result.p,incoming,contact:result.contact,velocity:result.v,top:result.tp};
+    return {label,kind,h,side,twoHanded,reach,pace,over,cp:result.p,incoming,contact:result.contact,velocity:result.v,top:result.tp};
   });
   const ball=[0,0,0];
   function sample(t,dt,renderBall=true){
@@ -121,8 +123,8 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
         if(!frozen)sample((time%3.38)*.5-.63,dt*.5);
         return dt;
       }
-      scene.debugCam([x,y,4+distance],[x,y,4]);
-      if(hero)scene.posePlayer(model,{x:0,z:4,preview:true,previewTime:time,yaw:-0.12,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:[0,1.3,9]},dt);
+      scene.debugCam(hero?[x+.095*distance,1.32,4+.995*distance]:[x,y,4+distance],[x,y,4]);
+      if(hero)scene.posePlayer(model,{x:0,z:4,preview:true,previewTime:time,yaw:-0.05,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:[0,1.3,9]},dt);
       else model.paddle.rotation.set(0.08,time*0.82,-0.27,'ZXY');
       return dt;
     }};

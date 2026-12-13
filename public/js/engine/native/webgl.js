@@ -37,6 +37,7 @@ export function webGL(canvas) {
   gl.uniform1i(loc(depth,'shadowPass'),1);
   const post=program(glScene.screen,glScene.post);
   gl.uniform1i(loc(post,'sceneMap'),0);gl.uniform1i(loc(post,'glowMap'),1);
+  const portrait=loc(post,'portrait');
   const step=loc(post,'stepUV'),extract=loc(post,'extract'),bloomOn=loc(post,'bloomOn');
   function buffer(type,data) {
     const b=gl.createBuffer();
@@ -172,7 +173,7 @@ export function webGL(canvas) {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,t.colorFB);
       gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
     }
-    gl.useProgram(post);gl.uniform2f(step,1/w,1/h);bind(0,t.color);
+    gl.useProgram(post);gl.uniform1i(portrait,scene.userData.portrait?1:0);gl.uniform2f(step,1/w,1/h);bind(0,t.color);
     const high=quality==='high';
     if(high) {
       gl.bindFramebuffer(FB,t.glowFB);gl.viewport(0,0,t.bw,t.bh);

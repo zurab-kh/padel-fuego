@@ -3,8 +3,102 @@ import assert from 'node:assert/strict';
 import {Matrix4,Matrix3} from '../public/js/engine/core/index.js';
 import {product,normals,clippingPlanes,inView,identity} from '../public/js/engine/native/math.js';
 import {pinFoot,variantStyle} from '../public/js/engine/stride.js';
+import {windUp} from '../public/js/engine/impact.js';
+import {movement,arrivalSpeed,plantScale} from '../public/js/engine/stride.js';
+import {predictTarget,sampleStroke,turnBody,receiveStep} from '../public/js/engine/kinematics.js';
+import {strokes as strokeProfiles} from '../public/js/engine/strike.js';
+
+test('inertial court displacement, turns and braking agree across frame rates',()=>{
+  const results=[];
+  for(const hz of [30,60,120]){
+    const p={vx:0,vz:0,x:0,z:0};
+    for(const [x,z] of [[4,3],[-4,3],[0,0]]){
+      for(let f=0;f<hz;f++){
+        driveVelocity(p,x,z,1/hz);
+        assert.ok(Math.hypot(p.ax,p.az)<=movement.braking+1e-8);
+        p.x+=p.stepX;p.z+=p.stepZ;
+      }
+    }
+    assert.ok(Math.hypot(p.vx,p.vz)<.00001);
+    results.push(p);
+    driveVelocity(p,1,1,0);
+    assert.equal(p.stepX,0);assert.equal(p.stepZ,0);
+  }
+  for(const p of results)assert.ok(Math.hypot(p.x-results[0].x,p.z-results[0].z)<.00001);
+});
+
+test('a late plant checks overshoot without pulling the runner towards the ball',()=>{
+  const p={x:0,z:4}, target={at:1,x:.23,z:4};
+  assert.equal(plantScale(p,5,0,target,.98),1);
+  assert.ok(plantScale(p,-5,0,target,.98)<.8);
+  assert.equal(plantScale(p,-5,0,target,.2),1);
+  assert.equal(plantScale(p,-5,0,target,1.1),1);
+  assert.ok(arrivalSpeed(.05,5,12)<.5);
+  assert.equal(arrivalSpeed(8,5,12),5);
+});
+
+test('stroke phase and weights follow the contact clock even after a skipped frame',()=>{
+  for(const p of Object.values(strokeProfiles)){
+    const s={};
+    for(const [time,expected] of [[-p.load-.03,'backswing'],[-p.load*.5,'swing'],[0,'followThrough'],[p.finish,'recovery'],[p.returnAt,'ready']]){
+      sampleStroke(s,p,time,1);
+      assert.equal(s.phase,expected);
+      assert.ok(Math.abs(s.load+s.contact+s.through-s.weight)<1e-8);
+      if(time===0)assert.equal(s.contact,1);
+    }
+    sampleStroke(s,p,-p.load*.5,1);
+    assert.ok(Math.abs(s.load-.5)<1e-8);
+  }
+});
+
+test('arm IK filters moving predictions but never smears an impact or a new shot',()=>{
+  const s={predicted:new Float64Array(3)};
+  const action={cp:[0,1,4],dt:.24,shotId:2};
+  predictTarget(s,action,1/60,false);
+  action.cp=[.3,1,4];action.dt-=1/60;
+  const filtered=predictTarget(s,action,1/60,false);
+  assert.ok(filtered[0]>0 && filtered[0]<.2);
+  action.shotId++;
+  assert.equal(predictTarget(s,action,1/60,false)[0],.3);
+  action.contact={centre:[.49,1.1,4.1]};
+  assert.deepEqual([...predictTarget(s,action,1/60,true)],action.contact.centre);
+  assert.equal(predictTarget(s,null,1/60,false),null);
+});
+
+test('a held backswing does not amplify captured shoulder rotation at high refresh',()=>{
+  const results=[];
+  for(const hz of [30,60,120]){
+    const pm={swingRig:{initialized:true,turn:0,lean:0,side:1,predicted:new Float64Array(3)}};
+    const st={x:0,z:5,prep:{kind:'drive',dt:.25,w:.85,side:1,h:1,cp:[.6,1,4.7]}};
+    const start=windUp(pm,st,1/hz).twist;
+    for(let i=0;i<hz;i++)windUp(pm,st,1/hz);
+    results.push(pm.swingRig.twist);
+    assert.ok(Math.abs(start-pm.swingRig.twist)<1e-6);
+  }
+  assert.ok(Math.max(...results)-Math.min(...results)<1e-6);
+});
+
+test('turns cross the angle seam by the short arc and split-step lands before recovery',()=>{
+  const pm={yaw:Math.PI-.04};
+  for(let f=0;f<60;f++)turnBody(pm,-Math.PI+.04,15,1/60);
+  assert.ok(Math.abs(pm.yaw-Math.PI-.04)<1e-5);
+  receiveStep(pm,.4,0,0,.01,true);
+  assert.ok(pm.splitRise>.03 && pm.splitBend<1e-6);
+  receiveStep(pm,.75,0,0,.01,true);
+  assert.ok(pm.splitRise===0 && pm.splitBend>.25);
+  receiveStep(pm,.4,0,1,.01,true);
+  assert.equal(pm.splitRise,0);
+});
+
 import {point,division,startingPositions} from '../public/js/engine/competition.js';
 import {Match} from '../lib/match.mjs';
+import {rosterSize} from '../public/js/engine/stride.js';
+
+test('matches retain the 6.0 roster and replace unavailable heroes',()=>{
+  assert.equal(rosterSize,14);
+  const g=new Match({slots:[[1,'a','A','','',15],[0,'','B','','',14],[1,'b','C','','',13],[0,'','D','','',0]],now:1});
+  assert.deepEqual(g.slots.map(s=>s[5]),[0,1,13,5]);
+});
 import {FuegoEngine,FrameClock} from '../public/js/engine/runtime.js';
 
 test('Fuego native packed transforms and normals match inverse transpose',()=>{
@@ -153,4 +247,38 @@ test('server match writes exactly one result per round and advances Mexicano',as
     assert.equal(t.R.length,2);
   }
   assert.equal(t.st,'done');assert.equal(saves,2);
+});
+
+import {glassTurn,followCapture} from '../public/js/engine/performance.js';
+test('back glass turn follows a nearby rebound and clears before contact',()=>{
+  const events=[{type:'glass',t:1,p:[1,.8,10],n:[0,0,-1]}];
+  assert.ok(glassTurn(events,.9,.35,0,8,0)<-1);
+  assert.equal(glassTurn(events,.9,.35,0,1,0),0);
+  assert.equal(glassTurn(events,1.12,.01,0,8,0),0);
+  assert.equal(glassTurn(events,.2,.26,0,8,0),0);
+  assert.equal(glassTurn([],1.1,.35,0,8,0),0);
+});
+test('captured curves shape preparation but leave contact timing unchanged',()=>{
+  for(const kind of ['drive','serve','smash','volley']){
+    for(const side of [-1,1]){
+      const pose=t=>{
+        const s={t,side,kind,weight:1,dip:0,twist:0,wide:0,low:0,through:0,short:kind==='volley',over:kind==='smash',action:{pace:25}};
+        followCapture(s,variantStyle(13));
+        return s;
+      };
+      const impact=pose(0);
+      assert.equal(impact.wristPath,0);
+      assert.equal(impact.dip,0);assert.equal(impact.twist,0);
+      assert.ok(Math.abs(pose(-.21).wristPath)>.001);
+      assert.equal(impact.block,kind==='volley'?1:0);
+    }
+  }
+});
+test('a trailing leg does not relock in the middle of the same stance',()=>{
+  const anchor={},p={x:0,z:0};
+  for(let f=0;f<18;f++){p.x=.01*f;pinFoot(anchor,p,1/60,true,0)}
+  assert.equal(anchor.locked,false);
+  pinFoot(anchor,p,1/60,true,.079);
+  pinFoot(anchor,p,1/60,true,.001);
+  assert.equal(anchor.locked,true);
 });

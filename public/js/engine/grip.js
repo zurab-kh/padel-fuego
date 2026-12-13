@@ -21,6 +21,11 @@ function handFrame(root,side) {
   const n = down.addScaledVector(f, -down.dot(f)).normalize();                                  // toward the palm
   const fw = new Fuego.Vector3(0, 0, 1).applyQuaternion(inv);
   const t = fw.addScaledVector(f, -fw.dot(f)).addScaledVector(n, -fw.dot(n)).normalize();      // toward the thumb
+  // The athletic bind distributes pronation along the right forearm.
+  // Use that same frame for the finger wrap and the rigid handle.
+  if(side==='Right' && mesh.geometry.attributes.part){
+    n.applyAxisAngle(f,1.72);t.applyAxisAngle(f,1.72);
+  }
   const kids = [hi]; sk.bones.forEach((bn, i) => { if (bn.parent === hand) kids.push(i); });
   return { hand, mesh, sk, hi, kids, boneInv, boneBind, f, n, t, len };
 }
@@ -49,10 +54,12 @@ function fitHand(root,side){
       for (let k = 0; k < 4; k++) if (kids.includes(ix[k])) wh += wx[k];
       if (wh < 0.05) continue;
       P.fromBufferAttribute(pos, i).applyMatrix4(toLocal);
-      recs.push({ m, i, wh, u: P.dot(H.f), v: P.dot(H.n), w: P.dot(H.t), toMesh, toLocal });
+      const id=g.attributes.digit?.getX(i);
+      recs.push({ m, i, wh, digit:id?id-1:null, u: P.dot(H.f), v: P.dot(H.n), w: P.dot(H.t), toMesh, toLocal });
     }
   }
   if(side==='Left'){bindDigits(H,recs,false);return;}
+  if(H.mesh.geometry.attributes.digit)return wrapGrip(root,H,recs);
   const L = H.len;
   const dbg = root.userData.fistDbg = { meshes: meshes.length, recs: recs.length, L, uMax: 0, uMin: 0 };
   if (recs.length) { dbg.uMax = Math.max(...recs.map((r) => r.u)); dbg.uMin = Math.min(...recs.map((r) => r.u)); dbg.vR = [Math.min(...recs.map((r) => r.v)), Math.max(...recs.map((r) => r.v))]; dbg.wR = [Math.min(...recs.map((r) => r.w)), Math.max(...recs.map((r) => r.w))]; }
@@ -89,7 +96,7 @@ function fitHand(root,side){
   const wc = (wMin + wMax) / 2;
   // A diagonal grip crosses the palm from the heel to the index knuckle.
   // Bend the fingers about that same line in the palm plane.
-  const skew=.18, sin=Math.sin(skew), cos=Math.cos(skew);
+  const skew=.36, sin=Math.sin(skew), cos=Math.cos(skew);
   const shaft=H.t.clone().multiplyScalar(cos).addScaledVector(H.f,sin);
   // Wrap the fingers around the handle axis, leaving the thumb free.
   const N = new Fuego.Vector3(), rot = new Fuego.Quaternion();
@@ -129,6 +136,71 @@ function fitHand(root,side){
   bindDigits(H,recs,true);
   root.userData.fist = { centre, f: H.f.clone(), n: H.n.clone(), t: shaft, R, half };
 }
+// The anatomical mesh carries finger IDs from the original bone weights.
+// Preserve each finger's cross section while wrapping its centre line
+// around the diagonal grip. Oppose the thumb across the index finger.
+function wrapGrip(root,H,recs){
+  const g=H.mesh.geometry, {position,normal}=g.attributes;
+  const scale=H.len/.184;
+  const shaft=H.t.clone().multiplyScalar(Math.cos(.36)).addScaledVector(H.f,Math.sin(.36));
+  const across=H.f.clone().multiplyScalar(Math.cos(.36)).addScaledVector(H.t,-Math.sin(.36));
+  const centre=H.f.clone().multiplyScalar(.080*scale).addScaledVector(H.n,.009);
+  const clamp=x=>Math.max(0,Math.min(1,x));
+  const q=new Fuego.Vector3(),p=q.clone(),n=q.clone(),a=q.clone(),b=q.clone(),c=q.clone();
+  const adjusted=new Uint8Array(position.count);
+  for(const r of recs){
+    const d=r.digit;
+    if(d==null)continue;
+    const u=r.u/scale;
+    let mix;
+    if(d===4){
+      const t=clamp((u-.039)/.068);
+      mix=clamp((u-.031)/.041);
+      const y=r.v-(.060*t-.012*t*t);
+      const z=r.w-(.033+.035*t);
+      q.copy(centre).addScaledVector(across,-.046+.041*t+y*.48)
+        .addScaledVector(H.n,.002+.039*t+y*.80)
+        .addScaledVector(shaft,.023+.026*Math.sin(t*2.7)+z);
+    }else{
+      const k=[.086,.092,.096,.098][d],tip=[.146,.179,.19,.18][d];
+      const t=clamp((u-k)/(tip-k));
+      const angle=.49+t*[2.95,3.54,3.82,3.38][d];
+      const y=r.v-([-.014,-.019,-.018,-.015][d]+.015*t);
+      const z=r.w-([-.032,-.013,.005,.030][d]+[-.016,-.016,-.004,.009][d]*t);
+      const radius=Math.min(.036,Math.max(.0145,.024-y));
+      mix=clamp((u-.067)/.038);
+      q.copy(centre).addScaledVector(across,radius*Math.sin(angle))
+        .addScaledVector(H.n,-radius*Math.cos(angle))
+        .addScaledVector(shaft,(d-1.5)*.0215+z*.87+.003*t);
+    }
+    p.fromBufferAttribute(position,r.i).lerp(q.applyMatrix4(r.toMesh),mix*mix*(3-2*mix));
+    position.setXYZ(r.i,p.x,p.y,p.z);
+    adjusted[r.i]=1;
+    normal.setXYZ(r.i,0,0,0);
+  }
+  const ids=g.index.array;
+  for(let i=0;i<ids.length;i+=3){
+    if(!(adjusted[ids[i]]||adjusted[ids[i+1]]||adjusted[ids[i+2]]))continue;
+    a.fromBufferAttribute(position,ids[i]);
+    b.fromBufferAttribute(position,ids[i+1]).sub(a);
+    c.fromBufferAttribute(position,ids[i+2]).sub(a);
+    n.crossVectors(b,c);
+    for(let j=i;j<i+3;j++)if(adjusted[ids[j]]){
+      p.fromBufferAttribute(normal,ids[j]).add(n);
+      normal.setXYZ(ids[j],p.x,p.y,p.z);
+    }
+  }
+  for(const r of recs)if(adjusted[r.i]){
+    n.fromBufferAttribute(normal,r.i).normalize();
+    normal.setXYZ(r.i,n.x,n.y,n.z);
+  }
+  position.needsUpdate=normal.needsUpdate=true;
+  g.computeBoundingSphere();
+  g.userData.fisted=true;
+  bindDigits(H,recs,true);
+  root.userData.fist={centre,f:H.f.clone(),n:H.n.clone(),t:shaft,R:.024,half:.010};
+}
+
 const FIST = { knuckle: 0.5, handle: 0.0135, maxCurl: 4.0 };
 
 
@@ -142,35 +214,31 @@ function gripFrame(srcRoot) {
   const rx=new Fuego.Vector3().crossVectors(ry,rz).normalize();
   if(rx.dot(F.f)>0){rx.negate();rz.negate();}
   const q=new Fuego.Quaternion().setFromRotationMatrix(new Fuego.Matrix4().makeBasis(rx,ry,rz)).normalize();
-  q.multiply(new Fuego.Quaternion().setFromAxisAngle(new Fuego.Vector3(0,1,0),-.42));
-  return {pos:F.centre.clone(),q};
+  q.multiply(new Fuego.Quaternion().setFromAxisAngle(new Fuego.Vector3(0,1,0),-.68));
+  // The last finger sits above the butt cap. Leave the security cord
+  // outside the fist and the thumb against the upper bevel.
+  return {pos:F.centre.clone().addScaledVector(ry,-.027),q};
 }
 
-// The scanned lanyard originally extends 14 cm sideways like a rigid
-// rod. Bend just the cord back around the wrist in grip space. Cache
-// the corrected mesh once because every rig uses the same shaft frame.
+// Remove the rigid scanned loop. wristGear connects a flexible cord
+// to the actual forearm, independently of the paddle's orientation.
 const fitted=new WeakMap();
 function fitLoop(paddle,mesh){
   const source=mesh.geometry;
   if(fitted.has(source)){mesh.geometry=fitted.get(source);return;}
   const geometry=source.clone(),a=geometry.attributes.position;
-  const point=new Fuego.Vector3();
+  const point=new Fuego.Vector3(),keep=new Uint8Array(a.count);
   for(let i=0;i<a.count;i++){
     point.fromBufferAttribute(a,i);
     paddle.worldToLocal(mesh.localToWorld(point));
-    if(point.y>-.028)continue;
-    const r=Math.hypot(point.x,point.z);
-    if(r<=.022)continue;
-    const u=Math.min(1,(r-.022)/.118);
-    const x=point.x,z=point.z;
-    // Rotate the loop toward the wrist while preserving the butt cap.
-    point.x+=(.72*x+.38*z-x)*u;
-    point.y+=.045*u*u;
-    point.z+=(-.59*x+.68*z-z)*u;
-    mesh.worldToLocal(paddle.localToWorld(point));
-    a.setXYZ(i,point.x,point.y,point.z);
+    keep[i]=point.y>-.028 || (point.y>=-.043 && Math.hypot(point.x,point.z)<.022);
   }
-  geometry.computeBoundingSphere();
+  const ids=geometry.index.array,faces=[];
+  for(let i=0;i<ids.length;i+=3){
+    const a=ids[i],b=ids[i+1],c=ids[i+2];
+    if(keep[a] && keep[b] && keep[c])faces.push(a,b,c);
+  }
+  geometry.setIndex(faces);
   fitted.set(source,geometry);
   mesh.geometry=geometry;
 }

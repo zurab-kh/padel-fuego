@@ -113,7 +113,7 @@ test('contact distance for 14 players on both ends of the court', async () => {
         s = team ? -1 : 1,
         over = kind === 'smash',
         pm = scene.makePlayer(team, '', false, id);
-      const cp = [s * side * (over ? 0.2 : kind === 'serve' ? 0.32 : 0.45), h, s * 4.65];
+      const cp = [s * side * (over ? 0.2 : kind === 'serve' ? C.SERVE_X : 0.45), h, s * 4.65];
       const plan = { kind, h, side, over, cp, w: 1 };
       const running = kind === 'volley';
       for (let f = -24; f <= 0; f++) {
@@ -158,7 +158,7 @@ test('continuous grip through preparation, impact and follow-through',async()=>{
       const dt=1/hz;
       for(let id=0;id<14;id++){
         const pm=scene.makePlayer(id%2,'',false,id),s=id%2?-1:1,over=kind==='smash';
-        const cp=[s*side*(over?.2:kind==='serve'?.32:.45),h,s*4.65];
+        const cp=[s*side*(over?.2:kind==='serve'?C.SERVE_X:.45),h,s*4.65];
         const plan={kind,h,side,over,cp,w:1};
         const grip=pm.paddle.quaternion.clone(),anchor=pm.paddle.position.clone();
         let last=null,pos=null;
@@ -174,7 +174,7 @@ test('continuous grip through preparation, impact and follow-through',async()=>{
             assert.ok(a<=19*dt*180/Math.PI+.001,kind+' '+id+' rotation '+a);
             assert.ok(p.distanceTo(pos)<25*dt,kind+' '+id+' jumped at '+f);
           }
-          if(f===0&&kind!=='idle')assert.ok(p.distanceTo(new Vector3(...cp))<.001);
+          if(f===0&&kind!=='idle')assert.ok(p.distanceTo(new Vector3(...cp))<.001,kind+' #'+id+' at '+hz+' Hz, error '+p.distanceTo(new Vector3(...cp)));
           last=q;pos=p;
         }
         scene.removePlayer(pm);
@@ -203,7 +203,54 @@ test('indirect light has three distinct unclipped planes per venue and determini
   assert.ok(planes[1][center+2]>planes[1][center]*3);
 });
 
-test('Lisbon apron swaps maps atomically even when the player leaves during loading',()=>{
+import {clubhouse} from '../public/js/engine/clubhouse.js';
+import {venueSun} from '../public/js/engine/sun.js';
+import {sunMatrix} from '../public/js/engine/native/math.js';
+
+test('club signs never occlude either baseline camera, including on low quality',()=>{
+  setup();
+  for(let city=0;city<3;city++){
+    const club=clubhouse(city);
+    const north=club.root.getObjectByProperty('name','North sign');
+    const south=club.root.getObjectByProperty('name','South sign');
+    assert.equal(north.children.length,2);
+    assert.equal(south.children.length,2);
+    for(const level of ['high','low','mid']){
+      club.quality(level);
+      for(const z of [17.5,16.5,14,-16.5,-17.5,0]){
+        club.view(z);
+        assert.equal(north.visible,z>-12);
+        assert.equal(south.visible,z<12);
+      }
+    }
+  }
+});
+
+test('each venue aligns its shadow map to its own light and reuses the loaded gallery',()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  const gpu=resources({mesh:()=>({}),image:()=>({}),writeMesh:noop,freeImage:noop,freeMesh:noop,
+    upload(view){
+      const matrix=new Float32Array(16);
+      sunMatrix(matrix,0,...venueSun[view[44]]);
+      assert.deepEqual([...view.slice(16,32)],[...matrix]);
+    }});
+  const collect=createDrawList(gpu),gallery=new Map();
+  try{
+    for(const city of [0,1,2,3,2,0,1,3]){
+      scene.setVenue(city);
+      const packets=collect(scene.scene,scene.camera,'high',0);
+      const club=packets.filter(p=>p.mat.userData.fuego===13);
+      assert.equal(club.length,city===3?0:1);
+      if(city===3)continue;
+      if(gallery.has(city))assert.equal(club[0].geometry,gallery.get(city));
+      gallery.set(city,club[0].geometry);
+    }
+    assert.equal(new Set(gallery.values()).size,3);
+  }finally{scene.dispose();gpu.dispose();}
+});
+
+test('all courts share one stone pair and swap atomically across venue changes',()=>{
   setup();
   const waiting=[],meshes=[],ImageClass=globalThis.Image;
   globalThis.Image=class {constructor(){waiting.push(this);}};
@@ -212,14 +259,16 @@ test('Lisbon apron swaps maps atomically even when the player leaves during load
     const material=meshes.find(m=>m.position.y<0).material;
     const fallback=material.map;
     turf.venue(0);
-    assert.equal(waiting.length,0);
+    assert.equal(waiting.length,2);
     turf.venue(3);
     assert.equal(waiting.length,2);
     waiting[0].onload();
     assert.equal(material.map,fallback);
     turf.venue(1);
     waiting[1].onload();
-    assert.equal(material.map,fallback);
+    assert.equal(material.map.image,waiting[0]);
+    turf.venue(2);
+    assert.equal(material.map.image,waiting[0]);
     turf.venue(3);
     assert.equal(waiting.length,2);
     assert.equal(material.userData.fuego,11);
@@ -279,7 +328,7 @@ test('all stroke profiles present the correct face, swing through contact and li
       const h=heights[kind],over=h>1.75;
       for(let id=0;id<14;id++){
         const team=id%2,s=team?-1:1,pm=scene.makePlayer(team,'',false,id);
-        const cp=[s*side*(over?.2:kind==='serve'?.32:.45),h,4.65*s];
+        const cp=[s*side*(over?.2:kind==='serve'?C.SERVE_X:.45),h,4.65*s];
         const plan={kind,h,cp,over,side};
         let previous=null,roll=0,rotation=0,before;
         const label=kind+' '+side+' #'+id;
@@ -446,6 +495,12 @@ test('waiting server holds the racket above the grip with the elbow tucked on bo
     const pos=node=>node.getWorldPosition(new Vector3());
     const shoulder=pos(pm.bones.RightArm),elbow=pos(pm.bones.RightForeArm);
     const wrist=pos(pm.bones.RightHand),grip=pos(pm.paddle);
+    // The index finger and thumb must point up the handle, even when
+    // camera and service side are reversed. Distances are in grip space.
+    const digit=d=>pm.paddle.worldToLocal(pos(pm.bones.RightHand.children.find(b=>b.userData.digit?.d===d)));
+    const heel=digit(0).y;
+    assert.ok(heel>-.028 && heel<.025,label+' little finger missed butt cap');
+    assert.ok(Math.min(digit(3).y,digit(4).y)>heel+.03,label+' reversed hand');
     const head=pm.paddle.localToWorld(new Vector3(0,.294,0));
     assert.ok(head.y>grip.y+.08,label+' dropped head');
     assert.ok((head.x-grip.x)*sign>.10 && (grip.z-head.z)*sign>.06,label+' folded racket');
@@ -466,7 +521,7 @@ test('service motion drops the head without a reverse flick and still reaches th
   await scene.loadAssets();
   for(const hz of [30,60,120])for(const team of [0,1]){
     const sign=team?-1:1,pm=scene.makePlayer(team,'',false,team?5:0);
-    const cp=[sign*.32,.85,sign*4.65],kind='serve';
+    const cp=[sign*C.SERVE_X,.85,sign*4.65],kind='serve';
     const contact=prepareBlade({x:0,z:5*sign},team,kind,0,.5,cp,C.RS);
     const grip=pm.paddle.quaternion.clone();
     let ready,prev;
@@ -707,7 +762,7 @@ test('serve leaves room for the elbow and keeps the wrist within its cone',async
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
   for(let id=0;id<14;id++){
-    const pm=scene.makePlayer(1,'',false,id),cp=[-.32,.85,4.35];
+    const pm=scene.makePlayer(1,'',false,id),cp=[-C.SERVE_X,.85,4.35];
     const contact=prepareBlade({x:0,z:4},1,'serve',0,.6,cp,C.RS);
     for(let f=-36;f<=0;f++){
       const prep={kind:'serve',cp,side:1,sk:1,contact,h:.85,w:Math.min(1,(f+36)/18),dt:-f/60};
@@ -719,7 +774,7 @@ test('serve leaves room for the elbow and keeps the wrist within its cone',async
     const elbow=pos('RightForeArm'),hand=pos('RightHand');
     assert.ok(elbow.distanceTo(centre)>.17);
     const axis=pm.swingRig.foreAxis.clone().applyQuaternion(pm.paddle.getWorldQuaternion(new Quaternion()));
-    assert.ok(hand.sub(elbow).angleTo(axis)<1.07,'serve wrist '+id);
+    assert.ok(hand.sub(elbow).angleTo(axis)<.85,'serve wrist '+id);
     scene.removePlayer(pm);
   }
   scene.dispose();
@@ -732,11 +787,85 @@ test('high quality local portrait can switch back without replacing a remote mes
   scene.setQuality('high');
   const local=scene.makePlayer(0,'',true,8),remote=scene.makePlayer(1,'',false,8);
   const original=remote.model.userData.portrait.geometry;
+  const gpu=resources({mesh:()=>({}),image:()=>({}),freeImage:noop,freeMesh:noop,upload:noop,writeMesh:noop});
+  const draw=createDrawList(gpu);
+  const count=()=>draw(scene.scene,scene.camera,'mid',0).find(item=>item.o===local.model.userData.portrait).geometry.count;
+  assert.equal(count(),original.index.count);
   for(let n=0;n<10 && local.loadingPortrait;n++)await new Promise(r=>setImmediate(r));
   assert.ok(local.highPortrait);
   assert.equal(local.model.userData.portrait.geometry,local.highPortrait);
   assert.equal(remote.model.userData.portrait.geometry,original);
+  assert.equal(count(),local.highPortrait.index.count);
   scene.setQuality('mid');
   assert.equal(local.model.userData.portrait.geometry,local.basePortrait);
-  scene.removePlayer(remote);scene.removePlayer(local);scene.dispose();
+  assert.equal(count(),original.index.count);
+  gpu.dispose();scene.removePlayer(remote);scene.removePlayer(local);scene.dispose();
+});
+
+test('the lanyard stays attached to the butt and cuff through the whole serve',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(let id=0;id<14;id++)for(const team of [0,1]){
+    const pm=scene.makePlayer(team,'',false,id),sign=team?-1:1;
+    const cp=[sign*C.SERVE_X,.85,-sign*4.35];
+    const contact=prepareBlade({x:0,z:-sign*4},team,'serve',0,.6,cp,C.RS);
+    const {rope,loop}=pm.wrist;
+    const ring=i=>{
+      const c=new Vector3();
+      for(let j=0;j<6;j++)c.add(new Vector3().fromBufferAttribute(rope.geometry.attributes.position,i*7+j));
+      return c.divideScalar(6);
+    };
+    for(let i=-35;i<=32;i++){
+      const shot={kind:'serve',cp,side:1,sk:1,contact,h:.85,w:Math.min(1,(i+35)/18),dt:-i/60,t:i/60,p:i/33};
+      scene.posePlayer(pm,{x:0,z:-sign*4,yaw:0,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:cp,
+        prep:i<0?shot:null,swing:i>=0?shot:null},1/60);
+      const butt=pm.g.worldToLocal(pm.paddle.localToWorld(new Vector3(0,-.041,0)));
+      const cuff=pm.g.worldToLocal(loop.getWorldPosition(new Vector3()));
+      assert.ok(ring(0).distanceTo(butt)<.0001);
+      assert.ok(Math.abs(ring(9).distanceTo(cuff)-.040)<.0001);
+      if(i===0){
+        const feet=pm.stance.legs.map(l=>l.foot.getWorldPosition(new Vector3()));
+        assert.ok(Math.abs(feet[0].z-feet[1].z)>.24);
+      }
+    }
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('removed or invalid hero IDs resolve to the original first player',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  const pablo=scene.makePlayer(0,'',false,0);
+  for(const id of [14,15,-1,999]){
+    const pm=scene.makePlayer(0,'',false,id);
+    assert.equal(pm.hero,0);
+    assert.equal(pm.style,pablo.style);
+    scene.removePlayer(pm);
+  }
+  scene.removePlayer(pablo);
+  scene.dispose();
+});
+
+test('portrait framing survives rotation and restores the current match lens and focus',()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  scene.resize();
+  const normal=scene.camera.fov;
+  scene.setPortrait(20);
+  assert.equal(scene.camera.fov,20);
+  assert.equal(scene.scene.userData.portrait,true);
+  window.innerWidth=430;
+  window.innerHeight=932;
+  scene.resize();
+  assert.equal(scene.camera.fov,20);
+  scene.setPortrait(0);
+  assert.equal(scene.scene.userData.portrait,false);
+  assert.notEqual(scene.camera.fov,normal);
+  const restored=scene.camera.fov;
+  scene.resize();
+  assert.equal(scene.camera.fov,restored);
+  scene.dispose();
 });

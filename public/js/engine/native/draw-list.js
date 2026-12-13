@@ -1,9 +1,24 @@
+import {Quaternion} from '../core/space.js';
 import { motionMasks } from '../dynamics.js';
+import {venueSun} from '../sun.js';
 import { identity,product,axisLength,normals,sunMatrix,clippingPlanes,inView } from './math.js';
 
 export const STRIDE = 20;
 export const MAX_DRAWS = 512, MAX_SKINS = 16, BONES = 64;
 const temp=new Float64Array(16);
+const transform={elements:new Float64Array(16)},rotation=new Quaternion();
+// The full-body Studio rigs have rigid binds. Pack a unit quaternion
+// and its translation dual in the first two columns of the same slot.
+export function encodeRigidPose(palette,k){
+  for(let i=0;i<16;i++)transform.elements[i]=palette[k+i];
+  const {x,y,z,w}=rotation.setFromRotationMatrix(transform).normalize();
+  const a=.5*palette[k+12],b=.5*palette[k+13],c=.5*palette[k+14];
+  palette[k]=x;palette[k+1]=y;palette[k+2]=z;palette[k+3]=w;
+  palette[k+4]=a*w+b*z-c*y;
+  palette[k+5]=b*w+c*x-a*z;
+  palette[k+6]=c*w+a*y-b*x;
+  palette[k+7]=-a*x-b*y-c*z;
+}
 // Material codes of imported scene assets.
 const additive=2, doubleSide=2, backSide=1;
 const channels = ['getX','getY','getZ','getW'];
@@ -54,7 +69,14 @@ export function packVertices(o, out) {
           if(type===5)thigh+=out[k+16+c];
           if(type===4 || type===5)proximal+=out[k+16+c];
         }
-        if(skin && a.shoe){out[k+10]=a.shoe.getX(i);out[k+11]=a.shoe.getY(i);}
+        if(skin && a.shoe){
+          const detail=a.shoe;
+          out[k+10]=detail.getX(i);out[k+11]=detail.getY(i);
+        }
+        if(skin && a.part){
+          out[k+10]=a.part.getX(i);
+          out[k+11]=a.occlusion?.getX(i)??1;
+        }
         if(skin) motionMasks((out[k+1]-box.min.y)/height,out[k+2]/height,torso,head,out,k+8);
         // Negative fabric weights mark shorts. Pin the waist and knees.
         if(skin && thigh>0){
@@ -63,6 +85,13 @@ export function packVertices(o, out) {
         }
         // Share the hair lane: only elbow/knee blends carry negative values.
         if(skin && distal*proximal>0)out[k+9]=-4*distal*proximal;
+        if(skin && a.lid && (out[k+10]===0 || out[k+10]===1 || out[k+10]===5)){
+          // Skin/lashes carry blink deltas and hair carries edge distance.
+          const travel=a.lid.getX(i);
+          const scalp=out[k+10]===0 && travel>.049;
+          out[k+8]=scalp?0:travel;
+          if(out[k+10]!==1)out[k+9]=scalp?travel-.05:0;
+        }
       }
     }
   }
@@ -102,7 +131,7 @@ export function createDrawList(api) {
   const view = new Float32Array(64), draws=new Float32Array(MAX_DRAWS*64);
   const bones=new Float32Array(MAX_SKINS*BONES*16);
   const frustum=new Float32Array(24);
-  let indoor=null;
+  let shadowVenue=-1;
   const items=[], cache=new WeakMap();
   let camera, palettes, athlete;
   const mirrors=[];
@@ -147,8 +176,8 @@ export function createDrawList(api) {
     if (items.length>=MAX_DRAWS) throw Error('Fuego draw capacity exceeded');
     const g=o.geometry, a=g.attributes, index=items.length;
     let packet=cache.get(o);
-    if (!packet) {
-      packet={o, geometry:api.geometry(o)};
+    if (!packet || packet.source!==g) {
+      packet={o,source:g,geometry:api.geometry(o)};
       cache.set(o, packet);
     }
     const version=(a.position.version || 0)+(a.color?.version || 0);
@@ -178,7 +207,9 @@ export function createDrawList(api) {
       sk.update();
       for (let i=0;i<sk.bones.length;i++) {
         product(temp,0,o.bindMatrixInverse.elements,sk.boneMatrices,i*16);
-        product(bones,(packet.skin*BONES+i)*16,temp,o.bindMatrix.elements);
+        const offset=(packet.skin*BONES+i)*16;
+        product(bones,offset,temp,o.bindMatrix.elements);
+        if(m.userData.fuego===12)encodeRigidPose(bones,offset);
       }
     }
     if(m.color)m.color.toArray(draws,k+32);else draws.fill(1,k+32,k+35);
@@ -187,10 +218,16 @@ export function createDrawList(api) {
     draws[k+39]=m.alphaTest || 0;
     draws[k+40]=tex?.repeat.x ?? 1; draws[k+41]=tex?.repeat.y ?? 1;
     draws[k+42]=tex?.offset.x ?? 0; draws[k+43]=tex?.offset.y ?? 0;
+    // Mode 12 uses fixed UVs and reserves the scroll pair for the eyes.
+    if(o.userData.gaze && m.userData.fuego===12){
+      const face=o.userData.gaze;
+      draws[k+40]=face[2];draws[k+41]=face[3];
+      draws[k+42]=face[0];draws[k+43]=face[1];
+    }
     draws[k+44]=o.isSkinnedMesh ? 1 : 0;
     draws[k+45]=m.userData.fuego ?? (m.isMeshStandardMaterial ? 1 : 0);
     draws[k+46]=m.alphaMap ? 2 : tex?.colorSpace==='srgb' ? 1 : 0;
-    draws[k+47]=m.emissiveMap ? 1 : 0;
+    draws[k+47]=m.userData.away ? -1 : m.emissiveMap ? 1 : 0;
     draws[k+48]=m.roughness ?? 1; draws[k+49]=m.metalness ?? 0;
     draws[k+50]=o.isSprite ? axisLength(mat,0) : o.isPoints ? m.size*0.42 : 0;
     draws[k+51]=o.isSprite ? axisLength(mat,4) : draws[k+50];
@@ -203,11 +240,10 @@ export function createDrawList(api) {
   }
   function collect(scene,cam,quality,time) {
     camera=cam;
-    const hall=scene.userData.venue===3;
-    if(indoor!==hall){
-      indoor=hall;
-      if(hall)sunMatrix(view,16,-16,8,-9.28);
-      else sunMatrix(view,16,-5.4,17,-4.8);
+    const city=scene.userData.venue||0;
+    if(shadowVenue!==city){
+      shadowVenue=city;
+      sunMatrix(view,16,...venueSun[city]);
     }
     scene.updateMatrixWorld(); camera.updateMatrixWorld();
     product(view,0,camera.projectionMatrix.elements,camera.matrixWorldInverse.elements);
@@ -221,6 +257,7 @@ export function createDrawList(api) {
     scene.traverseVisible(visit);
     view[44]=scene.userData.venue||0;
     view[45]=scene.userData.cheer||0;
+    view[46]=scene.userData.portrait?1:0;
     if(quality==='high')reflectPlayers();
     items.sort(order);
     api.upload(view,draws,items.length,bones,palettes);

@@ -6,12 +6,54 @@ const up=new Vector3(0,1,0);
 const clamp=v=>Math.max(0,Math.min(1,v));
 const smooth=v=>clamp(v)**2*(3-2*clamp(v));
 
+// Reshape the soft tissue in bind space. Radial corrections do not alter
+// segment lengths, joint locations or the centre of the gripping palm.
+function fitLimbs(mesh){
+  const {position,skinWeight,skinIndex}=mesh.geometry.attributes;
+  const {bones,boneInverses}=mesh.skeleton;
+  const segments=bones.map((b,i)=>{
+    const type=b.name.match(/(UpLeg|ForeArm|Leg|Hand)$/)?.[1];
+    const end=b.children.find(c=>c.isBone);
+    if(!type || !end)return null;
+    const origin=b.getWorldPosition(new Vector3());
+    const axis=end.getWorldPosition(new Vector3()).sub(origin);
+    const length=axis.length();
+    if(length<.035)return null;
+    const matrix=new Matrix4().multiplyMatrices(b.matrixWorld,boneInverses[i]).multiply(mesh.bindMatrix);
+    return {type,axis:axis.normalize(),length,origin,matrix,inverse:matrix.clone().invert()};
+  });
+  const point=new Vector3(),radial=new Vector3(),result=new Vector3(),source=new Vector3();
+  for(let i=0;i<position.count;i++){
+    source.fromBufferAttribute(position,i);result.copy(source);
+    for(let j=0;j<4;j++){
+      const index=i*4+j,s=segments[skinIndex.array[index]];
+      if(!s)continue;
+      const weight=skinWeight.array[index]/(skinWeight.normalized?255:1);
+      if(!weight)continue;
+      point.copy(source).applyMatrix4(s.matrix);
+      radial.subVectors(point,s.origin);
+      const along=radial.dot(s.axis),u=along/s.length;
+      radial.addScaledVector(s.axis,-along);
+      const ramp=smooth((u+.05)/.26)*(1-smooth((u-.75)/.27));
+      let delta=0;
+      if(s.type==='Leg')delta=.032*Math.sin(2*Math.PI*u)-.062*smooth((u-.27)/.45);
+      if(s.type==='UpLeg')delta=-.042*smooth((u-.22)/.43);
+      if(s.type==='ForeArm')delta=.026-.106*smooth((u-.23)/.55);
+      if(s.type==='Hand')delta=-.055*(1-smooth((u-.18)/.29));
+      point.addScaledVector(radial,delta*ramp).applyMatrix4(s.inverse).sub(source);
+      result.addScaledVector(point,weight);
+    }
+    position.setXYZ(i,result.x,result.y,result.z);
+  }
+}
+
 // Keep the artist's textured sneakers. Work once per source GLB in metres,
 // before cloning the rig. The packed position attribute is in mesh units.
 export function fitShoes(root){
   root.updateMatrixWorld(true);
   root.traverse(mesh=>{
     if(!mesh.isSkinnedMesh || mesh.geometry.userData.fitted)return;
+    fitLimbs(mesh);
     const geo=mesh.geometry,pos=geo.attributes.position;
     const {bones,boneInverses}=mesh.skeleton;
     const p=new Vector3(),delta=new Vector3();
@@ -42,8 +84,8 @@ export function fitShoes(root){
       }
       if(!(tip-heel>0.15 && outer-inner>0.05))continue;
       const leg=foot.position.length()+foot.parent.position.length();
-      const length=Math.min(0.274,leg*0.345);
-      const sx=Math.min(1,0.105/(outer-inner)),sz=Math.min(1,length/(tip-heel));
+      const length=Math.max(.232,Math.min(.267,leg*.338));
+      const sx=Math.min(1,0.101/(outer-inner)),sz=Math.min(1,length/(tip-heel));
       for(const {i,h,x,z} of vertices){
         const blend=smooth((ankle.y+0.02-h)/0.08);
         shoe[2*i]=(z-heel)/(tip-heel);
@@ -56,6 +98,7 @@ export function fitShoes(root){
     }
     geo.setAttribute('shoe',new Float32BufferAttribute(shoe,2));
     pos.needsUpdate=true;
+    geo.computeBoundingBox();
     geo.computeBoundingSphere();
     geo.userData.fitted=true;
   });
@@ -124,10 +167,15 @@ export function plantLegs(pm,st,dt,yaw,jump){
   const load=Math.max(-1,Math.min(1,-impulse/14))*(1-smooth(jump/.025));
   s.load=(s.load||0)+(load-(s.load||0))*(1-Math.exp(-dt*15));
   const pressure=pm.swingRig?.pressure||0;
-  const halfWidth=preview?0.192:0.235+Math.abs(s.load)*0.022;
-  const bend=preview?0.034:0.055;
-  const sway=preview?Math.sin(st.previewTime*1.6)*0.012:s.load*0.038;
-  const contact=jump<0.015 && sp>0.4 && sp<5.7 && Math.abs(st.mood||0)<0.05;
+  // A right-handed server stands side-on with the left foot ahead.
+  // Ease back into the split step as the racket recovers.
+  const serving=pm.swingRig?.kind==='serve' && !preview && sp<.25;
+  const target=serving?1-smooth(Math.max(0,pm.swingRig.t-.11)/.34):0;
+  s.stagger=(s.stagger||0)+(target-(s.stagger||0))*(1-Math.exp(-dt*13));
+  const halfWidth=preview?0.191:0.235+Math.abs(s.load)*0.022-.048*s.stagger;
+  const bend=preview?0.022:0.055;
+  const sway=preview?.025+Math.sin(st.previewTime*1.6)*0.012:s.load*0.038;
+  const contact=jump<0.015 && sp>0.24 && sp<7.5 && Math.abs(st.mood||0)<0.05;
   // A lunge starts over the support leg. Place the leading shoe, then
   // bring the trailing foot under the hips only on the widest reaches.
   const dx=pm.reachX||0,dz=pm.reachZ||0,distance=Math.hypot(dx,dz);
@@ -144,14 +192,15 @@ export function plantLegs(pm,st,dt,yaw,jump){
     const low=Math.min(goal.copy(l.heel).applyQuaternion(l.orientation).y,
       goal.copy(l.tip).applyQuaternion(l.orientation).y)+l.goal.y;
     lift=Math.max(lift,-low);
-    pinFoot(l.anchor,l.goal,dt,contact,low);
-    goal.set(l.sign*halfWidth,l.height+0.003,l.sign*0.044-0.024).applyQuaternion(heading);
+    goal.set(l.sign*halfWidth,l.height+0.003,l.sign*(.044+.104*s.stagger)-.024).applyQuaternion(heading);
     const lead=l.sign===s.lead;
     const phase=smooth((distance-(lead?.085:.34))/(lead?.19:.18));
     const step=phase*Math.max(0,distance-(lead?.035:.32))/Math.max(.001,distance);
     goal.x+=st.x+step*dx;goal.z+=st.z+step*dz;
     goal.y+=jump+air*(l.sign<0?.035:.065)+(lead?.052:.035)*4*phase*(1-phase);
     l.goal.lerp(goal,stand);
+    // Anchor the final blended target, not the clip before stance blending.
+    pinFoot(l.anchor,l.goal,dt,contact && !preview && distance<.085,low);
   }
   // Correct only ground penetration. Never lower a jumping or swinging foot.
   pm.lift=Math.max(Math.min(lift,0.07),(pm.lift||0)*Math.exp(-dt*22))*(1-stand);

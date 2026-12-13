@@ -1,3 +1,4 @@
+import {venueSun} from './sun.js';
 import { canvasTex } from './textures.js';
 
 // Diffuse patch transport in court metres. Fixed geometry only. Bake three
@@ -15,11 +16,22 @@ export function bakeCourt(city) {
   for(let x=-11;x<12;x+=2)for(let z=-15;z<16;z+=2) {
     const grass=Math.abs(x)<=5 && Math.abs(z)<10;
     const slit=(z-(x+13.2)*0.58)/4.4;
-    const beam=hall ? +(Math.abs(slit-Math.floor(slit)-0.5)<0.37 && x<7 && x>-10) : 0.8;
+    const light=venueSun[city];
+    const slope=light[1]/Math.abs(light[0]);
+    const exposed=(x+12)*slope>3.9;
+    const pool=(Math.abs(x)-2.65)**2+(Math.abs(z)-5.25)**2;
+    const exterior=city===1?.54+.46*Math.exp(-pool*.11):exposed?.84:.2;
+    const beam=hall ? +(Math.abs(slit-Math.floor(slit)-0.5)<0.37 && x<7 && x>-10) : exterior;
     patch(x,0,z,0,1,0,4,grass?[0.022,0.27,0.39]:hall?[0.38,0.29,0.21]:[0.075,0.082,0.14],beam);
   }
   for(const s of [-1,1]) {
-    const rho=hall?[0.49,0.38,0.28]:[0.12,0.14,0.23];
+    if(!hall){
+      const reflectance=[[.27,.17,.13],[.066,.093,.19],[.32,.26,.18]][city];
+      for(let i=-4;i<4;i++)patch(s*12,1.9,4*(i+.5),-s,0,0,15.2,reflectance,s>0?.68:.14);
+      for(let i=-3;i<3;i++)patch(4*(i+.5),1.9,s*16,0,0,-s,15.2,reflectance,.26);
+      continue;
+    }
+    const rho=[0.49,0.38,0.28];
     for(let i=-5;i<5;i++)patch(s*13.2,4,4.4*(i+0.5),-s,0,0,31,rho,s>0?0.68:0.14);
     for(let i=-3;i<3;i++)patch(4.4*(i+0.5),4,s*22,0,0,-s,31,rho,0.24);
   }

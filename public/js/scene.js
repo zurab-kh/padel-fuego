@@ -1,8 +1,9 @@
+import {wristGear} from './engine/wrist.js';
 import {createBodyController} from './engine/body.js';
 import {createSwing} from './engine/impact.js';
 import {mountPaddle,curlFist} from './engine/grip.js';
 import {fitShoes,createStance} from './engine/footwork.js';
-import { variantStyle } from './engine/stride.js';
+import { variantStyle, rosterHero } from './engine/stride.js';
 import { challengers, accessory, dress } from './engine/roster.js';
 import { makeMotion } from './engine/dynamics.js';
 import { openDisplay } from './engine/native/display.js';
@@ -79,48 +80,17 @@ export function createScene(canvas, opts = {}) {
     scene.userData.indirect=lighting[city]??=courtLight(city);
     turf.venue(city);
     backdrop.material.map=sky;
-    backdrop.material.color.setScalar(city===1?1.08:0.8);
+    // Keep the horizon just above the roof rather than at the camera's
+    // eye line. The four panoramas contain different amounts of water.
+    backdrop.position.y=[20.9,19.5,17.8,20.9][city];
+    backdrop.material.color.setScalar([.68,.92,.78,.8][city]);
     arena.venue(city);
-    for(const obj of [arenaG,flares,standWall,...adPanels])obj.visible=city!==3;
-    ribbon.visible=city===1;
     ground.material.color.setHex([0x301c27,0x070b1c,0x355868,0x33231b][city]);
   }
   function cheer(strength=1){scene.userData.cheer=strength;}
   // Dark arena floor + stands front wall
   const ground = new Fuego.Mesh(new Fuego.CircleGeometry(34, 64), new Fuego.MeshStandardMaterial({ color: 0x070b1c, roughness: 0.9 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.03; ground.receiveShadow = true; scene.add(ground);
-  const standWall = new Fuego.Mesh(new Fuego.CylinderGeometry(26, 26, 2.2, 64, 1, true), new Fuego.MeshStandardMaterial({ color: 0x0b1028, roughness: 0.7, side: Fuego.BackSide }));
-  standWall.position.y = 1.1; scene.add(standWall);
-  // LED ribbon around stands
-  const ribbonTex = canvasTex(2048, 64, (g, w, h) => {
-    const gr = g.createLinearGradient(0, 0, w, 0);
-    for (let i = 0; i <= 8; i++) gr.addColorStop(i / 8, ['#ff7634', '#ff5011', '#1d76bd', '#23d6ff'][i % 4]);
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    g.fillStyle = 'rgba(0,0,0,0.35)'; for (let x = 0; x < w; x += 6) g.fillRect(x, 0, 2, h);
-  }, { repeat: true });
-  ribbonTex.repeat.set(3, 1);
-  const ribbon = new Fuego.Mesh(new Fuego.CylinderGeometry(25.9, 25.9, 0.14, 96, 1, true), new Fuego.MeshBasicMaterial({ map: ribbonTex, color: new Fuego.Color(2.2, 2.2, 2.2), side: Fuego.BackSide, toneMapped: false }));
-  ribbon.position.y = 6.54; scene.add(ribbon);
-
-
-  // Roof truss with floodlights + light beams
-  const steel = new Fuego.MeshStandardMaterial({ color: 0x1c2236, roughness: 0.5, metalness: 0.7 });
-  const lampMat = new Fuego.MeshBasicMaterial({ color: new Fuego.Color(4, 4, 4), toneMapped: false });
-  const arenaG = new Fuego.Group(); scene.add(arenaG);
-  const flareXYZ = [];
-  for (const zs of [-1, 1]) {
-    const truss = new Fuego.Mesh(new Fuego.BoxGeometry(22, 0.35, 0.35), steel); truss.position.set(0, 13, zs * 7); arenaG.add(truss);
-    for (const x of [-7.5, -2.5, 2.5, 7.5]) {
-      const lamp = new Fuego.Mesh(new Fuego.BoxGeometry(1.1, 0.18, 0.7), lampMat); lamp.position.set(x, 12.75, zs * 7); arenaG.add(lamp);
-      flareXYZ.push(x, 12.6, zs * 7);
-    }
-  }
-  // the eight floodlight flares are one draw call (camera-facing points) instead of eight sprites
-  const flares = new Fuego.Points(new Fuego.BufferGeometry().setAttribute('position', new Fuego.Float32BufferAttribute(flareXYZ, 3)),
-    new Fuego.PointsMaterial({ map: glowTex, color: 0xdfeaff, size: 3.2, sizeAttenuation: true, transparent: true, blending: Fuego.AdditiveBlending, depthWrite: false, fog: false }));
-  flares.frustumCulled = false; scene.add(flares);
-
-  mergeStatic(arenaG);
 
   // ---------- Court ----------
   const court = new Fuego.Group(); scene.add(court);
@@ -248,26 +218,6 @@ export function createScene(canvas, opts = {}) {
       f.g.position.z = f.amp * Math.sin(f.t * 38) * (f.dir || 1);
     }
   }
-  // LED ad boards outside the court
-  const adTex = canvasTex(1536, 96, (g, w, h) => {
-    g.fillStyle = '#05070f'; g.fillRect(0, 0, w, h);
-    const words = ['PADEL FUEGO', '★', 'POR 3', '★', 'PUNTO DE ORO', '★'];
-    g.font = 'italic 900 58px Rubik, Arial Black, sans-serif'; g.textBaseline = 'middle';
-    let x = 20;
-    words.forEach((wd, i) => {
-      const gr = g.createLinearGradient(x, 0, x + 300, 0);
-      gr.addColorStop(0, i % 2 ? '#ffd23f' : '#ff2d8a'); gr.addColorStop(1, i % 2 ? '#ffd23f' : '#ff9a2a');
-      g.fillStyle = i === 4 ? '#22d3ff' : gr; g.fillText(wd, x, h / 2 + 3); x += g.measureText(wd).width + 34;
-    });
-  }, { repeat: true });
-  const boards = [],adPanels=[];
-  function adBoard(w, x, z, rotY) {
-    const t = adTex.clone(); t.needsUpdate = true; t.repeat.set(w / 13, 1);
-    const m = new Fuego.Mesh(new Fuego.PlaneGeometry(w, 0.9), new Fuego.MeshBasicMaterial({ map: t, toneMapped: false, color: 0x8996a9 }));
-    m.position.set(x, 0.45, z); m.rotation.y = rotY; scene.add(m); boards.push(t);adPanels.push(m);
-  }
-  adBoard(23, 0, -14.6, 0); adBoard(23, 0, 14.6, Math.PI); adBoard(29.2, -11.5, 0, Math.PI / 2); adBoard(29.2, 11.5, 0, -Math.PI / 2);
-
   setVenue(0);
   // Net — a living cloth: 4.5 cm mesh of real strings, simulated as a damped 2D wave field
   const NX = 111, NY = 12;                  // columns / rows of knots
@@ -496,6 +446,7 @@ export function createScene(canvas, opts = {}) {
   // bone textures). The model's geometry and materials are shared with the loaded hero, so they stay.
   function removePlayer(pm) {
     if (!pm) return;
+    pm.wrist?.rope.geometry.dispose();
     localPortraits.delete(pm);
     scene.remove(pm.g); if (pm.paddle && pm.paddle.parent === scene) scene.remove(pm.paddle); if (pm.swoosh) scene.remove(pm.swoosh.m);
     if (pm.mixer) { pm.mixer.stopAllAction(); if (pm.model) pm.mixer.uncacheRoot(pm.model); }
@@ -518,6 +469,7 @@ export function createScene(canvas, opts = {}) {
   }
   function makePlayer(team,name,isMe,variant=0,cap=false){
     if(!assets.ok)return makeSimplePlayer(team,name,isMe);
+    variant=rosterHero(variant);
     const pm=makeRealPlayer(team,name,isMe,variant,cap);
     if(isMe && pm.model.userData.portrait){
       pm.basePortrait=pm.model.userData.portrait.geometry;
@@ -529,7 +481,7 @@ export function createScene(canvas, opts = {}) {
   // ---------- Realistic rigged players (Meshy models, Mixamo skeleton) ----------
   const assets = { chars: [], clips: {}, paddle: null, ok: false, strokes: {}, loco: {}, cele: null, rest: null };
   // Heroes: hero 1 is the skeleton every mocap clip is baked on (tools/mocap/bake.js)
-  const HERO_FILES = ['player1', 'player2', 'player3', 'player4', 'player5', 'player6', 'player7', 'player8'];
+  const BASE_FILES = ['player1', 'player2', 'player3', 'player4', 'player5', 'player6', 'player7', 'player8'];
   const bakedClip = (j) => { const c = Fuego.AnimationClip.parse(j); clipSrc.set(c, assets.rest && assets.rest[0]); return c; };
   // The clips were cut at the wrist's peak speed. On the forehand that peak comes ~0.1 s after the racket meets
   // the ball (the hand is already across the body there), so the contact frame is moved back to where the hand is
@@ -537,8 +489,8 @@ export function createScene(canvas, opts = {}) {
   const CONTACT_SHIFT = { fh: -0.1 };
   function loadAssets(onProgress) {
     const loader = new FuegoGLB();
-    const files = [...HERO_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint', 'cap', 'head0','head1','head2','head3','head4','head5'];
-    const NH = HERO_FILES.length;
+    const files = [...BASE_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint', 'cap', ...challengers.map((_,i)=>'head'+i)];
+    const NH = BASE_FILES.length;
     const prog = new Array(files.length).fill(0);
     const tick = () => onProgress && onProgress(prog.reduce((a, b) => a + b, 0) / files.length);
     // Models ship as binary glTF with quantized, meshopt-compressed geometry and embedded WebP textures
@@ -700,7 +652,7 @@ export function createScene(canvas, opts = {}) {
 
   const portraitCache=new Map();
   function enhancePortrait(pm,id){
-    const part=pm.model.userData.portrait,idx=id-assets.chars.length;
+    const part=pm.model.userData.portrait,idx=id-BASE_FILES.length;
     if(!part || quality==='low')return;
     if(!portraitCache.has(idx)){
       const job=new Promise((yes,no)=>new FuegoGLB().load('assets/models/studio/head'+idx+'.glb',yes,undefined,no))
@@ -726,7 +678,8 @@ export function createScene(canvas, opts = {}) {
   }
 
   function makeRealPlayer(team, name, isMe, variant,cap=false) {
-    const edition=variant-assets.chars.length;
+    const style=variantStyle(variant);
+    const edition=variant-BASE_FILES.length;
     const hero=challengers[edition];
     if(hero)variant=hero.rig;
     const src = assets.chars[variant % assets.chars.length];
@@ -764,10 +717,13 @@ export function createScene(canvas, opts = {}) {
     }
     dress(model,bones.Head,hero,assets.faces[edition],cap?assets.cap:null);
     const stance=createStance(bones);
-    const style=variantStyle(edition+assets.chars.length);
     const motion=makeMotion();
-    model.traverse(o=>{ if(o.isSkinnedMesh) o.userData.motion=motion.offset; });
-    return { swingRig:createSwing(paddle,bones.RightHand), stance, motion, style, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
+    model.traverse(o=>{
+      if(o.isSkinnedMesh){
+        o.userData.motion=motion.offset;
+      }
+    });
+    return { wrist:wristGear(g,bones,paddle), swingRig:createSwing(paddle,bones.RightHand), stance, motion, style, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
   }
 
   const posePlayer=createBodyController(assets,rtClip,updateSwoosh);
@@ -1042,7 +998,7 @@ export function createScene(canvas, opts = {}) {
     // wide phone landscape: a narrower vertical angle and a lower aim fill the width with the court instead of sky
     const wide = clamp01((camera.aspect - 1.5) / 0.7);
     baseFov = camera.aspect < 1 ? 62 : 48 - wide * CAMW.fov;
-    camera.fov = baseFov + speedFov;
+    camera.fov = scene.userData.portraitFov || baseFov + speedFov;
     camera.updateProjectionMatrix();
   }
   function camTargets(out, look) {
@@ -1087,6 +1043,12 @@ export function createScene(canvas, opts = {}) {
   // cinematic camera: match intro fly-over
   let introT = -1, introDur = 0, dbgCam = null;
   const camPair=[new Fuego.Vector3(),new Fuego.Vector3()];
+  function setPortrait(fov){
+    scene.userData.portrait=fov>0;
+    scene.userData.portraitFov=fov;
+    camera.fov=fov || baseFov+speedFov;
+    camera.updateProjectionMatrix();
+  }
   function debugCam(pos, look) {
     dbgCam=pos?camPair:null;
     if(pos){camPair[0].fromArray(pos);camPair[1].fromArray(look);}
@@ -1125,7 +1087,6 @@ export function createScene(canvas, opts = {}) {
     return false;
   }
 
-  let adOff = 0;
   const lookS = new Fuego.Vector3();
   function render(dt, realDt = dt) {
     if (!dbgCam && budget.measure(realDt)) {resize();updatePortraits();}   // the real frame time independent of hit-stop
@@ -1139,7 +1100,6 @@ export function createScene(canvas, opts = {}) {
       if (r.t >= 1) { r.m.visible = false; continue; }
       const sc = (1 + r.t * 5) * r.size; r.m.scale.set(sc, sc, sc); r.m.material.opacity = (1 - r.t) * 0.4;
     }
-    adOff += dt * 0.04; boards.forEach((t) => (t.offset.x = adOff)); ribbonTex.offset.x -= dt * 0.02;
     const cine = dbgCam ? (tmpV.copy(dbgCam[0]), camLook.copy(dbgCam[1]), true) : cinematic(dt, tmpV, camLook);
     if (!cine) camTargets(tmpV, camLook);
     if (!camReady || cine) { camPos.copy(tmpV); lookS.copy(camLook); camReady = true; }
@@ -1150,13 +1110,15 @@ export function createScene(canvas, opts = {}) {
     if (shakeAmp > 0.002 && dt > 0) camera.position.add(_shk.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
     const targetFov = cine || reducedMotion.matches ? 0 : 1.65 * clamp01((ballSpeed - 12) / 18);
     speedFov = lerp(speedFov, targetFov, damp(targetFov > speedFov ? 8 : 4, dt));
-    if (Math.abs(camera.fov - baseFov - speedFov) > 0.005) {
-      camera.fov = baseFov + speedFov;
+    const displayFov=scene.userData.portraitFov || baseFov+speedFov;
+    if (Math.abs(camera.fov - displayFov) > 0.005) {
+      camera.fov = displayFov;
       camera.updateProjectionMatrix();
     }
     camera.lookAt(camLook);
     scene.userData.cheer=Math.max(0,(scene.userData.cheer||0)-dt*0.83);
     visualTime += dt;
+    arena.view(camera.position.z);
     display.render(scene,camera,visualTime);
   }
 
@@ -1221,7 +1183,7 @@ export function createScene(canvas, opts = {}) {
     });
     resources.forEach(asset => asset.dispose());
   }
-  return { dispose, enhancePortrait, setVenue, cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setFollow, shake, zoomPunch, render, setQuality };
+  return { dispose, enhancePortrait, setVenue, cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setPortrait, setFollow, shake, zoomPunch, render, setQuality };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
