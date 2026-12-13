@@ -2,8 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { C, computeTraj, makeShot } from '../public/js/physics.js';
 import { assistAim, fenceContact, glassE } from '../public/js/engine/contact.js';
-import { insertSnapshot, sampleRemote, ballCorrection } from '../public/js/engine/snapshots.js';
+import { insertSnapshot, sampleRemote, ballCorrection, advanceBallDelay } from '../public/js/engine/snapshots.js';
 import { makeMotion, advanceMotion, motionMasks } from '../public/js/engine/dynamics.js';
+
+test('online ball presentation cannot stall or jump when the receiver changes',()=>{
+  for(const fps of [30,60,120]){
+    let debt=0;
+    for(const target of [.45,0]){
+      for(let i=0;i<fps*2;i++){
+        const next=advanceBallDelay(debt,target,1/fps);
+        assert.ok(Math.abs(next-debt)*fps<=.180001);
+        assert.ok(next>=0 && next<=.18);
+        debt=next;
+      }
+      assert.ok(Math.abs(debt-Math.min(.18,target))<.001);
+    }
+  }
+});
 
 test('late snapshots fill gaps and duplicates cannot replace trusted positions',()=>{
   const b=[];

@@ -6,6 +6,63 @@ import {clampHalf,courtReach} from '../public/js/engine/bounds.js';
 import {shotRandom} from '../public/js/engine/competition.js';
 import {chooseServe,chooseShot} from '../public/js/tactics.js';
 
+test('mixed doubles reserve playable balls, split the middle and cover short balls on either end',()=>{
+  for(const team of [0,1])for(const lane of [1,-1]){
+    const sign=1-team*2,human=team*2+(lane===sign?0:1),bot=human^1;
+    for(const target of ['player','middle','partner','cover','late']){
+      const g=new Match({now:10,diff:2,seed:3,
+        slots:Array.from({length:4},(_,i)=>i===bot?[0,'']:[1,'p'+i])});
+      const short=target==='cover';
+      const place=(i,x,z)=>Object.assign(g.players[i],{x,tx:x,z,tz:z});
+      place(human,lane*2.15,sign*(short?9.25:5.7));
+      place(bot,lane*(short?-.35:-2.15),sign*(short?1.8:5.7));
+      const side=target==='player'?1:target==='middle'?0:short?.52:-1;
+      g.shot={...makeShot({kind:short?'drop':'drive',team:1-team,p:[0,1.1,-sign*(short?2.5:6.5)],
+        aim:-sign*lane*side*.55,power:.65,q:'perfect',rnd:shotRandom(315)}),s:1,t0:12,by:(1-team)*2};
+      g.traj=computeTraj(g.shot);
+      assert.equal(g.traj.outcome.winner,1-team);
+      g.phase='rally';g.rally=2;g.seq=1;g.planBots(12);
+      const shouldChase=short||target==='partner'||target==='late';
+      assert.equal(g.plan?.slot,shouldChase?bot:undefined,target);
+      if(target==='late')place(human,g.plan.x,g.plan.z);
+      for(let j=0;j<320&&g.phase==='rally'&&g.seq===1;j++){
+        const t=12+j/50;
+        g.tick(t);
+        if(target==='player'){
+          assert.equal(g.seq,1);
+          assert.ok(g.players[bot].tx*lane<0);
+          g.input(human,{rid:g.rid,ts:t,hit:{s:2,t0:t,kind:'drive',power:.6,aim:0}},t);
+        }
+      }
+      const expected=target==='player'?human:short||target==='partner'?bot:null;
+      assert.equal(g.seq,expected===null?1:2,target);
+      if(expected!==null)assert.equal(g.shot.by,expected);
+    }
+  }
+});
+
+test('clean passes and tape grazes preserve free flight, mesh impacts still stop the ball',()=>{
+  for(const team of [0,1]){
+    const sign=1-team*2;
+    const flight=(vy,z=4)=>computeTraj({p:[.1,1.3,sign*z],v:[0,vy,-14*sign],team,t0:0,kind:'serve',sv:1,bx:1});
+    for(const vy of [.175,.075]){
+      const tr=flight(vy),free=flight(vy,7);
+      assert.equal(tr.events[0].type,vy===.175?'floor':'tape');
+      assert.equal(tr.outcome.reason==='let',vy===.075);
+      // The reference shot is translated 3 m and has not reached the net yet.
+      for(let i=60;i<=100;i++)for(let axis=0;axis<3;axis++){
+        const k=i*3+axis;
+        assert.ok(Math.abs(free.P[k]-tr.P[k]-(axis===2?sign*3:0))<1e-5);
+        assert.equal(tr.W[k],free.W[k]);
+      }
+    }
+    const blocked=flight(-1);
+    assert.equal(blocked.events[0].type,'net');
+    assert.equal(blocked.outcome.reason,'net');
+    assert.ok(blocked.P[3*90+2]*sign>0);
+  }
+});
+
 test('Pro doubles cover fast attacks and low slices from both sides without skipping contact',()=>{
   const counts=[];
   for(const diff of [0,1,2]){

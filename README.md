@@ -1,4 +1,4 @@
-# Padel Fuego 6.1.9 · Pro Tour
+# Padel Fuego 6.1.10 · Pro Tour
 
 Для Windows-архива см. [START-RU.txt](START-RU.txt). [Устройство движка и тесты](ENGINE.md).
 

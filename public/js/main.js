@@ -1,4 +1,5 @@
 import { beginService, steerService, servicePower } from './engine/service.js';
+import {partnerLane,partnerShouldChase,yieldAtContact} from './engine/doubles.js';
 import {clampHalf,isInside,DOOR_Z,FENCE_IN,FENCE_OUT,courtReach} from './engine/bounds.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
@@ -7,7 +8,7 @@ import {startingPositions,point,division,shotRandom} from './engine/competition.
 import { mountTour,stops,validCity,tourOpponent } from './engine/tour.js';
 import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
-import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
+import { insertSnapshot, sampleRemote, ballCorrection, advanceBallDelay } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, serviceTarget, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import {driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,coverLane} from './engine/stride.js';
@@ -374,8 +375,9 @@ function setTraj(shot, fx) {
     if (ballDebt > late) ballDebt = late;   // never draw a shot before it was hit
     // a serve (or any shot out of a dead ball) that reaches us late: start drawing it at the racket, then catch up,
     // instead of the ball popping out a few metres down the court
-    if (online && idle && late > 0.02) ballDebt = Math.min(0.3, late);
+    if (online && idle && late > 0.02) ballDebt = Math.min(0.14, late);
   }
+  if (!prev) ballCorr=null;
   if (prev) {
     const np = posAt(traj, now - ballDebt, [0, 0, 0]), d = [prev[0] - np[0], prev[1] - np[1], prev[2] - np[2]], m = Math.hypot(d[0], d[1], d[2]);
     if (m > 0.03 && m < 8) { ballCorr = d; ballCorrAt = performance.now(); ballCorrTau = clamp(60 + m * 35, 90, 180); }
@@ -507,6 +509,7 @@ function playersAway() {
 function onNewRally() {
   clearInput();
   undoHit=null;
+  ballDebt=0;ballCorr=null;partnerCall=null;
   cmin.s=-1;
   for(const p of players){
     // Interpolation samples and correction offsets belong to one rally.
@@ -551,7 +554,9 @@ function basePos(s) {
   }
   const bx = live ? clamp(ballPos(hostNow())[0], -4.5, 4.5) : 0;
   if(duo && live && G.slots[s].k==='bot'){
-    const [x,z]=coverLane(laneOf(s)*rs,bx,depth,players[s].mesh?.style||variantStyle(s));
+    const mixed=G.slots[s^1].k==='human';
+    const lane=mixed?partnerLane(s,t,players[s^1]):laneOf(s)*rs;
+    const [x,z]=coverLane(lane,mixed?clamp(bx,-2,2):bx,depth,players[s].mesh?.style||variantStyle(s));
     return [x,ts*z];
   }
   const x = duo ? laneOf(s) * rs * 2.2 + bx * 0.32 : bx * 0.45;
@@ -571,10 +576,25 @@ function getIC(s, now, speed, react) {
   return v;
 }
 
+// Commit to one assignment per incoming shot. Re-picking every frame
+// rewards the faster bot for moving toward a ball already left to us.
+let partnerCall=null;
 function designated(t, now) {
   const ss = teamSlots(t);
   if (ss.length === 1) return ss[0];
   if (traj && traj.shot.sv && G.phase === 'rally' && slotTeam(G.srv) !== t) return serveReceiver();
+  if(traj && G.phase==='rally' && traj.shot.team!==t && G.slots[ss[0]].k!==G.slots[ss[1]].k){
+    const bot=ss.find(s=>G.slots[s].k==='bot');
+    if(bot!=null){
+      const human=bot^1;
+      if(partnerCall?.traj!==traj || partnerCall.bot!==bot){
+        const ic=getIC(bot,now,speedOf(bot),DIFF[G.diff].react);
+        const chase=partnerShouldChase(traj,t,bot,players[bot],players[human],ic,now);
+        partnerCall={traj,bot,slot:chase?bot:human};
+      }
+      return partnerCall.slot;
+    }
+  }
   let best = ss[0], bm = 1e9;
   for (const s of ss) {
     const ic = getIC(s, now, speedOf(s), 0.05);
@@ -712,9 +732,16 @@ function botThink(s, dt, now) {
   else driveVelocity(p,0,0,dt);   // the same slow-down at 30, 60 or 120 fps
   // hit
   if (G.phase === 'rally') {
-    if (ballComing(t, now)) botPlanAhead(s, now);
+    if(!ballComing(t,now) || (G.mode==='2v2' && G.slots[s^1].k==='human' && designated(t,now)!==s)){
+      mem.prevD=1e9;return;
+    }
+    botPlanAhead(s, now);
     const ci = contactInfo(s, now);
     if (ci && ci.d < 1.15 && mem.whiff !== traj.shot.s) {
+      if(G.mode==='2v2' && !traj.shot.sv && G.slots[s^1].k==='human' &&
+          yieldAtContact(players[s^1],p,ci.ball)){
+        mem.prevD=1e9;return;
+      }
       // Wait for the rising return if the next contact is still close.
       // Keep playing immediately on a dying ball or a last-ditch reach.
       if(ci.bounces && ci.ball[1]<.94 && Math.abs(ci.ball[2])<1.65){
@@ -1161,33 +1188,18 @@ function ballPos(now) {
   return ballTmp;
 }
 
-// Remote-hit hold (online): as the ball reaches a remote human, its *display* clock eases off by up to the network
-// delay, so when their hit arrives the ball leaves the racket at the contact instant instead of having flown past.
-// If no hit comes (a miss), the display clock catches up within a few tenths of a second. Simulation time is untouched.
+// Both receivers follow the same live clock. Allow a small display delay
+// for remote replies without braking when the ball approaches a racket.
 let ballDebt = 0;
-function updateBallDebt(dt, now) {
-  if (!online || !traj || !G || G.phase !== 'rally') { ballDebt = Math.max(0, ballDebt - dt * 1.2); return; }
-  const td = now - ballDebt;
-  // whose reply is remote? On the host: other humans. On a client: everyone but me (the host runs the bots).
-  let rate = 0, need = 0;
-  // the ball is mine to play: show it in true time, so what I see is what my swing is judged against
-  if (mySlot >= 0 && slotTeam(mySlot) !== traj.shot.team && designated(slotTeam(mySlot), td) === mySlot) { ballDebt = Math.max(0, ballDebt - dt * 0.7); return; }
-  for (let i = 0; i < players.length; i++) {
-    const s = G.slots[i];
-    if (i === mySlot || !s || slotTeam(i) === traj.shot.team || (isHost && s.k !== 'human')) continue;
-    const ii = idxAt(traj, td);
-    if (!traj.LIVE[ii]) continue;
-    rate = Math.max(rate, 0.18);                                  // incoming to them: the ball runs at ~82 % speed
-    need = Math.max(need, players[i].dly || 0);                   // they are drawn this far in the past
-    const ci = contactInfo(i, td);
-    if (ci && ci.d < 1.7) { rate = Math.max(rate, ci.d < 1.0 ? 0.9 : 0.6); }   // at their racket: slow right down
+function updateBallDebt(dt) {
+  let target=0;
+  if (online && traj && G?.phase==='rally' && (mySlot<0 || slotTeam(mySlot)===traj.shot.team)) {
+    for(let i=0;i<players.length;i++){
+      if(slotTeam(i)===traj.shot.team || (isHost && G.slots[i].k!=='human'))continue;
+      target=Math.max(target,players[i].dly || Net.delay || .1);
+    }
   }
-  // a remote hit reaches us about one round trip after contact (their uplink + our downlink)
-  const rtt = Net.room && Net.room.rttMin ? Net.room.rttMin() / 1000 : 0.1;
-  // the ball should meet their racket where they are drawn: hold it back as far as they are drawn in the past
-  const cap = need > 0 ? clamp(need, 0.03, 0.45) : clamp(rtt + 0.03 + Math.min(0.04, Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.03, 0.35);
-  if (rate > 0 && ballDebt < cap) ballDebt = Math.min(cap, ballDebt + dt * rate);
-  else if (rate === 0) ballDebt = Math.max(0, ballDebt - dt * 0.7);
+  ballDebt=advanceBallDelay(ballDebt,target,dt);
 }
 function renderBall(now) {
   now -= ballDebt;
@@ -2804,7 +2816,7 @@ function frame(f) {
     // during a hit-stop the players slow down with the ball (at full speed they reached balls they should not)
     const realDt = frameClock.advance(t, now, lost, updatePlayers);
     if (mySlot >= 0 && players[mySlot]) { const bp = ballPos(now); scene.setFollow(players[mySlot].x, players[mySlot].z, Number.isFinite(bp[0]) ? bp[0] : players[mySlot].x); }
-    updateBallDebt(realDt, now);
+    updateBallDebt(realDt);
     processEvents(now - ballDebt);
     renderBall(now);
     if(!G.practice && G.phase==='rally' && G.shot)replay.capture(now,G.rid,players,drawnBall.b,G.shot);

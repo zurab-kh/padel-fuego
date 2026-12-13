@@ -47,6 +47,14 @@ export function sampleRemote(p,rt,out) {
   return true;
 }
 
+// Bound the presentation clock to 82–118% of simulation speed even if
+// a remote player's interpolation buffer changes mid-flight.
+export function advanceBallDelay(debt,target,dt){
+  const delta=Math.min(.18,Math.max(0,target))-debt;
+  const step=Math.max(0,dt)*.18;
+  return Math.max(0,debt+Math.max(-step,Math.min(step,delta * -Math.expm1(-dt*5))));
+}
+
 // Finite-time critically damped correction. Flat initial derivative prevents
 // a late shot from imparting a sudden extra velocity to the rendered ball.
 export function ballCorrection(ms,tau) {

@@ -173,22 +173,21 @@ export function computeTraj(shot, preview=false) {
     // Net (0.88 m centre, 0.92 m at the posts)
     if (!exited && (z > 0) !== (nz > 0) && Math.abs(nx) < C.W) {
       const f = z / (z - nz);
-      const yc = y + (ny - y) * f, nh = netH(nx);
-      if (yc < nh + C.R * 0.5) {
+      const xc=x+(nx-x)*f, yc=y+(ny-y)*f, nh=netH(xc);
+      const crossTime=(i+f)*DT;
+      if (yc <= nh) {
         const inV = st.vz, inS = Math.hypot(st.vx, st.vy, st.vz);
         nz = (z > 0 ? 1 : -1) * C.R * 1.5;
         st.vz = -st.vz * 0.18; st.vx *= 0.5; st.vy = Math.min(st.vy, 0) * 0.3;
         st.wx *= 0.3; st.wy *= 0.3; st.wz *= 0.3;
-        events.push({ t: i * DT, type: 'net', p: [nx, yc, 0], vz: inV, speed: inS });
+        events.push({ t: crossTime, type: 'net', p: [xc, yc, 0], vz: inV, speed: inS });
         netTouched = true;
       } else {
-        if (yc < nh + C.R * 1.6) {
-          // clipped the tape: the cord grabs the bottom of the ball — loses pace, pops up, picks up backspin
-          netTouched = true;
-          const pen = 1 - (yc - nh - C.R * 0.5) / (C.R * 1.1);  // 1 = full clip, 0 = barely kissed
-          st.vz *= 0.85 - 0.25 * pen; st.vx *= 0.92; st.vy = Math.max(st.vy, 0) * 0.5 + 0.4 + 1.1 * pen;
-          st.wx *= 0.4; st.wz *= 0.4; st.wy *= 0.6;
-          events.push({ t: i * DT, type: 'tape', p: [nx, nh, 0], vz: st.vz, speed: Math.hypot(st.vx, st.vy, st.vz) });
+        // A graze still counts for service lets, but never inject an
+        // upward impulse, steering or drag into a ball clearing the top.
+        if (yc-nh < C.RS) {
+          netTouched=true;
+          events.push({t:crossTime,type:'tape',p:[xc,nh,0],vz:st.vz,speed:Math.hypot(st.vx,st.vy,st.vz)});
         }
         if (sideOf(nz) === recv) crossed = true;
         else if (crossed && !outcome) setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
