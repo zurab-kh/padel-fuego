@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {C,computeTraj,makeShot,serviceTarget,netH} from '../public/js/physics.js';
-import {beginService,steerService} from '../public/js/engine/service.js';
+import {beginService,steerService,servicePower} from '../public/js/engine/service.js';
 import {Match} from '../lib/match.mjs';
 
 test('thumb steering works from either side, independent of the court projection',()=>{
@@ -40,6 +40,48 @@ test('one continuous swipe gives the same target at different input sampling rat
   const a=drag(1),b=drag(24);
   for(const key of ['wide','depth'])assert.ok(Math.abs(a[key]-b[key])<1e-8);
   assert.ok(Math.abs(a.swing.dur-b.swing.dur)<1e-8);
+});
+
+test('vertical windup covers the power range independently of hold and steering',()=>{
+  for(const sign of [-1,1])for(const samples of [1,3,7,12]){
+    const windup=seconds=>{
+      const p=beginService(190,400,411,884,0,2.3);
+      assert.equal(servicePower(p),.45);
+      for(let i=1;i<=samples;i++)
+        steerService(p,190,400+sign*56*i/samples,seconds*i/samples);
+      const power=servicePower(p);
+      p.held=true;
+      steerService(p,260,590,1.8);
+      steerService(p,75,140,2.7);
+      assert.equal(servicePower(p),power);
+      return p;
+    };
+    const slow=windup(.46),mid=windup(.11),fast=windup(.05);
+    assert.ok(servicePower(slow)<.2);
+    assert.ok(servicePower(mid)>.45 && servicePower(mid)<.75);
+    assert.equal(servicePower(fast),1);
+    assert.ok(servicePower(mid,.8)<servicePower(mid,1.25));
+  }
+  const short=beginService(70,200,884,411,0,2.3);
+  steerService(short,70,158,.08);
+  const power=servicePower(short);
+  steerService(short,70,158,1.5);
+  assert.equal(servicePower(short),power);
+});
+
+test('each stronger serve reaches the same spot sooner, even when net clearance limits pace',()=>{
+  for(const stype of ['flat','kick','slice'])for(const depth of [.38,2,4.75,6.8]){
+    let arrival=Infinity,forward=0,speed=0;
+    for(const power of [0,.15,.3,.45,.6,.75,.9,1]){
+      const shot=makeShot({kind:'serve',p:[2.81,.85,7.25],team:0,serverX:2.3,wide:2.5,depth,power,stype});
+      const {events:[f]}=computeTraj(shot);
+      assert.equal(f.type,'floor');
+      assert.ok(Math.hypot(f.p[0]+2.5,f.p[2]+depth)<.01);
+      assert.ok(f.t<arrival && -shot.v[2]>forward,stype+' '+depth+' '+power);
+      if(depth>=2)assert.ok(Math.hypot(...shot.v)>speed);
+      arrival=f.t;forward=-shot.v[2];speed=Math.hypot(...shot.v);
+    }
+  }
 });
 
 test('all placed serve types clear the tape and land at the selected point, including short corners',()=>{

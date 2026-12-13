@@ -38,7 +38,8 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
 .tour-main .court-action{height:clamp(54px,8.2vh,91px);padding:0 23px;font-weight:900;font-size:clamp(17px,1.45vw,27px);text-transform:uppercase;letter-spacing:-.03em;color:#100b0b;background:linear-gradient(106deg,#ff8e31,#ff5a20);clip-path:polygon(3% 0,100% 0,97% 100%,0 100%);margin:0 0 8px -2px;white-space:nowrap}
 .court-action:hover{transform:translateX(5px);filter:brightness(1.13)}
 .tour-main .court-action svg:last-child{color:#271409}
-.tour-venue{position:absolute;bottom:max(5.5vh,var(--sab));right:max(4.5vw,var(--sar))}
+.tour-venue{position:absolute;bottom:max(5.5vh,calc(var(--sab) + 24px));right:max(4.5vw,var(--sar))}
+#menuBuild{position:absolute;top:calc(100% + 6px);right:0;color:#d4dfef;font:600 11px/14px Tour,Arial,sans-serif;letter-spacing:.045em;font-variant-numeric:tabular-nums;text-shadow:0 1px 4px #010613;pointer-events:none;white-space:nowrap}
 .venuePicker{gap:10px}
 .venuePicker button{color:white;display:grid;place-items:center;border:1px solid #ffffff40;background:#030a18b0;border-radius:50%;width:40px;height:40px;backdrop-filter:blur(9px)}
 .venuePicker button svg{width:17px;height:17px}
@@ -85,7 +86,7 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
  .tour-art{background-position:62% 0}.tour-venue{right:3.5vw}.tour-main{width:34vw;min-width:267px}.tour-title{font-size:11.2vw}
 }
 @media(max-aspect-ratio:9/10),(max-width:660px) and (orientation:portrait){
- #menu{padding:max(16px,var(--sat)) 6vw max(14px,var(--sab));gap:0;min-height:0}
+ #menu{padding:max(16px,var(--sat)) 6vw calc(26px + var(--sab));gap:0;min-height:0}
  .tour-art{background:linear-gradient(0deg,#030b19 39%,transparent 69%,#02091588 100%),url(assets/tour/cover.webp) 77% top / auto 58% no-repeat,#030b19}
  .tour-icons{gap:5px}.tour-icons .linkbtn{width:36px;height:36px}.tour-icons svg.i{width:17px;height:17px}
  #menu #nameBtn{display:none}#menu #heroMini{width:39px;height:39px}#menu .rk-txt b{font-size:11px;max-width:29vw}#menu .rk-txt small{font-size:9px}
@@ -94,7 +95,11 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
  .tour-main nav{align-self:end;margin-top:13vh}
  .tour-main button{height:clamp(40px,6.15vh,62px);font-size:16px}
  .tour-main .court-action{height:clamp(46px,7.3vh,76px);font-size:18px}
- .tour-venue{position:static;margin-top:2vh;display:flex;justify-content:center}.tour-venue .venueInfo{height:54px;width:54vw}.venueInfo strong{font-size:16px}
+ .tour-venue{position:relative;right:auto;bottom:auto;margin-top:2vh;display:flex;justify-content:center}.tour-venue .venueInfo{height:54px;width:54vw}.venueInfo strong{font-size:16px}
+}
+@media(orientation:portrait) and (max-height:680px){
+ #menu .tour-main{padding-top:4vh;gap:12px}
+ #menu .tour-main nav{margin-top:5vh}
 }
 @media(orientation:landscape) and (max-height:600px){
  #menu{padding:3vh 5vw}.tour-main{padding:0;width:max(220px,30vw);margin:2vh 0 0;gap:3vh}.tour-title{font-size:13vh}

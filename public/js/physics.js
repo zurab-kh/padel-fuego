@@ -327,12 +327,14 @@ export function serviceTarget(wide,depth,team,serverX){
 // Solve against the same 240 Hz aerodynamic integrator as computeTraj.
 // For a short serve, spend more time in flight rather than skimming the
 // tape. Shooting to a fixed arrival time also avoids frame-rounded bounces.
-function placedServe(p,tx,tz,T,side,top){
+function placedServe(p,tx,tz,T,side,top,paceOffset){
   const fraction=Math.abs(p[2]/(tz-p[2]));
   const margin=1.21-(p[1]*(1-fraction)+C.R*fraction);
   T=Math.max(T,Math.sqrt(2*margin/(C.G*fraction*(1-fraction))));
   const v=[0,0,0];
-  for(let arc=0;arc<5;arc++){
+  // Find the fastest safe arc first. Applying power before the clearance
+  // constraint collapsed most of the slider into the exact same serve.
+  for(let arc=0;arc<6;arc++){
     const n=Math.ceil(T/C.DT);
     T=n*C.DT;
     v[0]=(tx-p[0])/T;v[1]=(C.R-p[1])/T+C.G*(T+C.DT)*.5;v[2]=(tz-p[2])/T;
@@ -353,7 +355,12 @@ function placedServe(p,tx,tz,T,side,top){
       const gain=1.13/T;
       v[0]+=dx*gain;v[1]+=dy*gain;v[2]+=dz*gain;
     }
-    if(clearance>=.235)return v;
+    if(clearance>=.235){
+      if(paceOffset<C.DT*.5)return v;
+      T+=paceOffset;
+      paceOffset=0;
+      continue;
+    }
     T*=1+clamp((.265-clearance)*.68,.06,.24);
   }
   return v;
@@ -484,7 +491,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   ctl *= skill;                                                              // the player's own consistency (bots by level)
 
   let tx = rs * aim * 4.45, depth = 7.5, T = 1, clear = 0.22, sp = rs * spin;
-  let sv = 0, bx = 0;
+  let sv = 0, bx = 0, paceOffset=0;
   const {transfer,pace,brush}=strikeResponse(strokes[kind] || strokes.drive,q,run,rc,inSpd,inTop,pw,impact);
   let tp = brush + (fx === 'fire' ? 0.8 : 0);
   if (kind === 'drive') tp += pw * 0.6;   // a full swing brushes up: more pace, more dip
@@ -520,8 +527,11 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       if(placed){
         const target=serviceTarget(wide,requestedDepth,team,serverX);
         tx=target[0];depth=Math.abs(target[1]);
-        const speed=stype==='slice'?11+pw*5:stype==='kick'?12.5+pw*5:13.5+pw*7;
-        T=Math.hypot(tx-p[0],target[1]-p[2])/speed;
+        const maxPace=stype==='slice'?16:stype==='kick'?17.5:20.5;
+        T=Math.hypot(tx-p[0],target[1]-p[2])/maxPace;
+        // A short placement must already climb high over the net. Limit
+        // the additional loft there, leaving more range on deep serves.
+        paceOffset=(1-pw)*Math.min(.4,.046+.065*depth)/(1+.055*rp);
         // Limit side curl on a very short loft, especially at the glass.
         sp*=Math.min(1,depth/3);
         tp*=Math.min(1,depth/1.6);
@@ -616,7 +626,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       sp+=clamp(impact.friction[0]*k,-.26,.26);
     }
   }
-  const v = placed ? placedServe(p,tx,tz,T,Math.round(sp*100)/100,Math.round(tp*100)/100)
+  const v = placed ? placedServe(p,tx,tz,T,Math.round(sp*100)/100,Math.round(tp*100)/100,paceOffset)
     : solve(p, tx, tz, T, sp, clear, tp);
   if(impact && !exact){
     // Retain assist for trajectory and clearance. Transfer the measured

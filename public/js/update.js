@@ -58,7 +58,7 @@ const ui = {
 function createUpdater() {
   const swOK = 'serviceWorker' in navigator && 'caches' in window && (location.protocol === 'https:' || /[#&]sw\b/.test(location.hash));
   let updating = false, running = false, deferred = null, reg = null, busy = () => false, inMatch = () => false, onDeferred = null, polling = false;
-  let lastMove = 0;
+  let lastMove = 0, bootLabel='';
   let gateResolve; const gate = new Promise((r) => { gateResolve = r; });
 
   async function manifest(timeout = 3000) {
@@ -263,6 +263,8 @@ function createUpdater() {
       return;
     }
     const installed = ls.get('ver');
+    // Keep the label available on first load even without writable storage.
+    if(!installed || installed===m.version || !swOK)bootLabel=m.label||'';
     if (!swOK) {
       // no service worker (old browser / in-app browser such as Telegram's / plain http): scripts and pages are
       // always revalidated, but a returning player's browser may still keep sounds, models and pictures from an
@@ -329,7 +331,7 @@ function createUpdater() {
     check,
     get version() { return ls.get('ver'); },
     // "1.1" — the release number players see; the build hash stays available for bug reports
-    get label() { return ls.get('label') || ''; },
+    get label() { return bootLabel || ls.get('label') || ''; },
     get updating() { return updating; },
   };
 }

@@ -155,7 +155,7 @@ export function plantLegs(pm,st,dt,yaw,jump){
   s.cutRoll+=(release-s.cutRoll)*rate;
   const halfWidth=preview?0.191:0.235+Math.abs(s.load)*0.022-.048*s.stagger;
   const extend=strike?.over?s.cutStep*(1-smooth((strike.t-.01)/.16)):0;
-  const tiptoe=extend?.265*smooth((1.405-strike.shoulderY)/.052)*extend:0;
+  const tiptoe=extend?.325*smooth((1.405-strike.shoulderY)/.052)*extend:0;
   const bend=preview?0.022:0.055-.044*extend;
   const sway=preview?.025+Math.sin(st.previewTime*1.6)*0.012:s.load*0.038;
   const contact=jump<.008 && sp>.24 && sp<7.5 && control>.98;

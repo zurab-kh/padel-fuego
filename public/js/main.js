@@ -1,4 +1,4 @@
-import { beginService, steerService } from './engine/service.js';
+import { beginService, steerService, servicePower } from './engine/service.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
@@ -1238,8 +1238,11 @@ function renderBall(now) {
   const ownServe=showBox;
   fenceWarning=false;
   const aimSw=dragSwipe && (ownServe || Math.hypot(dragSwipe.dx,dragSwipe.dy)>18)?dragSwipe:swipe;
-  if (aimSw && mySlot >= 0 && (G.phase==='rally'||G.phase==='serve')) {
-    scene.setPower(players[mySlot],(ownServe?serviceGesture(aimSw):gesture(aimSw)).power,myTeam());
+  const serveInput=ownServe && (pendingServe?.g || (aimSw && serviceGesture(aimSw)));
+  shownServe=serveInput||null;
+  if(serveInput)scene.setPower(players[mySlot],serveInput.power,myTeam());
+  else if (aimSw && mySlot>=0 && G.phase==='rally') {
+    scene.setPower(players[mySlot],gesture(aimSw).power,myTeam());
   } else scene.setPower(null);
   if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
@@ -1253,8 +1256,8 @@ function renderBall(now) {
     const x = clamp(rs * ax * 4.45, -4.8, 4.8);
     const risky = Math.abs(x) + spread > 4.95 || depth + spread > 9.95 || (low && pw > 0.55);
     scene.setAim([x, -teamSign(t) * depth], t === 0 ? 0xff7a1a : 0x22d3ff, Math.max(0.25, spread), risky);
-  } else if (ownServe && (pendingServe || aimSw)) {
-    const g=pendingServe?.g || serviceGesture(aimSw);
+  } else if (serveInput) {
+    const g=serveInput;
     const at=serviceTarget(g.wide,g.depth,myTeam(),players[mySlot].x);
     const risk=fenceWarning=sideFenceRisk(at,g);
     scene.setAim(at,risk?0xff654b:0xc9ff38,.29,risk,true);
@@ -1277,7 +1280,8 @@ function serviceGesture(sw){
   g.wide=sw.target?.wide??(2.5+g.aim*rs*bx*2.35);
   g.depth=sw.target?.depth??(tap?4.75:4.15+g.power*2.15);
   g.aim=clamp((g.wide-2.5)*rs*bx/2.5,-1,1);
-  if(tap)g.power=.45;
+  if(pad)g.power=servicePower(pad,S.sens||1);
+  else if(tap)g.power=.45;
   return g;
 }
 
@@ -1286,7 +1290,7 @@ function playerServe(g,rnd){
     wide:g.wide,depth:g.depth,serverX:players[mySlot].x,stype:serveType(swipeClass(g)),rk:myRk(),rnd});
 }
 
-let fenceWarning=false,lastServeCheck=null;
+let fenceWarning=false,lastServeCheck=null,shownServe=null;
 // Keep the marker continuous. Only the warning is cached, with the same
 // side-wall and door rules that decide the point on the server.
 function sideFenceRisk(at,g){
@@ -1982,9 +1986,15 @@ function hud(now) {
   setText('netstat', online ? (Net.arena && localNow()-Net.hostSeenAt>1.5?'Восстанавливаем связь':(Net.spectator?'Зритель · ':'')+Net.code+(Net.viewers?' · Зрителей '+Net.viewers:'')) + (Net.room && Net.room.rtt && Net.room.rtt() ? ' · ' + Math.round(Net.room.rtt()) + ' мс' : '') : '');
   // hint
   if(Net.spectator)setHint('',false);
-  else if (fenceWarning && G.phase==='serve' && G.srv===mySlot) setHint('Риск боковой решётки · Целься глубже или ближе к центру',false);
+  else if(shownServe && G.phase==='serve' && G.srv===mySlot){
+    const type=serveType(swipeClass(shownServe));
+    const label=type==='kick'?'Кручёная':type==='slice'?'Резаная':'Плоская';
+    const timer=Net.arena && now-G.phaseAt>8?' · '+Math.max(0,Math.ceil(14+G.phaseAt-now))+' с':'';
+    const note=fenceWarning?'Риск боковой решётки':label;
+    setHint(note+' · Сила '+Math.round(shownServe.power*100)+'%'+timer,fenceWarning);
+  }
   else if (Net.arena && G.phase==='serve' && G.srv===mySlot && now-G.phaseAt>8) setHint('Подача · '+Math.max(0,Math.ceil(14+G.phaseAt-now))+' с',false);
-  else if (G.phase === 'serve' && G.srv === mySlot) setHint((G.faults ? 'Вторая подача' : 'Подача') + ' · Смахни вверх, наведи прицел и отпусти', false);
+  else if (G.phase === 'serve' && G.srv === mySlot) setHint((G.faults ? 'Вторая подача' : 'Подача') + ' · Быстрее замах — сильнее удар', false);
   else if (G.phase === 'serve') setHint('Подаёт ' + G.slots[G.srv].n, false);
   else if (G.phase === 'rally' && dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18) setHint(swipePreview(dragSwipe), true);
   else if (G.phase === 'rally' && swipe) setHint('Готов: ' + swipePreview(swipe), true);
@@ -2598,6 +2608,7 @@ function setupInput() {
     } else {
       const s=sw[e.pointerId]={pts:[[e.clientX,e.clientY,performance.now()]],lastMove:performance.now(),fired:false,serving,rid:G?.rid};
       if(serving){
+        s.windupStart=e.timeStamp;
         s.pad=beginService(e.clientX,e.clientY,innerWidth,innerHeight,myTeam(),players[mySlot].x);
         dragSwipe={at:localNow(),dx:0,dy:0,dur:.04,curve:0,hold:false,target:s.pad};
       }
@@ -2626,7 +2637,10 @@ function setupInput() {
       // live aim while the finger is still moving
       const a = pts[0], b = pts[pts.length - 1];
       const dur=Math.max(.03,(b[2]-moveStart(pts))/1000);
-      if(s.pad)steerService(s.pad,b[0],b[1],dur);
+      if(s.pad){
+        if(Math.hypot(b[0]-a[0],b[1]-a[1])<=5 && !s.pad.swing)s.windupStart=e.timeStamp;
+        steerService(s.pad,b[0],b[1],(e.timeStamp-s.windupStart)/1000);
+      }
       dragSwipe={at:localNow(),dx:b[0]-a[0],dy:b[1]-a[1],dur,curve:0,hold:false,target:s.pad};
     }
   });
@@ -2644,7 +2658,7 @@ function setupInput() {
     const a = s.pts[0], dy = e.clientY - a[1], dx = e.clientX - a[0];
     const held = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87 && performance.now() - s.lastMove >= HOLD_HINT;
     if(s.pad){
-      steerService(s.pad,e.clientX,e.clientY,Math.max(.03,(s.lastMove-moveStart(moving))/1000));
+      steerService(s.pad,e.clientX,e.clientY,(e.timeStamp-s.windupStart)/1000);
       if(s.pad.swing?.dy<0 && performance.now()-s.lastMove>=HOLD_HINT)s.pad.held=true;
     }
     registerSwipe(moving,held,s.pad);
@@ -2947,6 +2961,7 @@ async function boot() {
 
   const input = setupInput();
   initRoom();
+  $('menuBuild').textContent=updater.label?'v'+updater.label:verText();
   $('newsBtn').addEventListener('click', () => openNews());
   $('newsOk').addEventListener('click', closeNews);
   $('newsBack').addEventListener('click', closeNews);
