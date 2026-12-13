@@ -8,6 +8,18 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // how often each stroke goes wrong at a given pace (rough, from the shot audit); scaled by the risk appetite
 const RISK = { drive: [0.02, 0.1], volley: [0.03, 0.12], slice: [0.02, 0.08], bajada: [0.02, 0.1], lob: [0.03, 0.12], drop: [0.06, 0.12], chiquita: [0.04, 0.08], bandeja: [0.02, 0.08], vibora: [0.04, 0.1], smash: [0.04, 0.1], por3: [0.03, 0] };
 
+// Local matches and the server use the same service box and clearance
+// solver as a placed human serve. Choose a safer lane on second serve.
+export function chooseServe(team,serverX,skill,second,rnd=Math.random){
+  const r=rnd();
+  const st=second?(r<.6?'kick':'slice'):r<.55?'flat':r<.8?'slice':'kick';
+  const power=second ? .3+.3*rnd() : .4+rnd()*(.31+.11*skill);
+  const wide=2.5+(rnd()-.5)*(second?1.8:2.6+.53*skill);
+  const depth=second?4.8+1.15*rnd():Math.max(wide>3.1?5.7:4,4.2+2.35*rnd());
+  const aim=(wide-2.5)*(team?1:-1)*Math.sign(serverX||1)/2.5;
+  return {kind:'serve',st,power,wide,depth,aim};
+}
+
 // ctx: { ball:[x,y,z], team, bounces, overhead, glass, opps:[{x,z}], skill (0 easy … 2 pro), fuego, maxPower, rnd }
 export function chooseShot(ctx) {
   const { ball, team, skill = 1, rnd = Math.random } = ctx;
@@ -28,6 +40,12 @@ export function chooseShot(ctx) {
     add('bandeja', [-0.7, 0, 0.7], [0.5]);
     add('vibora', [-0.8, 0.8], [0.75]);
     if (ctx.fuego) add('por3', [-1, 1], [1], { fx: 'por3' });
+  } else if (bz < 1.65 && by < 1.1) {
+    // Under the tape: favour a compact lift or a short touch into space.
+    add(volleyBall?'volley':'slice', [-.52,0,.52], [.38]);
+    // An open drop face cannot catch a rapidly rising first bounce.
+    if(volleyBall)add('drop', [-.45,.45], [.45]);
+    if (oppAtNet.length && bz>.8) add('lob', [-.3,.3], [.5]);
   } else if (volleyBall) {
     add('volley', [-0.85, -0.35, 0.35, 0.85], [0.5, 0.85]);
     // at the feet of each net player

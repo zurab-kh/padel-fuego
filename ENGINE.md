@@ -1,4 +1,4 @@
-# Padel Fuego 6.1.6 · Pro Tour
+# Padel Fuego 6.1.7 · Pro Tour
 
 ## Движение 6.1.3
 

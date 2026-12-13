@@ -1,4 +1,5 @@
 import { beginService, steerService, servicePower } from './engine/service.js';
+import {clampHalf,isInside,DOOR_Z,FENCE_IN,FENCE_OUT,courtReach} from './engine/bounds.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
@@ -8,9 +9,9 @@ import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, serviceTarget, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
-import {driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,inReach,coverLane} from './engine/stride.js';
-import { chooseShot } from './tactics.js';
+import { C, serviceTarget, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import {driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,coverLane} from './engine/stride.js';
+import { chooseShot, chooseServe } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { openScene } from './scene.js';
 import { Sound } from './audio.js';
@@ -172,6 +173,7 @@ let fxCursor = 0;
 let lastRid = -1, lastMsgId = -1, lastPhase = '';
 let fuego = 0;
 let stats = null;
+let clearInput = () => {};
 let swipe = null, lastD = 1e9, dragSwipe = null;
 let botMem = {};
 const clock = { samples: [], off: 0 };
@@ -503,6 +505,15 @@ function playersAway() {
 }
 
 function onNewRally() {
+  clearInput();
+  undoHit=null;
+  cmin.s=-1;
+  for(const p of players){
+    // Interpolation samples and correction offsets belong to one rally.
+    if(p.nb)p.nb.length=0;
+    p.lastRt=p.lastArr=p.ltx=p.ltz=null;
+    p.rx=p.rz=p.rvx=p.rvz=0;
+  }
   const pos = servePositions();
   // players have walked there during the pause; snap only the remaining error
   players.forEach((p, i) => { p.x = p.tx = pos[i][0]; p.z = p.tz = pos[i][1]; p.vx *= 0.3; p.vz *= 0.3; p.swing = null; });
@@ -549,11 +560,13 @@ function basePos(s) {
 
 const icCache = {};
 function getIC(s, now, speed, react) {
-  const c = icCache[s];
-  if (c && c.seq === (traj && traj.shot.s) && now - c.at < 0.09) return c.v;
+  const cache=icCache[s] || (icCache[s]=new Map());
+  const c=cache.get(react);
+  if (c && c.traj === traj && c.speed===speed && c.react===react &&
+      now>=c.at && now-c.at<.09 && (!c.v || c.v.t>=now)) return c.v;
   const p = players[s];
   const v = traj ? intercept(traj, slotTeam(s), [p.x, p.z], speed, now, react, 3) : null;
-  icCache[s] = { at: now, seq: traj && traj.shot.s, v };
+  cache.set(react,{ at: now, traj, speed, react, v });
   return v;
 }
 
@@ -582,22 +595,6 @@ function ballComing(t, now) {
   return traj && G.phase === 'rally' && traj.shot.team !== t && traj.LIVE[idxAt(traj, now)];
 }
 
-// The enclosure is solid for players except the access at the net on each side: each team uses its own half of it
-// (from the 45 cm a player keeps off the net to the opening's edge). Inside ↔ outside goes through it, so a target
-// on the other side of the fence routes via it.
-const FENCE_IN = 4.75, FENCE_OUT = 5.35, DOOR_LO = 0.45, DOOR_HI = COURT.doorZ[1] - 0.2, DOOR_Z = (DOOR_LO + DOOR_HI) / 2;
-const isInside = (x, z) => Math.abs(x) < (FENCE_IN + FENCE_OUT) / 2 && Math.abs(z) < 10.05;
-// walkable areas: the court (IN), the opening at the net (DOOR) and around the enclosure (OUT); IN and OUT touch
-// only through DOOR, the rest of the fence line is solid
-const R_IN = 0, R_DOOR = 1, R_OUT = 2;
-function regionOf(x, z) {
-  const ax = Math.abs(x), az = Math.abs(z);
-  if (ax <= FENCE_IN + 1e-6 && az <= 9.75 + 1e-6) return R_IN;
-  if (ax >= FENCE_OUT - 1e-6 || az >= 10.35 - 1e-6) return R_OUT;
-  if (az >= DOOR_LO - 1e-6 && az <= DOOR_HI + 1e-6 && az <= 9.75) return R_DOOR;
-  return -1;
-}
-const stepOk = (r0, r1) => r1 >= 0 && Math.abs(r1 - r0) <= 1;
 // the walk toward (tx, tz): through the near half of the opening at the net when the fence is in the way.
 // Returns [x, z, final] — `final` is false for a waypoint, which the player runs through without braking.
 const routeOut = [0, 0, true];
@@ -635,32 +632,6 @@ function walkBack(p, s, now, dt, accel) {
 }
 const walkBackFrom = (p) => (isInside(p.x, p.z) ? 0.9 : 0.45);
 
-// keep a player on their half and out of the fence: they slide along it, never jump through or across it
-function clampHalf(p, t, ox = p.x, oz = p.z) {
-  const ts = teamSign(t);
-  let nx = clamp(p.x, -OUT_X - 0.2, OUT_X + 0.2), nz = ts * clamp(ts * p.z, 0.45, OUT_Z + 0.3);
-  let r = regionOf(ox, oz);
-  if (r < 0) {
-    // off the walkable area (an old or network position): settle on the nearest side of the fence
-    if (isInside(ox, oz)) { ox = clamp(ox, -FENCE_IN, FENCE_IN); oz = ts * clamp(ts * oz, 0.45, 9.75); }
-    else if (Math.abs(oz) < 10.05) ox = Math.sign(ox) * FENCE_OUT;
-    else oz = Math.sign(oz) * 10.35;
-    r = regionOf(ox, oz);
-  }
-  if (stepOk(r, regionOf(nx, nz))) { p.x = nx; p.z = nz; return; }
-  // x first, then z, each as far as the fence lets it go
-  let x = ox;
-  if (stepOk(r, regionOf(nx, oz))) x = nx;
-  else { let a = 0, b = 1; for (let k = 0; k < 8; k++) { const m = (a + b) / 2; if (stepOk(r, regionOf(ox + (nx - ox) * m, oz))) a = m; else b = m; } x = ox + (nx - ox) * a; }
-  const rx = regionOf(x, oz) < 0 ? r : regionOf(x, oz);
-  let z = oz;
-  if (stepOk(rx, regionOf(x, nz))) z = nz;
-  else { let a = 0, b = 1; for (let k = 0; k < 8; k++) { const m = (a + b) / 2; if (stepOk(rx, regionOf(x, oz + (nz - oz) * m))) a = m; else b = m; } z = oz + (nz - oz) * a; }
-  if (Math.abs(x - p.x) > 1e-4) p.vx *= 0.3;   // ran into the fence: lose that speed instead of pushing on
-  if (Math.abs(z - p.z) > 1e-4) p.vz *= 0.3;
-  p.x = x; p.z = z;
-}
-
 const tmpB = [0, 0, 0];
 function contactInfo(s, now) {
   if (!traj) return null;
@@ -669,7 +640,7 @@ function contactInfo(s, now) {
   if (traj.shot.sv && s !== serveReceiver()) return null;
   const b = posAt(traj, now, tmpB);
   const p = players[s], ts = teamSign(t), rs = rightSign(t), fwd = -ts;
-  if(!inReach(p,b))return null;
+  if(!courtReach(p,b))return null;
   const overhead = b[1] > 1.75;
   const iy = overhead ? clamp(b[1], 2.0, 2.6) : 1.0;
   let best = 1e9, side = 1;
@@ -709,13 +680,9 @@ function lastFenceT(now) {
 }
 
 function botServe(s, now) {
-  const d = DIFF[G.diff];
-  const p = serveHandPos(s);
-  // first serve: mostly flat and hard, sometimes a cortado or a liftado; second serve: safe spin
-  const r = Math.random(), second = G.faults > 0;
-  const stype = second ? (r < 0.6 ? 'kick' : 'slice') : r < 0.55 ? 'flat' : r < 0.8 ? 'slice' : 'kick';
-  const power = second ? 0.3 + Math.random() * 0.3 : stype === 'flat' ? 0.45 + Math.random() * 0.5 * d.power : 0.4 + Math.random() * 0.45;
-  const sh = makeShot({ kind: 'serve', p, team: slotTeam(s), aim: (Math.random() - 0.5) * 2 * (0.25 + d.err * 0.7), power, q: 'good', serverX: players[s].x, stype });
+  const team=slotTeam(s),serverX=players[s].x;
+  const pick=chooseServe(team,serverX,G.diff,G.faults>0);
+  const sh=makeShot({...pick,p:serveHandPos(s),team,serverX,stype:pick.st});
   sh.t0 = r3(now-(sh.contact?.timeBack||0)); sh.s = G.seq + 1; sh.by = s;
   acceptHit(sh);
 }
@@ -747,6 +714,15 @@ function botThink(s, dt, now) {
     if (ballComing(t, now)) botPlanAhead(s, now);
     const ci = contactInfo(s, now);
     if (ci && ci.d < 1.15 && mem.whiff !== traj.shot.s) {
+      // Wait for the rising return if the next contact is still close.
+      // Keep playing immediately on a dying ball or a last-ditch reach.
+      if(ci.bounces && ci.ball[1]<.94 && Math.abs(ci.ball[2])<1.65){
+        const j=idxAt(traj,now+.05), k=j*3;
+        if(hittableIdx(traj,j,t) && traj.P[k+1]>ci.ball[1]+.025 &&
+            Math.hypot(traj.P[k]-p.x,traj.P[k+2]-p.z)<.95){
+          mem.prevD=1e9;return;
+        }
+      }
       const fire = ci.d < 0.3 || (ci.d > mem.prevD + 0.003 && ci.d < 1.0);
       if (fire) {
         // reflexes: a fast ball that reaches them in under ~0.35 s and not right at the body sometimes just goes by
@@ -780,7 +756,8 @@ function botHit(s, ci, now) {
   const t = slotTeam(s), d = DIFF[G.diff];
   // the plan made while setting up holds if the ball arrived as read (same height class, same bounce count)
   const pl = botMem[s] && botMem[s].plan;
-  const c = pl && pl.s === traj.shot.s && pl.overhead === ci.overhead && pl.bounces === ci.bounces ? pl.c : botChoice(s, ci.ball, ci.bounces, ci.overhead, ci.glass);
+  const c = pl && pl.s === traj.shot.s && pl.overhead === ci.overhead && pl.bounces === ci.bounces &&
+    !(Math.abs(ci.ball[2])<1.65 && ci.ball[1]<1.1) ? pl.c : botChoice(s, ci.ball, ci.bounces, ci.overhead, ci.glass);
   const aim = clamp(c.aim + (Math.random() - 0.5) * d.err * 0.6, -1, 1);
   // a quick ball leaves no time to set up: the shorter the time since the opponent's hit, the likelier a stretch
   const tAvail = now - traj.t0;
@@ -1627,7 +1604,7 @@ function peerHit(peer, c) {
   if (slot < 0 || slot === mySlot || h.s !== G.seq + 1) return;
   const shot = remoteShot(slot, h); if (!shot) return;
   if (G.phase === 'serve') { if (slot !== G.srv || !shot.sv) return; }
-  else if (G.phase === 'rally') { if (!traj || shot.sv || !hittableIdx(traj, idxAt(traj, shot.t0), shot.team)) return; }
+  else if (G.phase === 'rally') { if (!traj || shot.sv || (traj.shot.sv && slot!==serveReceiver()) || !hittableIdx(traj, idxAt(traj, shot.t0), shot.team)) return; }
   else return;
   G.seq = shot.s; G.shot = shot; G.phase = 'rally';
   pendingLocal = { s: shot.s, at: localNow(), by: slot };
@@ -1723,6 +1700,7 @@ function serverFrame(m,peer){
   }
   Net.hostSeenAt=localNow();
   Net.spectator=!!m.spectator;
+  if(Number.isSafeInteger(h.frame) && h.frame<=Net.lastFrame)return;
   Net.viewers=m.viewers||0;
   Net.tour=m.tour||null;
   Net.captain=!m.spectator && !m.tour && !m.ranked && h.sl.find(s=>s[0])?.[1]===peer;
@@ -1730,7 +1708,7 @@ function serverFrame(m,peer){
   applyHost(h);
   if(G && mySlot>=0){
     G.seed=h.seed;
-    if(!pendingLocal)fuego=h.charge[mySlot];
+    if(!pendingLocal && fin(h.charge?.[mySlot]))fuego=clamp(h.charge[mySlot],0,1);
     if(G.phase==='over')$('rematchBtn').classList.toggle('hidden',!Net.captain);
   }
 }
@@ -2207,6 +2185,7 @@ function reportStatus() {
 setInterval(reportStatus, 1000);
 document.addEventListener('visibilitychange', reportStatus);
 function exitToMenu() {
+  clearInput();
   if(replay.playing)endReplay();
   replay.reset();
   inGame = false; paused = false; G = null; traj = null; coach = null; coachHide();
@@ -2590,6 +2569,7 @@ function setupInput() {
   touch.addEventListener('pointerdown', (e) => {
     sound.unlock();
     e.preventDefault();
+    if(!inGame || paused || mySlot<0 || !['serve','rally'].includes(G?.phase))return;
     if (skipIntro()) return;   // the tap that skips the fly-over is not a shot
     try { touch.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
     const serving=G?.phase==='serve' && mySlot>=0 && G.srv===mySlot;
@@ -2649,7 +2629,7 @@ function setupInput() {
     const s = sw[e.pointerId]; if (!s) return;
     delete sw[e.pointerId]; dragSwipe = null;
     if(s.fired || e.type==='pointercancel')return;
-    if(s.serving && (G?.phase!=='serve' || G.srv!==mySlot || s.rid!==G.rid))return;
+    if(s.rid!==G?.rid || (s.serving && (G.phase!=='serve' || G.srv!==mySlot)))return;
     // ignore a still tail before release (speed = the stroke itself), timed by the real samples (the end used to be
     // stamped 16 ms after the last step, which made a slow dejada read as a fast drive)
     const moving = s.pts.filter((q) => q[2] <= s.lastMove + 1);
@@ -2665,7 +2645,8 @@ function setupInput() {
   };
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
-  const dropAllTouches = () => {
+  const dropAllTouches = clearInput = () => {
+    swipe=null; lastD=1e9; trail=[];
     for (const k in sw) delete sw[k];
     dragSwipe = null;
     if (joy.id !== null || joy.active) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); }
@@ -2679,11 +2660,7 @@ function setupInput() {
   addEventListener('blur', dropAllTouches);
   document.addEventListener('visibilitychange', () => { if (document.hidden) dropAllTouches(); });
   // the screen rotated or resized mid-touch: finger coordinates no longer mean the same thing
-  addEventListener('pf-relayout', () => {
-    for (const k in sw) delete sw[k];
-    dragSwipe = null; trail = [];
-    if (joy.id !== null) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); }
-  });
+  addEventListener('pf-relayout', dropAllTouches);
   // swipe trail drawing
   let painted = true;
   const draw = (t) => {
@@ -2720,9 +2697,11 @@ function setupInput() {
   };
   addEventListener('keydown', (e) => {
     if(!$('news').classList.contains('hidden')){if(e.code==='Escape')closeNews();return;}
-    keys[e.code] = true;
+    if(e.repeat)return;
     if(replay.playing){if(e.code==='Escape')endReplay();return;}
     if (!inGame || G?.phase==='over') return;
+    if(paused && e.code!=='Escape')return;
+    keys[e.code]=true;
     if (e.code === 'Space') { registerSwipe([[0, 0, 0], [0, 0, 60]]); e.preventDefault(); }
     if (e.code === 'KeyJ') registerSwipe([[0, 0, 0], [-60, -90, 60], [-90, -200, 120]]);
     if (e.code === 'KeyK') registerSwipe([[0, 0, 0], [0, -120, 60], [0, -240, 110]]);
@@ -2744,7 +2723,7 @@ function moveStart(pts) {
   return t0;
 }
 function registerSwipe(pts, hold = false, target) {
-  if (!inGame || paused || mySlot < 0) return;
+  if (!inGame || paused || mySlot < 0 || !['serve','rally'].includes(G?.phase)) return;
   const a = pts[0], b = pts[pts.length - 1];
   const dx = b[0] - a[0], dy = b[1] - a[1], dur = Math.max(0.03, (b[2] - moveStart(pts)) / 1000);
   let curve = 0;
@@ -2763,6 +2742,7 @@ function togglePause() {
   if (!inGame || (G && G.phase === 'over')) return;
   paused = !paused;
   if (paused) {
+    clearInput();
     if (!online) pauseStart = Date.now() / 1000;
     $('pauseNote').textContent = online ? 'Онлайн-матч продолжается, пока открыто меню.' : '';
     show('pause');

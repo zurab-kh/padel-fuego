@@ -159,6 +159,17 @@ export function computeTraj(shot, preview=false) {
     }
     let nx = x + st.vx * DT, ny = y + st.vy * DT, nz = z + st.vz * DT;
 
+    // A recovery can go around the post and enter through the far
+    // opening. It still has to enter the enclosure before landing.
+    if(!wasIn && !outcome){
+      if((z>0)!==(nz>0) && Math.abs(nx)>=C.W && sideOf(nz)===recv)crossed=true;
+      if(Math.abs(x)>C.W && Math.abs(nx)<=C.W){
+        const f=(Math.sign(x)*C.W-x)/(nx-x);
+        const az=Math.abs(z+f*(nz-z)),h=y+f*(ny-y);
+        if(az<=C.L && !inDoor(az,h) && h<=sideWall(az)[1])setOutcome(i,recv,'pared');
+      }
+    }
+
     // Net (0.88 m centre, 0.92 m at the posts)
     if (!exited && (z > 0) !== (nz > 0) && Math.abs(nx) < C.W) {
       const f = z / (z - nz);
@@ -200,7 +211,9 @@ export function computeTraj(shot, preview=false) {
       else if (!outcome && exitReason) { events.push({ t: (i+1) * DT - rest, type: 'floor', p: [nx, ny, nz], speed: imp }); setOutcome(i, team, exitReason); }
       if (!outcome && !exited) {
         const s = sideOf(nz);
-        if (!crossed) setOutcome(i, recv, 'net');
+        if (Math.abs(nx)>C.W || Math.abs(nz)>C.L) {
+          setOutcome(i,bounces ? team : recv,bounces ? 'puerta' : 'fuera');
+        } else if (!crossed) setOutcome(i, recv, 'net');
         else if (s === recv) {
           bounces++;
           if (bounces === 1 && shot.sv) {
@@ -276,7 +289,10 @@ export function spinAt(traj, t, out) {
 }
 
 export function idxAt(traj, t) {
-  return clamp(Math.floor((t - traj.t0) / C.DT), 0, traj.n);
+  // At epoch-sized timestamps subtracting t0 can round a planned
+  // contact down to the previous tick, even across a bounce.
+  const epsilon=Number.EPSILON*Math.max(1,Math.abs(t),Math.abs(traj.t0));
+  return clamp(Math.floor((t-traj.t0+epsilon)/C.DT),0,traj.n);
 }
 
 export function posAt(traj, t, out) {
@@ -327,15 +343,17 @@ export function serviceTarget(wide,depth,team,serverX){
 // Solve against the same 240 Hz aerodynamic integrator as computeTraj.
 // For a short serve, spend more time in flight rather than skimming the
 // tape. Shooting to a fixed arrival time also avoids frame-rounded bounces.
-function placedServe(p,tx,tz,T,side,top,paceOffset){
+function placedArc(p,tx,tz,T,side,top,paceOffset,clear=.235,maxTime=Infinity){
+  // A low pickup can be physically impossible. Budget the airtime, so
+  // a ball against the net can still hit it instead of launching skyward.
   const fraction=Math.abs(p[2]/(tz-p[2]));
-  const margin=1.21-(p[1]*(1-fraction)+C.R*fraction);
-  T=Math.max(T,Math.sqrt(2*margin/(C.G*fraction*(1-fraction))));
+  const margin=Math.max(0,C.NET_H+.095+clear-(p[1]*(1-fraction)+C.R*fraction));
+  T=Math.max(T,Math.sqrt(2*margin/(C.G*Math.max(.0001,fraction*(1-fraction)))));
   const v=[0,0,0];
   // Find the fastest safe arc first. Applying power before the clearance
   // constraint collapsed most of the slider into the exact same serve.
   for(let arc=0;arc<6;arc++){
-    const n=Math.ceil(T/C.DT);
+    const n=Math.ceil(Math.min(T,maxTime)/C.DT);
     T=n*C.DT;
     v[0]=(tx-p[0])/T;v[1]=(C.R-p[1])/T+C.G*(T+C.DT)*.5;v[2]=(tz-p[2])/T;
     let clearance=-1;
@@ -355,7 +373,8 @@ function placedServe(p,tx,tz,T,side,top,paceOffset){
       const gain=1.13/T;
       v[0]+=dx*gain;v[1]+=dy*gain;v[2]+=dz*gain;
     }
-    if(clearance>=.235){
+    if(T>=maxTime)return v;
+    if(clearance>=clear){
       if(paceOffset<C.DT*.5)return v;
       T+=paceOffset;
       paceOffset=0;
@@ -372,8 +391,14 @@ function placedServe(p,tx,tz,T,side,top,paceOffset){
 export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
   const v = [(tx - p[0]) / T, (C.R - p[1]) / T + 0.5 * C.G * T, (tz - p[2]) / T];
   const crosses = (p[2] > 0) !== (tz > 0);
+  // Don't iteratively add elevation to a full-speed punch from under
+  // the tape. Resolve speed and elevation together at a fixed landing.
+  if(crosses && Math.abs(p[2])<3.25 && (p[1]<1.32 || minClear>1)){
+    return placedArc(p,tx,tz,T,sp,top,0,Math.min(.2,minClear),minClear>1?2.45:1.55);
+  }
   let vyMin = -1e9;
   for (let it = 0; it < 22; it++) {
+    if(v[1]>14)break;
     const r = fly(p, v, top, sp);
     if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) {
       v[1] += 0.2 + (C.NET_H + minClear - r.netY) * 1.4; vyMin = v[1]; continue;
@@ -397,6 +422,8 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
   }
   // final pass: whatever happened, keep the landing spot (the flight time is the soft goal)
   for (let it = 0; it < 6; it++) {
+    // A blocked outside recovery must be allowed to miss the opening.
+    if(v[1]>14 || (tz-p[2])*v[2]<0) return placedArc(p,tx,tz,T,sp,top,0,.2,2.45);
     const r = fly(p, v, top, sp);
     if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) { v[1] += 0.2 + (C.NET_H + minClear - r.netY) * 1.4; continue; }
     const d0 = Math.max(0.3, Math.hypot(r.x - p[0], r.z - p[2])), d1 = Math.hypot(tx - p[0], tz - p[2]);
@@ -407,6 +434,7 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
     const a = Math.atan2(v[0], v[2]) + da;
     v[0] = Math.sin(a) * hs; v[2] = Math.cos(a) * hs;
   }
+  if(v[1]>14 || (tz-p[2])*v[2]<0) return placedArc(p,tx,tz,T,sp,top,0,.2,2.45);
   return v;
 }
 
@@ -613,6 +641,19 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   const exact = kind === 'por3' || placed;
   let tz = kind === 'serve' ? opp * depth : opp * clamp(depth, 0.7, 9.6);
   if (kind !== 'serve') tx = clamp(tx, -4.6, 4.6);
+  const distance=Math.abs(p[2]);
+  const pickup=kind!=='serve' && distance<3.25 && by<1.32;
+  if(pickup){
+    // Give up depth and width as the available launch angle closes.
+    // Use this same budget when comparing candidates before the hit.
+    const steep=clamp((1.15-by)/Math.max(.1,distance),0,1);
+    const depthLimit=(kind==='lob'?21:8)*distance/Math.max(.12,1.15-by);
+    tz=opp*Math.min(Math.abs(tz),Math.max(.85,depthLimit-distance),9.2-4*steep);
+    tx=clamp(tx,-4.45+steep,4.45-steep);
+    T=Math.max(T,Math.hypot(tx-p[0],tz-p[2])/(16-8*steep));
+    T=Math.min(T,kind==='lob'?2.45:1.55);
+    ctl=Math.min(ctl,.033);
+  }
   if (dry) return { kind, tx, tz, T, clear, pw, pressure, by };   // the plan only (tactics): where and how fast, no flight solved
   if(impact && !exact){
     const bite=impact.impulse*impact.oblique;
@@ -626,7 +667,12 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       sp+=clamp(impact.friction[0]*k,-.26,.26);
     }
   }
-  const v = placed ? placedServe(p,tx,tz,T,Math.round(sp*100)/100,Math.round(tp*100)/100,paceOffset)
+  if(pickup){
+    // Keep a steep lift from curling back onto the hitter's side.
+    sp=clamp(sp,-.55,.55);
+    tp=clamp(tp,-.7,.7);
+  }
+  const v = placed ? placedArc(p,tx,tz,T,Math.round(sp*100)/100,Math.round(tp*100)/100,paceOffset)
     : solve(p, tx, tz, T, sp, clear, tp);
   if(impact && !exact){
     // Retain assist for trajectory and clearance. Transfer the measured
@@ -639,7 +685,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     for(let i=0;i<3;i++){
       const tangent=slip*(blade[i]-n[i]*impact.normalSpeed)*.11;
       const drag=kind!=='serve' && impact.friction?impact.friction[i]*(touch?.055:.115):0;
-      v[i]+=n[i]*correction+tangent+drag;
+      v[i]+=(n[i]*correction+tangent+drag)*(pickup ? .4 : 1);
     }
   }
 
@@ -654,6 +700,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       const k = rnd();
       ePitch -= k * k * k * (q === 'stretch' ? 0.06 : 0.03) * (0.3 + pw) * (low ? 1.7 : 1) * Math.max(0.5, 1 - 0.09 * rc);
     }
+    if(pickup)ePitch=clamp(ePitch,-.07,.07);
     const vh = Math.hypot(v[0], v[2]), spd0 = Math.hypot(vh, v[1]) * (1 + eSpd);
     const th = Math.atan2(v[1], vh) + ePitch, yaw = Math.atan2(v[0], v[2]) + eYaw;
     v[0] = Math.sin(yaw) * Math.cos(th) * spd0; v[2] = Math.cos(yaw) * Math.cos(th) * spd0; v[1] = Math.sin(th) * spd0;
@@ -677,9 +724,12 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     if (!hittableIdx(traj, i, team)) { if (best && !traj.LIVE[i]) break; continue; }
     const bx = traj.P[i * 3], by = traj.P[i * 3 + 1], bz = traj.P[i * 3 + 2];
     const b = traj.B[i];
-    const out = Math.abs(bx) > C.W + 0.05;   // a ball still touching the side glass is played from inside, not via the door
-    const sx = clamp(bx - rs * 0.45, out ? -OUT_X : -4.7, out ? OUT_X : 4.7);
-    const sz = ts * clamp(ts * (bz + ts * 0.35), 0.5, out ? OUT_Z : 9.75);
+    if(by>2.6)continue; // above the shared arm reach
+    // At either doorway take a backhand if it saves a trip outside.
+    const door=Math.abs(bx)>C.W && Math.abs(bx)<C.W+.46 && inDoor(Math.abs(bz),by);
+    const out = !door && Math.abs(bx) > C.W + 0.05;   // a ball still touching the side glass is played from inside, not via the door
+    const sx = clamp(bx - (door?Math.sign(bx):rs) * 0.45, out ? -OUT_X : -4.7, out ? OUT_X : 4.7);
+    const sz = ts * clamp(ts * bz + .35, .5, door ? .9 : out ? OUT_Z : 9.75);
     const t = traj.t0 + i * C.DT;
     const avail = t - now - reaction;
     // inside ↔ outside only through your half of the opening at the net, on that side

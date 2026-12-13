@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Match} from '../lib/match.mjs';
+import {C,computeTraj,makeShot,idxAt,hittableIdx} from '../public/js/physics.js';
+import {clampHalf,courtReach} from '../public/js/engine/bounds.js';
+import {shotRandom} from '../public/js/engine/competition.js';
+import {chooseServe,chooseShot} from '../public/js/tactics.js';
+
+const arena=(n=4,diff=1,seed=1)=>new Match({now:10,diff,seed,
+  slots:[[1,'a'],...Array.from({length:n-1},()=>[0,''])]});
+function shortServe(n,diff,seed,parity,st,wide){
+  const g=arena(n,diff,seed);
+  if(parity){g.score.p[0]=1;g.newRally(11)}
+  const aim=(wide-2.5)/2.5*(parity?1:-1);
+  assert.ok(g.input(0,{rid:g.rid,ts:12,hit:{s:1,t0:11.86,kind:'serve',power:seed/10,st,aim,wide,depth:.38}},12));
+  return g;
+}
+
+test('two recorded low pickups land in play, including the original flat drive',()=>{
+  for(const p of [[-.124,.617,-.497],[.106,.585,-.49]]){
+    const c=chooseShot({ball:p,team:1,bounces:1,opps:[{x:2,z:7},{x:-2,z:3}],rnd:()=>.5});
+    assert.equal(c.kind,'slice');
+    for(const kind of ['drive',c.kind]){
+      const shot=makeShot({kind,p,team:1,aim:Math.sign(p[0])*.85,power:.9,rnd:()=>.5});
+      const {events:[e]}=computeTraj(shot);
+      assert.equal(e.type,'floor');
+      assert.ok(e.p[2]>0 && e.p[2]<C.L && Math.abs(e.p[0])<C.W);
+      assert.ok(shot.v[1]<7);
+    }
+  }
+});
+
+test('both diagonals, all serve types and levels, solo and doubles, no instant wild returns',()=>{
+  let returns=0;
+  for(const n of [2,4])for(const diff of [0,1,2])for(const parity of [0,1])
+    for(const st of ['flat','kick','slice'])for(const wide of [.07,2.4,4.895])for(let seed=1;seed<=10;seed++){
+      const g=shortServe(n,diff,seed,parity,st,wide);
+      const bounce=g.shot.t0+g.traj.events[0].t;
+      for(let i=0;i<345 && g.seq===1 && g.phase==='rally';i++)g.tick(12+i/60);
+      if(g.seq===1){assert.equal(wide,4.895);continue}
+      returns++;
+      assert.equal(g.shot.by,g.receiver);
+      assert.ok(g.shot.t0>=bounce && g.shot.v[2]>0 && g.shot.v[1]<8);
+      assert.notEqual(g.traj.outcome.reason,'fuera');
+    }
+  assert.ok(returns>900);
+});
+
+test('low returns and lobs stay finite and travel forward for either team',()=>{
+  const rnd=shotRandom(991);
+  for(const kind of ['drive','volley','slice','drop','lob','chiquita'])
+    for(const x of [-4,0,4])for(const y of [.23,.42,.71,.96,1.1,1.23])
+      for(const z of [.08,.25,.5,.75,1,1.4,2,3])for(let i=0;i<10;i++){
+        const team=i%2,sign=1-2*team;
+        const shot=makeShot({kind,p:[x,y,sign*z],team,aim:rnd()*2-1,power:rnd(),spin:rnd()*2-1,
+          rnd,skill:1.75,run:4,inSpd:7,q:['good','perfect','stretch'][i%3]});
+        assert.ok(shot.v.every(Number.isFinite));
+        assert.ok(shot.v[2]*sign<0 && shot.v[1]<(kind==='lob'?16:10),JSON.stringify(shot));
+      }
+});
+
+test('server and client respect the fence, opening and reach on both halves',()=>{
+  for(const team of [0,1])for(const side of [-1,1]){
+    const sign=1-team*2;
+    const p={x:side*5.4,z:sign*3,vx:side*4,vz:0};
+    clampHalf(p,team,side*4.7,p.z);
+    assert.ok(Math.abs(p.x)<=4.751);
+    assert.ok(!courtReach(p,[side*5.3,1,p.z]));
+    p.z=sign*.65;
+    assert.ok(courtReach(p,[side*5.3,1,p.z]));
+    p.x=side*5.1;
+    clampHalf(p,team,side*4.7,p.z);
+    assert.equal(p.x,side*5.1);
+    assert.ok(!courtReach({x:side*5.5,z:sign*6},[side*4.7,1,sign*6]));
+  }
+});
+
+test('outside recovery may go around a post but cannot cross solid mesh or land outside',()=>{
+  for(const side of [1,-1]){
+    const shot={team:0,p:[side*5.55,.75,.32],v:[-side*4,1,-7],t0:0};
+    const tr=computeTraj(shot);
+    assert.equal(tr.events[0].type,'floor');
+    assert.equal(tr.outcome.winner,0);
+    assert.equal(computeTraj({...shot,p:[side*5.55,.75,3]}).outcome.reason,'pared');
+    assert.equal(computeTraj({...shot,v:[side,1,-7]}).outcome.reason,'fuera');
+  }
+});
+
+test('exact tick lookup and service bounce eligibility agree at non-zero match times',()=>{
+  const g=shortServe(4,1,3,1,'slice',.07);
+  const tr=g.traj;
+  const hit=tr.B.findIndex(b=>b===1);
+  for(const t0 of [tr.t0,1797194800.366]){
+    const clock={...tr,t0};
+    for(let i=0;i<=tr.n;i++)assert.equal(idxAt(clock,t0+i*C.DT),i);
+  }
+  assert.ok(!hittableIdx(tr,hit-1,1));
+  assert.ok(hittableIdx(tr,g.plan.i,1));
+  assert.equal(g.receiver,3);
+  assert.ok(!g.strike(2,{kind:'drive'},g.plan.t,true,g.players[3]));
+});
+
+test('bot service mix clears the tape, including second serves and both sides',()=>{
+  const rnd=shotRandom(13),types=new Set();
+  for(const team of [0,1])for(const x of [-2.3,2.3])for(const second of [false,true])
+    for(const level of [0,1,2])for(let i=0;i<20;i++){
+      const s=1-team*2,pick=chooseServe(team,x,level,second,rnd);
+      types.add(pick.st);
+      const sh=makeShot({...pick,p:[x+s*C.SERVE_X,.85,s*7.25],serverX:x,team,stype:pick.st,rnd});
+      const {events,outcome}=computeTraj(sh);
+      assert.equal(events[0].type,'floor');
+      assert.notEqual(outcome.reason,'let');
+      assert.ok(Math.abs(events[0].p[0]+Math.sign(x)*pick.wide)<.01);
+      assert.ok(Math.abs(events[0].p[2]+s*pick.depth)<.01);
+    }
+  assert.equal(types.size,3);
+});
+
+test('server uses placed serves and recovers from a missed intercept without a phantom hit',()=>{
+  const g=new Match({now:10,slots:[[0,''],[0,'']],seed:9});
+  g.tick(13);
+  assert.equal(g.shot.sv,1);
+  assert.equal(g.traj.events[0].type,'floor');
+  assert.ok(g.plan);
+  g.plan.t=13.01; // force the first attempt before a legal contact
+  g.tick(13.02);
+  assert.equal(g.seq,1);
+  assert.ok(g.plan && g.plan.t>13.02);
+});
+
+test('timeout, let on second serve, double fault and stale input do not double-count',()=>{
+  const g=arena();
+  g.tick(26);
+  assert.equal(g.faults,1);
+  assert.match(g.msg.b,/время/);
+  const old=g.rid;
+  g.input(0,{rid:old,ts:26,x:4,z:2},26);
+  assert.equal(g.players[0].stamp,-Infinity);
+  g.tick(28);
+  g.award(29,'let',-1);
+  assert.equal(g.faults,1);
+  assert.deepEqual(g.score.p,[0,0]);
+  g.tick(31);g.tick(46);g.tick(46.1);
+  assert.deepEqual(g.score.p,[0,1]);
+  assert.equal(g.faults,0);
+  assert.equal(g.msg.b,'двойная ошибка');
+  g.tick(49);
+  assert.ok(!g.input(0,{rid:old,ts:49,hit:{s:1,t0:49,kind:'serve'}},49));
+  assert.equal(g.seq,0);
+});
