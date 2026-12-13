@@ -4,6 +4,69 @@ import {C,computeTraj,makeShot,serviceTarget,netH} from '../public/js/physics.js
 import {beginService,steerService,servicePower} from '../public/js/engine/service.js';
 import {Match} from '../lib/match.mjs';
 
+import {pointerRole,stickSide,steerStick} from '../public/js/engine/controls.js';
+import {driveManual,driveVelocity,movement} from '../public/js/engine/stride.js';
+
+test('movement is independent of the serve pointer from aiming through wind-up',()=>{
+  for(const lefty of [true,false]){
+    const x=lefty?730:140;
+    const onStick=stickSide(x,870,lefty);
+    assert.ok(onStick);
+    assert.ok(!stickSide(870-x,870,lefty));
+    const role=opts=>pointerRole({serving:true,touch:true,onStick,...opts});
+    assert.equal(role({}),'stroke'); // one thumb still serves from anywhere
+    assert.equal(role({stroke:{onStick:false}}),'stick');
+    assert.equal(role({onStick:false,stroke:{onStick:true}}),'swap');
+    assert.equal(role({committed:true}),'stick');
+    assert.equal(role({committed:true,onStick:false}),'ignore');
+    assert.equal(role({committed:true,stickDown:true}),'ignore');
+    assert.equal(role({serving:false}),'stick');
+    assert.equal(role({serving:false,stickDown:true,onStick:false}),'stroke');
+    assert.equal(role({serving:false,stroke:{},stickDown:true}),'ignore');
+  }
+});
+
+test('floating stick responds to short movements and reverses without retracing excess travel',()=>{
+  for(const scale of [1,1.15,1.45]){
+    const joy={ox:130,oy:300};
+    const move=(x,y)=>steerStick(joy,130+x*scale,300+y*scale,scale);
+    move(1,1);
+    assert.equal(Math.hypot(joy.vx,joy.vy),0);
+    move(0,-4);
+    assert.ok(joy.vy<0 && joy.vy>-.1);
+    move(0,-145);
+    assert.ok(Math.abs(joy.vy+1)<1e-8);
+    move(0,-138);
+    assert.ok(joy.vy>-.99);
+    move(0,-100);
+    assert.ok(joy.vy>0);
+    move(150,0);
+    assert.ok(Math.abs(Math.hypot(joy.vx,joy.vy)-1)<1e-8);
+  }
+});
+
+test('manual starts, turns and stops respond sooner at the same top speed',()=>{
+  for(const hz of [30,60,120]){
+    const player={vx:0,vz:0},bot={vx:0,vz:0};
+    const run=(target,n)=>{
+      for(let i=0;i<n;i++){
+        driveManual(player,0,target,1/hz);
+        driveVelocity(bot,0,target,1/hz);
+        assert.ok(Math.abs(player.vz)<=movement.speed);
+      }
+    };
+    run(-movement.speed,1);
+    assert.ok(player.stepZ<0 && player.vz<bot.vz);
+    run(-movement.speed,hz/6-1);
+    assert.ok(-player.vz>movement.speed*.9 && -bot.vz<movement.speed*.9);
+    run(movement.speed,hz/6);
+    assert.ok(player.vz>0 && player.vz>bot.vz);
+    run(movement.speed,hz);
+    run(0,hz/6);
+    assert.ok(player.vz<.3 && player.vz<bot.vz);
+  }
+});
+
 test('thumb steering works from either side, independent of the court projection',()=>{
   for(const [w,h] of [[411,884],[884,411]])for(const team of [0,1])for(const x of [-2.3,2.3]){
     for(const start of [.28,.72]){

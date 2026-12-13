@@ -11,7 +11,8 @@ import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection, advanceBallDelay } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, serviceTarget, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
-import {driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,coverLane} from './engine/stride.js';
+import {pointerRole,stickSide,steerStick} from './engine/controls.js';
+import {driveManual,manualMovement,driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,coverLane} from './engine/stride.js';
 import { chooseShot, chooseServe, PRO, pro, proContact, attackPlan, proForm } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { openScene } from './scene.js';
@@ -814,18 +815,28 @@ const keys = {};
 function updateMe(dt, now) {
   if (mySlot < 0 || !players[mySlot]) return;
   const p = players[mySlot], t = slotTeam(mySlot), ts = teamSign(t), rs = rightSign(t);
-  let kx = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
-  let ky = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0);
-  let jx = joy.active ? joy.vx : kx, jy = joy.active ? joy.vy : ky;
+  // Strike from the fixed service position, then consume the held axis
+  // in this same simulation step. Never wait for the server echo.
+  if(pendingServe && (G.phase!=='serve' || G.srv!==mySlot || pendingServe.rid!==G.rid))pendingServe=null;
+  if (pendingServe && now >= pendingServe.at) {
+    const g = pendingServe.g; pendingServe = null;
+    const sh=playerServe(g,Net.arena?shotRandom(G.seed+G.seq):Math.random);
+    if(Net.arena)sh.intent={kind:'serve',st:sh.st,aim:g.aim,power:g.power,wide:g.wide,depth:g.depth};
+    fireShot(sh, now);
+  }
+  const kx = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
+  const ky = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0);
+  const analog=joy.active && (joy.vx!==0 || joy.vy!==0);
+  const jx=analog?joy.vx:kx,jy=analog?joy.vy:ky;
   const mag = Math.hypot(jx, jy);
   const serving = G.phase === 'serve' && G.srv === mySlot;
   if (serving) driveVelocity(p,0,0,dt,22);
-  else if (mag > 0.08) {
+  else if (mag > 0) {
     const m = Math.min(1, mag);
     const wx = (jx / mag) * m * rs * movement.speed, wz = (jy / mag) * m * ts * movement.speed;
     const plant = swipe && G.phase==='rally' && traj && p.plant?.shot===traj.shot
       ? plantScale(p, wx, wz, p.plant, now) : 1;
-    driveVelocity(p,wx*plant,wz*plant,dt);
+    driveManual(p,wx*plant,wz*plant,dt);
   } else if (G.phase === 'point' && now - G.phaseAt > walkBackFrom(p)) {
     walkBack(p, mySlot, now, dt);
   } else {
@@ -833,18 +844,11 @@ function updateMe(dt, now) {
     // the ball arrives within 0.6 s, the player takes that last small step; otherwise they stand still.
     const ic = G.phase === 'rally' && ballComing(t, now) && designated(t, now) === mySlot ? getIC(mySlot, now, 3, 0.02) : null;
     if (ic && ic.t - now < 0.6 && Math.hypot(ic.x - p.x, ic.z - p.z) < 0.3) moveToward(p, ic.x, ic.z, 1.6, dt);
-    else driveVelocity(p,0,0,dt,movement.friction);
+    else driveManual(p,0,0,dt);
   }
   const ox = p.x, oz = p.z;
   p.x += p.stepX; p.z += p.stepZ; clampHalf(p, t, ox, oz);
 
-  if (pendingServe && (!serving || pendingServe.rid !== G.rid)) pendingServe = null;
-  if (pendingServe && now >= pendingServe.at) {
-    const g = pendingServe.g; pendingServe = null;
-    const sh=playerServe(g,Net.arena?shotRandom(G.seed+G.seq):Math.random);
-    if(Net.arena)sh.intent={kind:'serve',st:sh.st,aim:g.aim,power:g.power,wide:g.wide,depth:g.depth};
-    fireShot(sh, now);
-  }
   // closest pass of the incoming ball (for early / late timing)
   if (G.phase === 'rally' && traj) {
     if (cmin.s !== traj.shot.s) { cmin.s = traj.shot.s; cmin.d = 1e9; cmin.t = 0; }
@@ -995,7 +999,7 @@ function timingInfo(now) {
   let best = 1e9, bi = -1;
   // Extrapolate only the last step. A long prediction assumes the player
   // would keep sprinting straight through the ball after releasing input.
-  const stop = Math.min(.13, Math.hypot(p.vx,p.vz)/(2*movement.braking));
+  const stop = Math.min(.13, Math.hypot(p.vx,p.vz)/(2*manualMovement.braking));
   for (let i = i0; i < Math.min(traj.n, i0 + 260); i += 2) {
     if (!hittableIdx(traj, i, t)) continue;
     const bx = traj.P[i * 3], by = traj.P[i * 3 + 1], bz = traj.P[i * 3 + 2];
@@ -2588,46 +2592,65 @@ function setupInput() {
   // iPhone Safari: a drag on the court must never scroll the page (that brings Safari's bars back and cancels the
   // finger, so the stick or the swipe would die mid-move); pointer events alone cannot stop iOS from scrolling
   touch.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  const ring=$('joy'),knob=$('knob');
+  function stopStick(){
+    joy.id=null;joy.active=false;joy.vx=joy.vy=0;
+    ring.classList.remove('on');
+  }
+  function moveStick(x,y){
+    steerStick(joy,x,y,window.__pfFit?.hk || 1);
+    ring.style.left=joy.ox+'px';ring.style.top=joy.oy+'px';
+    knob.style.transform='translate('+joy.dx+'px,'+joy.dy+'px)';
+  }
+  function startStick(id,x,y,atX=x,atY=y){
+    joy.id=id;joy.active=true;joy.ox=x;joy.oy=y;
+    moveStick(atX,atY);
+    ring.classList.add('on');
+  }
+  // Use event times for swipe velocity, even when several samples are
+  // delivered together after a slow render.
+  const sampleTime=e=>e.timeStamp>0 && e.timeStamp<1e12 ? e.timeStamp : performance.now();
   touch.addEventListener('pointerdown', (e) => {
     sound.unlock();
     e.preventDefault();
     if(!inGame || paused || mySlot<0 || !['serve','rally'].includes(G?.phase))return;
-    if (skipIntro()) return;   // the tap that skips the fly-over is not a shot
-    try { touch.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
-    const serving=G?.phase==='serve' && mySlot>=0 && G.srv===mySlot;
-    if(serving && (pendingServe || (!e.isPrimary && Object.keys(sw).length)))return;
-    const left = !serving && (S.lefty ? e.clientX > innerWidth * 0.55 : e.clientX < innerWidth * 0.45) && e.pointerType !== 'mouse';
-    // a primary touch means no other finger is down: a stick or swipe still on record lost its release (a notification,
-    // an edge gesture, a call) and must not leave the stick dead until the app is restarted
-    if (e.isPrimary && e.pointerType === 'touch') {
-      for (const k in sw) delete sw[k];
-      if (joy.id !== null) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); }
+    if (skipIntro()) return;
+    if (e.isPrimary && e.pointerType==='touch') {
+      // A new primary touch recovers a missing release after an iOS overlay.
+      for(const id in sw)delete sw[id];
+      dragSwipe=null;stopStick();
     }
-    if (left && joy.id === null) {
-      joy.id = e.pointerId; joy.ox = e.clientX; joy.oy = e.clientY; joy.vx = joy.vy = 0; joy.active = true;
-      const j = $('joy'); j.style.left = e.clientX + 'px'; j.style.top = e.clientY + 'px'; j.classList.add('on');
-      $('knob').style.transform = 'translate(0,0)';
-    } else {
-      const s=sw[e.pointerId]={pts:[[e.clientX,e.clientY,performance.now()]],lastMove:performance.now(),fired:false,serving,rid:G?.rid};
-      if(serving){
-        s.windupStart=e.timeStamp;
-        s.pad=beginService(e.clientX,e.clientY,innerWidth,innerHeight,myTeam(),players[mySlot].x);
-        dragSwipe={at:localNow(),dx:0,dy:0,dur:.04,curve:0,hold:false,target:s.pad};
-      }
+    const serving=G.phase==='serve' && G.srv===mySlot;
+    const onStick=e.pointerType!=='mouse' && stickSide(e.clientX,innerWidth,S.lefty);
+    const stroke=Object.values(sw).find(s=>!s.fired);
+    const role=pointerRole({serving,committed:!!(pendingServe||swipe),onStick,
+      stickDown:joy.active,stroke,touch:e.pointerType==='touch'});
+    if(role==='ignore')return;
+    try { touch.setPointerCapture(e.pointerId); } catch (er) { /* implicit capture on touch */ }
+    if(role==='stick'){
+      startStick(e.pointerId,e.clientX,e.clientY);
+      return;
+    }
+    if(role==='swap'){
+      const a=stroke.pts[0],b=stroke.pts[stroke.pts.length-1];
+      startStick(stroke.id,a[0],a[1],b[0],b[1]);
+      delete sw[stroke.id];trail=[];
+    }
+    const now=sampleTime(e);
+    const s=sw[e.pointerId]={id:e.pointerId,onStick,pts:[[e.clientX,e.clientY,now]],lastMove:now,fired:false,serving,rid:G.rid};
+    if(serving){
+      s.windupStart=e.timeStamp;
+      s.pad=beginService(e.clientX,e.clientY,innerWidth,innerHeight,myTeam(),players[mySlot].x);
+      dragSwipe={at:localNow(),dx:0,dy:0,dur:.04,curve:0,hold:false,target:s.pad};
     }
   });
   touch.addEventListener('pointermove', (e) => {
     if (e.pointerId === joy.id) {
-      // the base stays where the thumb first landed; past the rim the knob just pins to the edge (full speed)
-      let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
-      const d = Math.hypot(dx, dy), R = 52 * ((window.__pfFit && window.__pfFit.hk) || 1);
-      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
-      joy.vx = dx / R; joy.vy = dy / R;
-      $('knob').style.transform = `translate(${dx}px,${dy}px)`;
+      moveStick(e.clientX,e.clientY);
     } else if (sw[e.pointerId]) {
       const s = sw[e.pointerId], pts = s.pts;
       if (s.fired) return;
-      const tN = performance.now();
+      const tN = sampleTime(e);
       // still or moving: the finger's speed over the last ~80 ms (a per-sample step test said a slow but steady
       // swipe was "held" — and turned it into a lob — more often the faster the screen reports touches)
       let k0 = 0;
@@ -2647,10 +2670,12 @@ function setupInput() {
     }
   });
   const end = (e) => {
-    if (e.pointerId === joy.id) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); return; }
+    if (e.pointerId === joy.id) { stopStick(); return; }
     const s = sw[e.pointerId]; if (!s) return;
-    delete sw[e.pointerId]; dragSwipe = null;
-    if(s.fired || e.type==='pointercancel')return;
+    delete sw[e.pointerId];
+    if(s.fired)return;
+    dragSwipe=null;
+    if(e.type==='pointercancel')return;
     if(s.rid!==G?.rid || (s.serving && (G.phase!=='serve' || G.srv!==mySlot)))return;
     // ignore a still tail before release (speed = the stroke itself), timed by the real samples (the end used to be
     // stamped 16 ms after the last step, which made a slow dejada read as a fast drive)
@@ -2658,10 +2683,10 @@ function setupInput() {
     moving.push([e.clientX, e.clientY, s.lastMove]);
     // the GLOBO hint was on screen: what the hint promised is what is played
     const a = s.pts[0], dy = e.clientY - a[1], dx = e.clientX - a[0];
-    const held = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87 && performance.now() - s.lastMove >= HOLD_HINT;
+    const held = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87 && sampleTime(e) - s.lastMove >= HOLD_HINT;
     if(s.pad){
       steerService(s.pad,e.clientX,e.clientY,(e.timeStamp-s.windupStart)/1000);
-      if(s.pad.swing?.dy<0 && performance.now()-s.lastMove>=HOLD_HINT)s.pad.held=true;
+      if(s.pad.swing?.dy<0 && sampleTime(e)-s.lastMove>=HOLD_HINT)s.pad.held=true;
     }
     registerSwipe(moving,held,s.pad);
   };
@@ -2671,13 +2696,13 @@ function setupInput() {
     swipe=null; lastD=1e9; trail=[];
     for (const k in sw) delete sw[k];
     dragSwipe = null;
-    if (joy.id !== null || joy.active) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); }
+    stopStick();
     for (const k in keys) keys[k] = false;
   };
   // capture lost without a pointerup (iOS does this under system overlays): free the stick, never fire a stray shot
   touch.addEventListener('lostpointercapture', (e) => {
-    if (e.pointerId === joy.id) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); }
-    else if (sw[e.pointerId]) { delete sw[e.pointerId]; dragSwipe = null; }
+    if (e.pointerId === joy.id) stopStick();
+    else if (sw[e.pointerId]) { if(!sw[e.pointerId].fired)dragSwipe=null;delete sw[e.pointerId]; }
   });
   addEventListener('blur', dropAllTouches);
   document.addEventListener('visibilitychange', () => { if (document.hidden) dropAllTouches(); });
@@ -2746,6 +2771,7 @@ function moveStart(pts) {
 }
 function registerSwipe(pts, hold = false, target) {
   if (!inGame || paused || mySlot < 0 || !['serve','rally'].includes(G?.phase)) return;
+  if(G.phase==='serve' && G.srv===mySlot && (pendingServe || swipe))return;
   const a = pts[0], b = pts[pts.length - 1];
   const dx = b[0] - a[0], dy = b[1] - a[1], dur = Math.max(0.03, (b[2] - moveStart(pts)) / 1000);
   let curve = 0;

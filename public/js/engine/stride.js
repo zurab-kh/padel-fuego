@@ -38,22 +38,29 @@ export const movement = {
   splitDuration: .38, lean: .105, turnRate: 15, breathPeriod: 3.65,
 };
 
+// More responsive starts and reversals for manual input only. Same top
+// speed and collision constraints as before, independent of bot tuning.
+export const manualMovement={acceleration:40,braking:51,response:21,friction:24};
+export function driveManual(p,wx,wz,dt){
+  driveVelocity(p,wx,wz,dt,manualMovement.response,manualMovement);
+}
+
 // Integrate bounded acceleration and exponential drag together. Split at
 // 120 Hz so a reversal crosses zero on the same foot even on a slow frame.
 // stepX/stepZ are this step's displacement. The caller still owns court clipping.
-export function driveVelocity(p, wx, wz, dt, response = movement.response) {
+export function driveVelocity(p, wx, wz, dt, response = movement.response, profile = movement) {
   const time = Math.max(0, Math.min(dt, .12));
   p.stepX = p.stepZ = p.ax = p.az = 0;
   if (!time) return;
   const count = Math.ceil(time * 120), h = time / count;
   const startX = p.vx, startZ = p.vz;
   const idle = wx === 0 && wz === 0;
-  const rate = idle ? Math.max(response, movement.friction) : response;
+  const rate = idle ? Math.max(response, profile.friction) : response;
   const blend = -Math.expm1(-rate * h);
   for (let i=0; i<count; i++) {
     const dx = wx - p.vx, dz = wz - p.vz;
     const braking = p.vx * dx + p.vz * dz < 0;
-    const limit = braking ? movement.braking : movement.acceleration;
+    const limit = braking ? profile.braking : profile.acceleration;
     const k = Math.min(blend, limit * h / Math.max(Math.hypot(dx,dz), 1e-8));
     p.stepX += (p.vx + .5 * dx * k) * h;
     p.stepZ += (p.vz + .5 * dz * k) * h;
