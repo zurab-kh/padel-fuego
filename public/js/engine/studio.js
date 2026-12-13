@@ -6,7 +6,23 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
   const el=id=>document.getElementById(id);
   const views=Array.from(document.querySelectorAll('[data-look]'));
   let mode=0,model=null,time=0,venue=-1,lag=0,index=0,frozen=false;
-  const freeze=el('freezeStroke');
+  const freeze=el('freezeStroke'),portrait=el('portraitView');
+  const angle=el('strokeAngle');
+  const angles=[-.34,1.22,Math.PI+.24];
+  const nextView=['Сбоку','Со спины','Спереди'];
+  let closeUp=false,view=0,orbit=angles[0];
+  angle.onclick=()=>{
+    view=(view+1)%angles.length;
+    angle.textContent=nextView[view];
+  };
+  const target=scene.camera.position.clone();
+  function frameHead(on){
+    closeUp=on;
+    portrait.textContent=on?'Во весь рост':'Крупный план';
+    portrait.setAttribute('aria-pressed',String(on));
+    scene.setPortrait(on?25:0);
+  }
+  portrait.onclick=()=>frameHead(!closeUp);
   const shots=[
     ['Форхенд','drive',1,1],['Бэкхенд','drive',1,-1,false],['Подача','serve',.85,1],
     ['Смэш','smash',2.12,1],['Резаный','slice',.78,-1],['С лёта','volley',1.25,1],
@@ -57,6 +73,9 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
   function close(){
     if(mode===3)scene.setBall(ball,false);
     if(model)scene.removePlayer(model);
+    if(closeUp)frameHead(false);
+    angle.hidden=portrait.hidden=true;
+    view=0;orbit=angles[0];angle.textContent=nextView[0];
     model=null;mode=0;freeze.hidden=true;frozen=false;
     scene.debugCam(null);
     el('catalog').hidden=true;
@@ -68,6 +87,7 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     mode=v;time=0;venue=city();scene.setVenue(venue);scene.setView(0);
     scene.setBall([0,0,0],false);
     model=scene.makePlayer(1,'',false,prog.hero,prog.cap);
+    portrait.hidden=v!==1 || !model.bones?.Head;
     if(model.label)model.label.visible=false;
     if(v!==2 && model.stance){
       // A soft contact patch at each sole uses the existing shadow texture.
@@ -88,7 +108,7 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     }
     el('modelName').textContent=v===1?heroes[prog.hero].n:r.name;
     el('catalog').hidden=false;
-    if(v===3){freeze.hidden=false;showShot();}
+    if(v===3){angle.hidden=freeze.hidden=false;showShot();}
     for(const b of views)b.setAttribute('aria-pressed',String(+b.dataset.look===v));
   }
   function change(d){
@@ -101,7 +121,9 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
       prog.racket=list[(i+d+list.length)%list.length].id;
       store.set('racket',prog.racket);
     }
+    const keepFocus=closeUp;
     refresh();open(mode);
+    if(keepFocus && !portrait.hidden)frameHead(true);
   }
   views.forEach(b=>b.onclick=()=>open(Number(b.dataset.look)));
   el('nextModel').onclick=()=>change(1);
@@ -110,21 +132,42 @@ export function createStudio({scene,city,heroes,rackets,prog,store,refresh}) {
     update(dt){
       lag+=dt;
       if(lag<1/45-0.0005)return;
-      dt=Math.min(0.06,lag);lag=0;time+=dt;
+      dt=Math.min(0.06,lag);lag=0;if(!frozen)time+=dt;
       if(city()!==venue){venue=city();scene.setVenue(venue)}
       const hero=mode!==2,cam=scene.camera,narrow=cam.aspect<=1;
       const lens=Math.tan(cam.fov*Math.PI/360);
-      const distance=(mode===3?1.64:hero?1.31:.43)/lens*(narrow?1.18:1);
+      const span=mode===3?(shots[index].over?1.51:1.32):hero?1.31:.43;
+      const distance=span/lens*(narrow?1.18:1);
       const x=narrow?0:distance*lens*Math.min(0.52,cam.aspect*0.20);
-      const y=mode===3?1.08:hero?.86:1.10;
+      const y=mode===3?(shots[index].over?1.16:.94):hero?.86:1.10;
       if(mode===3){
-        scene.debugCam([x-distance*.33,y+.14,4+distance*.945],[x,y,4]);
+        // Keep the frame still while the camera circles the player.
+        const delta=angles[view]-orbit;
+        orbit+=Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-dt*11));
+        const sn=Math.sin(orbit),cs=Math.cos(orbit);
+        // In portrait, centre the player and blade together. Otherwise a
+        // wide forehand can leave the frame when seen from behind.
+        const cp=shots[index].cp;
+        const aim=narrow?.38*(cp[0]*cs-(cp[2]-4)*sn):x;
+        const cx=aim*cs,cz=4-aim*sn;
+        scene.debugCam([cx+distance*sn,y+.21,cz+distance*cs],[cx,y,cz]);
         if(!frozen)sample((time%3.38)*.5-.63,dt*.5);
         return dt;
       }
       scene.debugCam(hero?[x+.095*distance,1.32,4+.995*distance]:[x,y,4+distance],[x,y,4]);
       if(hero)scene.posePlayer(model,{x:0,z:4,preview:true,previewTime:time,yaw:-0.05,speed:0,mvx:0,mvz:0,split:2,mood:0,ball:[0,1.3,9]},dt);
       else model.paddle.rotation.set(0.08,time*0.82,-0.27,'ZXY');
+      if(closeUp){
+        model.bones.Head.getWorldPosition(target);
+        // Long lens keeps facial proportions stable. Keep space under the
+        // chin for the selector in portrait and beside it in landscape.
+        const span=narrow?Math.max(.34,.176/cam.aspect):.302;
+        const d=span/lens,turn=.095+.18*Math.sin(time*.49);
+        const focus=target.y+(narrow?-.011:.061);
+        const offset=narrow?0:span*Math.min(.52,cam.aspect*.2);
+        const centre=target.x+offset;
+        scene.debugCam([centre+d*Math.sin(turn),target.y+.133,target.z+d*Math.cos(turn)],[centre,focus,target.z]);
+      }
       return dt;
     }};
 }

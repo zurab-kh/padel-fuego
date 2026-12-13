@@ -5,6 +5,7 @@ import {aimBone} from './limb.js';
 import {resetStance,plantLegs} from './footwork.js';
 import {movement} from './stride.js';
 import {turnBody,receiveStep} from './kinematics.js';
+import {balanceChest} from './posture.js';
 import {advanceMotion} from './dynamics.js';
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
@@ -232,19 +233,6 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       pm.bones.Spine1?.rotateX(.013*breath);
       pm.bones.Spine2?.rotateX(.008*breath);
     }
-    // Use the actual feet of the blended clip as the running clock so
-    // the arms stay in step during transitions from shuffle to sprint.
-    swing.run=st.preview||st.mood?0:smooth(.35,4.2,sp)*(1-swing.weight)*(1-swing.serveReady);
-    if(swing.run>0 && pm.bones.RightFoot && pm.bones.LeftFoot){
-      pm.bones.RightFoot.getWorldPosition(_v1);
-      pm.bones.LeftFoot.getWorldPosition(_v2);
-      _v1.sub(_v2);
-      const stride=-(_v1.x*Math.sin(base+pm.yaw)+_v1.z*Math.cos(base+pm.yaw));
-      pm.pump=(pm.pump||0)+(Math.tanh(stride*2.1)-(pm.pump||0))*damp(32,dt);
-      pm.bones.Spine1?.rotateY(-pm.pump*.082*swing.run);
-      pm.bones.Spine2?.rotateX(.046*swing.run);
-    }else pm.pump=0;
-    swing.pump=pm.pump*swing.run;
     // smash hop
     let hopT = 0;
     // Start the jump before impact and preserve the height reached at
@@ -254,14 +242,17 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       // of mass on a parabola through impact, with a bounded peak.
       const reach=pm.studioRig?Math.max(0,.503-pm.bones.RightForeArm.position.length()-pm.bones.RightHand.position.length()):0;
       const rise=pm.style.jump+.04+(1.41-swing.shoulderY)*.88+reach;
-      const height=Math.min(.38,Math.max(.14,rise)+Math.max(0,prep.h-2.12)*.72)*smooth(1.8,2.12,prep.h);
+      // A high slice usually has a planted lead foot. Leave the court
+      // only for a lob too high to cut from the ground.
+      const lift=swing.highSlice?smooth(2,2.22,prep.h):smooth(1.8,2.12,prep.h);
+      const height=Math.min(.38,Math.max(.14,rise)+Math.max(0,prep.h-2.12)*.72)*lift;
       const u=clamp01(1-Math.max(0,prep.dt)/Math.max(0.14,Math.sqrt(2*height/9.81)));
       hopT=height*u*(2-u);
       pm.takeoff=hopT;
     } else if (sw?.over) {
       const u=clamp01(sw.t/Math.max(0.14,Math.sqrt(2*(pm.takeoff||0)/9.81)));
       hopT=(pm.takeoff||0)*(1-u*u);
-      if(!pm.takeoff) hopT=0.12*4*u*(1-u)*(1-pm.strokeW);
+      if(!pm.takeoff && !swing.highSlice) hopT=0.12*4*u*(1-u)*(1-pm.strokeW);
     } else {
       pm.takeoff=0;
       hopT=Math.max(0,(pm.hop||0)-dt*1.6);
@@ -299,7 +290,12 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       else if (prep && prep.w > 0 && !prep.over) cr = lowK(prep.h) * prep.w;
       if (prep && prep.kind === 'serve') cr = Math.max(cr, 0.35 * prep.w);
       cr = Math.max(cr,pm.splitBend,.10*smooth(.5,3,sp)*(1-swing.weight));
-      if(sw?.over && sw.t>0.17 && sw.t<0.44) cr=Math.max(cr,0.42*Math.sin(Math.PI*(sw.t-0.17)/0.27));
+      if(sw?.over && pm.takeoff>0){
+        // Brace just before touchdown. Absorb the descent, then extend.
+        const land=sw.t-Math.sqrt(2*pm.takeoff/9.81);
+        const load=smooth(-.065,.024,land)*(1-smooth(.024,.23,land));
+        cr=Math.max(cr,load*(.23+.62*pm.takeoff));
+      }
       if(st.mood<0) cr=Math.max(cr,-st.mood*0.4);
       cr=Math.max(cr,swing.load*(swing.over?.46:.24));
       if(!swing.over)cr=Math.max(cr,clamp01((1.07-(swing.action?.h??1))/.53)*swing.weight);
@@ -312,8 +308,23 @@ export function createBodyController(assets,rtClip,updateSwoosh){
     // ---- arms: two-bone IK along a stroke path (hand position + racket direction, body frame) ----
     const b = pm.bones;
     if (!b.RightArm || !b.RightForeArm || !b.RightHand) return;
+    // Drive the opposite shoulder from the actual planted feet. A shuffle
+    // moves mostly across the body and needs a smaller counter-swing.
+    swing.run=st.preview||st.mood?0:smooth(.35,4.2,sp)*(1-swing.weight)*(1-swing.serveReady);
+    if(swing.run>0 && b.RightFoot && b.LeftFoot){
+      b.RightFoot.getWorldPosition(_v1);
+      b.LeftFoot.getWorldPosition(_v2);
+      _v1.sub(_v2);
+      const stride=-(_v1.x*Math.sin(base+pm.yaw)+_v1.z*Math.cos(base+pm.yaw));
+      pm.pump??=0;
+      pm.pump+=(Math.tanh(stride*2.1)-pm.pump)*damp(32,dt);
+      b.Spine1?.rotateY(-pm.pump*.082*swing.run);
+      b.Spine2?.rotateX(.046*swing.run);
+    }else pm.pump=0;
+    swing.pump=pm.pump*swing.run;
     if(b.Spine)twistBone(b.Spine,swing.twist*.43-swing.pelvis*.55+swing.chase*.32);
     if(b.Spine2 || b.Spine1)twistBone(b.Spine2 || b.Spine1,swing.twist*.57+swing.chase*.68);
+    balanceChest(pm,st,swing,dt);
     if(pm.studioRig && !st.mood && !st.salute && !(pm.celeW>.02)){
       // Match the spine to the stance. Retargeted thoracic extension
       // used to put the neck behind the pelvis during a low strike.
@@ -333,16 +344,23 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       if(tip)aimBone(b.LeftHand,tip,_v3.set(-0.14,-0.97,0.18).normalize().applyQuaternion(pm.body.quaternion),1);
     }
     // head follows the ball
-    if (st.ball && (b.Neck || b.Head)) {
+    if (st.ball && b.Head) {
       pm.body.getWorldQuaternion(_bodyQ); _fwd.set(0, 0, 1).applyQuaternion(_bodyQ); _fwd.y = 0; _fwd.normalize();
-      _v1.set(st.ball[0] - st.x, 0, st.ball[2] - st.z);
+      // Measure from the eyes, including the lunge. Hold the gaze near
+      // the predicted impact as the ball leaves the blade.
+      b.Head.getWorldPosition(_v2);
+      _v1.fromArray(st.ball);
+      if(swing.target)_v1.lerp(_v3.fromArray(swing.target),swing.contact);
+      _v1.sub(_v2);
+      const dy=_v1.y;
+      _v1.y=0;
       const range=_v1.length();
       let yaw=0,pitch=0;
       if(range>.2 && !(st.mood<0)){
         _v1.divideScalar(range);
         const ang=Math.atan2(_fwd.x*_v1.z-_fwd.z*_v1.x,_fwd.dot(_v1));
-        yaw=-Math.max(-1.1,Math.min(1.1,ang))*(pm.studioRig?.85:.7);
-        pitch=Math.atan2(st.ball[1]-b.Head.getWorldPosition(_v2).y,Math.max(.7,range))*(pm.studioRig?.58:.36);
+        yaw=-Math.max(-1.22,Math.min(1.22,ang))*.82;
+        pitch=Math.atan2(dy,Math.max(.66,range))*.54;
       }
       if(st.preview){pitch=-.059+.019*Math.sin(st.previewTime*1.1);yaw=.14+.095*Math.sin(st.previewTime*.67);}
       const step=Math.min(.35,dt*6.4);
@@ -351,10 +369,10 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       // Counter the chest rotation before adding the ball tracking angle.
       // Without this the head turns twice on a cross-body backhand.
       let compensation=0;
-      if(pm.studioRig && !st.preview && !st.mood){
+      if(pm.headForward && !st.preview && !st.mood){
         b.Head.getWorldQuaternion(_q2);
-        _v2.set(0,0,1).applyQuaternion(_q2);
-        compensation=Math.atan2(_fwd.x*_v2.z-_fwd.z*_v2.x,_fwd.dot(_v2));
+        _v2.copy(pm.headForward).applyQuaternion(_q2);
+        compensation=.84*Math.atan2(_fwd.x*_v2.z-_fwd.z*_v2.x,_fwd.dot(_v2));
       }
       twistBone(b.Neck || b.Head,Math.max(-1.16,Math.min(1.16,pm.gaze+compensation)));
     }

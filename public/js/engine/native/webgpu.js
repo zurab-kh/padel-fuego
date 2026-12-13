@@ -36,7 +36,7 @@ export async function webGPU(canvas, fail) {
   const tex=(binding,sampleType='float')=>({binding,visibility:F,texture:{sampleType}});
   const sampler=(binding,type='filtering')=>({binding,visibility:F,sampler:{type}});
   const layout=(...entries)=>device.createBindGroupLayout({entries});
-  const sceneLayout=layout(uniform(0,V|F),tex(1,'depth'),sampler(2,'comparison'),tex(3),sampler(4),tex(5),tex(6));
+  const sceneLayout=layout(uniform(0,V|F),tex(1,'depth'),sampler(2,'comparison'),tex(3),sampler(4),tex(5),tex(6),tex(7));
   const depthLayout=layout(uniform(0,V));
   const drawLayout=layout(uniform(0,V|F,true),uniform(1,V,true));
   const materialLayout=layout(tex(0),sampler(1),tex(2));
@@ -166,9 +166,11 @@ export async function webGPU(canvas, fail) {
     const items=collect(scene,camera,quality,time),enc=device.createCommandEncoder();
     const sky=pool.texture(scene.userData.skyline).view;
     const light=pool.texture(scene.userData.indirect).view;
-    if(targets.sky!==sky || targets.light!==light){
+    const faces=pool.texture(scene.userData.complexions).view;
+    if(targets.sky!==sky || targets.light!==light || targets.faces!==faces){
+      targets.faces=faces;
       targets.sky=sky;targets.light=light;
-      targets.global=binding(sceneLayout,[...targets.lighting,sky,light]);
+      targets.global=binding(sceneLayout,[...targets.lighting,sky,light,faces]);
     }
     if(quality!=='low') paint(enc,items,true);
     paint(enc,items,false);

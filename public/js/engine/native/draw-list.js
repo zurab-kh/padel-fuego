@@ -7,10 +7,15 @@ export const STRIDE = 20;
 export const MAX_DRAWS = 512, MAX_SKINS = 16, BONES = 64;
 const temp=new Float64Array(16);
 const transform={elements:new Float64Array(16)},rotation=new Quaternion();
-// The full-body Studio rigs have rigid binds. Pack a unit quaternion
-// and its translation dual in the first two columns of the same slot.
+// The original rigs have one uniform scale per player. Store that scale
+// separately so the rotation stays unit length even on the shortest rig.
+// The first two columns store the rotation and translation dual.
 export function encodeRigidPose(palette,k){
-  for(let i=0;i<16;i++)transform.elements[i]=palette[k+i];
+  const scale=Math.hypot(palette[k],palette[k+1],palette[k+2])||1;
+  for(let col=0;col<12;col+=4){
+    for(let i=col;i<col+3;i++)transform.elements[i]=palette[k+i]/scale;
+  }
+  palette[k+8]=scale;
   const {x,y,z,w}=rotation.setFromRotationMatrix(transform).normalize();
   const a=.5*palette[k+12],b=.5*palette[k+13],c=.5*palette[k+14];
   palette[k]=x;palette[k+1]=y;palette[k+2]=z;palette[k+3]=w;
@@ -85,6 +90,12 @@ export function packVertices(o, out) {
         }
         // Share the hair lane: only elbow/knee blends carry negative values.
         if(skin && distal*proximal>0)out[k+9]=-4*distal*proximal;
+        // Reuse the two footwear lanes above the ankles and the fabric
+        // lane above the neck. No extra vertex stride or skinned draws.
+        if(skin && a.athlete && a.athlete.getY(i)>0){
+          out[k+10]=a.athlete.getX(i);out[k+11]=a.athlete.getY(i);
+          if(out[k+11]>=2.5)out[k+8]=2+a.athlete.getZ(i);
+        }
         if(skin && a.lid && (out[k+10]===0 || out[k+10]===1 || out[k+10]===5)){
           // Skin/lashes carry blink deltas and hair carries edge distance.
           const travel=a.lid.getX(i);
@@ -209,7 +220,7 @@ export function createDrawList(api) {
         product(temp,0,o.bindMatrixInverse.elements,sk.boneMatrices,i*16);
         const offset=(packet.skin*BONES+i)*16;
         product(bones,offset,temp,o.bindMatrix.elements);
-        if(m.userData.fuego===12)encodeRigidPose(bones,offset);
+        if(m.userData.fuego===12 || (m.userData.fuego===14 && view[39]>0))encodeRigidPose(bones,offset);
       }
     }
     if(m.color)m.color.toArray(draws,k+32);else draws.fill(1,k+32,k+35);
@@ -218,6 +229,13 @@ export function createDrawList(api) {
     draws[k+39]=m.alphaTest || 0;
     draws[k+40]=tex?.repeat.x ?? 1; draws[k+41]=tex?.repeat.y ?? 1;
     draws[k+42]=tex?.offset.x ?? 0; draws[k+43]=tex?.offset.y ?? 0;
+    if(m.userData.eyes){
+      const eyes=m.userData.eyes;
+      draws[k+40]=eyes[0];draws[k+41]=eyes[1];draws[k+42]=eyes[2];
+      const cycle=(view[35]+m.userData.athlete*.73)%4.53;
+      const blink=Math.max(0,1-Math.abs(cycle-2.7)/(cycle<2.7?.083:.126));
+      draws[k+43]=blink*blink*(3-2*blink);
+    }
     // Mode 12 uses fixed UVs and reserves the scroll pair for the eyes.
     if(o.userData.gaze && m.userData.fuego===12){
       const face=o.userData.gaze;
@@ -227,7 +245,9 @@ export function createDrawList(api) {
     draws[k+44]=o.isSkinnedMesh ? 1 : 0;
     draws[k+45]=m.userData.fuego ?? (m.isMeshStandardMaterial ? 1 : 0);
     draws[k+46]=m.alphaMap ? 2 : tex?.colorSpace==='srgb' ? 1 : 0;
-    draws[k+47]=m.userData.away ? -1 : m.emissiveMap ? 1 : 0;
+    // Signed one-based athlete index. Negative means no normal map.
+    draws[k+47]=m.userData.athlete ? m.userData.athlete*(tex?.detail?1:-1) :
+      m.userData.away ? -1 : m.emissiveMap ? 1 : 0;
     draws[k+48]=m.roughness ?? 1; draws[k+49]=m.metalness ?? 0;
     draws[k+50]=o.isSprite ? axisLength(mat,0) : o.isPoints ? m.size*0.42 : 0;
     draws[k+51]=o.isSprite ? axisLength(mat,4) : draws[k+50];

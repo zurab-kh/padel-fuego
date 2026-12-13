@@ -1,6 +1,6 @@
 import { createScene } from '../public/js/scene.js';
 import { readFileSync } from 'node:fs';
-import { createDrawList, BONES } from '../public/js/engine/native/draw-list.js';
+import { createDrawList, BONES, STRIDE, packVertices, encodeRigidPose } from '../public/js/engine/native/draw-list.js';
 import { resources } from '../public/js/engine/native/resources.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -144,7 +144,7 @@ test('contact distance for 8 players on both ends of the court', async () => {
   scene.dispose();
 });
 
-import { Quaternion } from '../public/js/engine/core/index.js';
+import { Quaternion, Matrix4 } from '../public/js/engine/core/index.js';
 
 test('continuous grip through preparation, impact and follow-through',async()=>{
   setup();
@@ -780,6 +780,62 @@ test('serve leaves room for the elbow and keeps the wrist within its cone',async
   scene.dispose();
 });
 
+test('eight distinct face projections share one atlas and preserve the original vertex layout',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  assert.equal(scene.scene.userData.complexions.image.src,'assets/models/athletes.webp');
+  const centres=new Set();
+  for(let id=0;id<8;id++){
+    const pm=scene.makePlayer(0,'',false,id);
+    const mesh=pm.model.getObjectByProperty('isSkinnedMesh',true);
+    const {position,athlete,normal}=mesh.geometry.attributes;
+    assert.equal(mesh.material.userData.fuego,14);
+    assert.equal(mesh.material.userData.athlete,id+1);
+    assert.equal(athlete.count,position.count);
+    assert.ok(normal.array.every(Number.isFinite));
+    const [x,y]=mesh.material.userData.eyes;
+    centres.add(x+','+y);
+    const packed=packVertices(mesh);
+    assert.equal(packed.length,position.count*20);
+    assert.ok(packed.every(Number.isFinite));
+    let samples=0;
+    for(let i=0;i<position.count;i++){
+      if(athlete.getZ(i)<.6)continue;
+      samples++;
+      assert.ok(packed[i*STRIDE+8]>2.5);
+      assert.equal(Math.floor(4*packed[i*STRIDE+10]),id%4);
+      assert.equal(Math.floor(2*(packed[i*STRIDE+11]-3)),id>>2);
+    }
+    assert.ok(samples>30,'insufficient coverage for player '+id);
+    scene.removePlayer(pm);
+  }
+  assert.equal(centres.size,8);
+  scene.dispose();
+});
+
+test('missing face atlas leaves the original playable rigs and outfits available',async()=>{
+  setup();
+  const ImageBase=globalThis.Image;
+  globalThis.Image=class extends ImageBase {
+    async decode(){if(this.src==='assets/models/athletes.webp')throw Error('offline');}
+  };
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  try{
+    await scene.loadAssets();
+    assert.equal(scene.scene.userData.complexions,null);
+    const pm=scene.makePlayer(1,'',true,7);
+    assert.ok(pm.real);
+    const mesh=pm.model.getObjectByProperty('isSkinnedMesh',true);
+    const {athlete}=mesh.geometry.attributes;
+    for(let i=0;i<athlete.count;i++)assert.equal(athlete.getZ(i),0);
+    scene.removePlayer(pm);
+  }finally{
+    globalThis.Image=ImageBase;
+    scene.dispose();
+  }
+});
+
 test('caps stay attached to each original head across quality changes',async()=>{
   setup();
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
@@ -862,5 +918,90 @@ test('portrait framing survives rotation and restores the current match lens and
   const restored=scene.camera.fov;
   scene.resize();
   assert.equal(scene.camera.fov,restored);
+  scene.dispose();
+});
+
+test('rigid palettes preserve athlete scale, translation and radius during a wrist turn',()=>{
+  const centre=new Vector3(.43,-.78,1.24);
+  for(const scale of [.83,.957]){
+    const palette=new Float32Array(32);
+    const rotations=[];
+    for(const angle of [0,Math.PI/2]){
+      const q=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),angle);
+      const k=rotations.length*16;
+      palette.set(new Matrix4().compose(centre,q,new Vector3(scale,scale,scale)).elements,k);
+      encodeRigidPose(palette,k);
+      const real=new Quaternion(...palette.slice(k,k+4));
+      const dual=new Quaternion(...palette.slice(k+4,k+8));
+      const shift=dual.multiply(real.clone().invert());
+      assert.ok(new Vector3(shift.x,shift.y,shift.z).multiplyScalar(2).distanceTo(centre)<1e-6);
+      assert.ok(Math.abs(real.dot(q)-1)<1e-6 && Math.abs(palette[k+8]-scale)<1e-6);
+      rotations.push(real);
+    }
+    const mid=new Quaternion(...['x','y','z','w'].map(k=>rotations[0][k]+rotations[1][k])).normalize();
+    const p=new Vector3(.045*palette[8],0,0).applyQuaternion(mid);
+    assert.ok(Math.abs(p.length()-.045*scale)<1e-7 && Math.abs(p.x+p.z)<1e-7);
+  }
+});
+
+test('low defence hinges forward while the head tracks impact on both ends',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(let id=0;id<8;id++){
+    const team=id%2,s=team?-1:1,pm=scene.makePlayer(team,'',false,id);
+    const cp=[s*.81,.65,4.65*s],plan={kind:'slice',side:1,h:.65,cp,reach:[s*.36,0]};
+    for(let f=-57;f<=0;f++){
+      const t=f/60;
+      scene.posePlayer(pm,{x:0,z:5*s,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+        prep:f<0?{...plan,dt:-t,w:Math.min(1,Math.max(0,(t+.63)/.4))}:null,
+        swing:f===0?{...plan,t,p:0}:null},1/60);
+    }
+    const hip=pm.bones.Hips.getWorldPosition(new Vector3());
+    const axis=pm.bones.Neck.getWorldPosition(new Vector3()).sub(hip);
+    const pitch=Math.atan2(-s*axis.z,axis.y);
+    assert.ok(hip.y>.5 && hip.y<.81 && pitch>.19 && pitch<.58,'low stance '+id+' '+hip.y+' '+pitch);
+    const head=pm.bones.Head;
+    const gaze=pm.headForward.clone().applyQuaternion(head.getWorldQuaternion(new Quaternion()));
+    const dir=new Vector3().fromArray(cp).sub(head.getWorldPosition(new Vector3())).normalize();
+    assert.ok(gaze.y<-.06 && gaze.dot(dir)>.65,'gaze '+id+' '+gaze.dot(dir));
+    scene.removePlayer(pm);
+  }
+  scene.dispose();
+});
+
+test('smash points up before extension, high slices step into the ball on either team',async()=>{
+  setup();
+  const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await scene.loadAssets();
+  for(const [kind,h] of [['smash',2.12],['bandeja',1.96],['vibora',1.98]]){
+    for(const hz of [30,60,120])for(let id=0;id<8;id++){
+      const team=id%2,s=team?-1:1,pm=scene.makePlayer(team,'',false,id);
+      const cp=[s*.2,h,4.65*s],plan={kind,side:1,h,cp,over:true};
+      const pt=name=>pm.bones[name].getWorldPosition(new Vector3());
+      const label=kind+' '+id+' at '+hz;
+      let backswing;
+      for(let f=-hz;f<=0;f++){
+        const t=f/hz;
+        scene.posePlayer(pm,{x:0,z:5*s,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:cp,
+          prep:f<0?{...plan,dt:-t,w:Math.min(1,Math.max(0,(t+.63)/.4))}:null,
+          swing:f===0?{...plan,t,p:0}:null},1/hz);
+        if(f===-Math.round(.13*hz) && kind==='smash'){
+          assert.ok(pt('LeftHand').y>pt('Head').y+.05,label+' missed point');
+          backswing=pt('RightHand').distanceTo(pt('RightArm'));
+        }
+      }
+      const error=pm.paddle.localToWorld(new Vector3(0,.294,0)).distanceTo(new Vector3(...cp));
+      assert.ok(error<.001,label+' missed by '+error);
+      if(kind==='smash'){
+        assert.ok(pt('RightHand').distanceTo(pt('RightArm'))>backswing+.04,label+' short extension');
+        assert.ok(pt('LeftHand').y<pt('LeftArm').y,label+' free hand in lane');
+      }else{
+        assert.ok(pm.hop===0,label+' unnecessary hop');
+        assert.ok(s*(pt('RightFoot').z-pt('LeftFoot').z)>.12,label+' missing step');
+      }
+      scene.removePlayer(pm);
+    }
+  }
   scene.dispose();
 });

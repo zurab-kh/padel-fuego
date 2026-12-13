@@ -1,3 +1,4 @@
+import {loadComplexions,prepareAthlete} from './engine/athletes.js';
 import {wristGear} from './engine/wrist.js';
 import {createBodyController} from './engine/body.js';
 import {createSwing} from './engine/impact.js';
@@ -492,8 +493,10 @@ export function createScene(canvas, opts = {}) {
       };
       xhr.send();
     });
-    return Promise.all(files.map((f, i) => fetchModel(f, i)))
-      .then((g) => {
+    const complexions=loadComplexions().catch(e=>{console.warn('Original face textures in use',e);return null});
+    return Promise.all([Promise.all(files.map((f, i) => fetchModel(f, i))),complexions])
+      .then(([g,atlas]) => {
+        scene.userData.complexions=atlas;
         assets.chars = g.slice(0, NH);
         assets.rest = assets.chars.map((c) => restInfo(c.scene));   // bind poses, before anything poses them
         assets.paddle = g[NH].scene;
@@ -526,7 +529,7 @@ export function createScene(canvas, opts = {}) {
             ms.forEach((m) => { m.envMapIntensity = 0.7; if (m.map) m.map.anisotropy = 8; });
           }
         }));
-        assets.chars.forEach(c=>fitShoes(c.scene));
+        assets.chars.forEach((c,i)=>{fitShoes(c.scene);prepareAthlete(c.scene,i,atlas)});
         assets.chars.forEach((c) => { try { curlFist(c.scene); } catch (e) { console.warn('fist', e); } });
         assets.paddle.traverse((o) => { if (o.isMesh) { o.castShadow = true; const m = o.material; m.envMapIntensity = 1.2; } });
         assets.ok = true;
@@ -658,13 +661,14 @@ export function createScene(canvas, opts = {}) {
     const label = labelSprite(name, TEAM_CSS[team]); label.position.y = 2.15; g.add(label);
     scene.add(g);
     let finger = null; if (bones.RightHand) finger = bones.RightHand.children.find((c) => c.isBone) || null;
-    let headUp = null;
+    let headUp = null, headForward = null;
     if (bones.Head) {
       model.traverse((o) => {
         if (headUp || !o.isSkinnedMesh) return;
         const i = o.skeleton.bones.indexOf(bones.Head); if (i < 0) return;
         const q = new Fuego.Quaternion(); o.skeleton.boneInverses[i].clone().invert().decompose(new Fuego.Vector3(), q, new Fuego.Vector3());
         headUp = new Fuego.Vector3(0, 1, 0).applyQuaternion(q.invert()).normalize();   // world-up at bind, in head space
+        headForward = new Fuego.Vector3(0,0,1).applyQuaternion(q).normalize();
       });
     }
     dress(model,bones.Head,cap?assets.cap:null);
@@ -675,7 +679,7 @@ export function createScene(canvas, opts = {}) {
         o.userData.motion=motion.offset;
       }
     });
-    return { wrist:wristGear(g,bones,paddle), swingRig:createSwing(paddle,bones.RightHand), stance, motion, style, real: true, hero: variant % assets.chars.length, headUp, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
+    return { wrist:wristGear(g,bones,paddle), swingRig:createSwing(paddle,bones.RightHand), stance, motion, style, real: true, hero: variant % assets.chars.length, headUp, headForward, swoosh: makeSwoosh(), strokeActs: {}, strokeW: 0, strokeName: '', finger, g, body, model, bones, mixer, acts, paddle, ring, label, shadow, team, yaw: 0, w: { idle: 1, walk: 0, run: 0, sprint: 0 }, hop: 0 };
   }
 
   const posePlayer=createBodyController(assets,rtClip,updateSwoosh);
@@ -866,12 +870,16 @@ export function createScene(canvas, opts = {}) {
   const aimRing = flatRing(0xffffff);
   const spreadDisc = new Fuego.Mesh(new Fuego.CircleGeometry(1, 48), new Fuego.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false }));
   spreadDisc.rotation.x = -Math.PI / 2; spreadDisc.visible = false; scene.add(spreadDisc);
-  function setAim(p, color, spread, risky) {
+  const aimDot=new Fuego.Mesh(new Fuego.CircleGeometry(.069,20),new Fuego.MeshBasicMaterial({color:0xffffff,depthWrite:false,toneMapped:false}));
+  aimDot.rotation.x=-Math.PI/2;aimDot.visible=false;scene.add(aimDot);
+  function setAim(p, color, spread, risky, serving=false) {
+    aimDot.visible=!!p && serving;
+    if(aimDot.visible)aimDot.position.set(p[0],.024,p[1]);
     spreadDisc.visible = !!(p && spread);
     if (p && spread) { spreadDisc.position.set(p[0], 0.019, p[1]); spreadDisc.scale.set(spread, spread, 1); spreadDisc.material.color.set(risky ? 0xff3b5c : color); spreadDisc.material.opacity = risky ? 0.26 : 0.14; }
     if (!p) { aimRing.visible = false; return; }
     aimRing.visible = true; aimRing.position.set(p[0], 0.022, p[1]);
-    const k = 0.9 + Math.sin(performance.now() / 90) * 0.08; aimRing.scale.set(k * 1.3, k * 1.3, k * 1.3);
+    const k = 0.9 + Math.sin(performance.now() / 90) * 0.08; aimRing.scale.setScalar(serving?.72:k*1.3);
     aimRing.material.color.set(color); aimRing.material.opacity = 0.75; aimRing.material.blending = Fuego.NormalBlending;
   }
   const timing = flatRing(0xffffff);
@@ -882,6 +890,8 @@ export function createScene(canvas, opts = {}) {
   const svEdge = new Fuego.LineSegments(new Fuego.EdgesGeometry(new Fuego.PlaneGeometry(1, 1)), new Fuego.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, toneMapped: false }));
   svBox.add(svEdge);
   function setServeBox(bx, zs, color) {
+    netFill.material.opacity=bx===null?.85:.19;
+    netLines.material.opacity=bx===null?.95:.32;
     if (bx === null) { svBox.visible = false; return; }
     svBox.visible = true; svBox.material.color.setHex(color);
     svBox.scale.set(C.W - 0.1, C.SERVICE - 0.1, 1);
@@ -957,7 +967,12 @@ export function createScene(canvas, opts = {}) {
     const s = teamSign(viewTeam), portrait = camera.aspect < 1;
     const fx = Math.max(-4, Math.min(4, follow * 0.7 + followB * 0.3));
     const depthK = clamp01((s * followZ - 1) / 9); // 0 near net .. 1 at back wall
-    if (portrait) {
+    if(portrait && svBox.visible){
+      // Frame both the server and the far diagonal corner on tall phones.
+      const side=-Math.sign(svBox.position.x);
+      out.set(side*3.1,8.05,s*(16.1+Math.max(0,.44-camera.aspect)*22));
+      look.set(-side*1.26,.45,0);
+    }else if (portrait) {
       out.set(fx * 0.62, 6.0 - (1 - depthK) * 0.6, s * (15.0 - (1 - depthK) * 2.0));
       look.set(fx * 0.5, 0.7, -s * 1.4);
     } else {
@@ -1117,6 +1132,7 @@ export function createScene(canvas, opts = {}) {
     screen.orientation?.removeEventListener?.('change', settle);
     window.visualViewport?.removeEventListener('resize', resize);
     for(const map of lighting)map?.dispose();
+    scene.userData.complexions?.dispose();
     turf.dispose();
     for(const sky of Object.values(skies))sky?.dispose();
     arena.dispose();

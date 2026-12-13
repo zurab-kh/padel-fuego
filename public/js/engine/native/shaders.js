@@ -1,3 +1,4 @@
+import {athleteSurface,athleteLight} from './athlete-light.js';
 import {sunGLSL} from '../sun.js';
 import {BONES} from './draw-list.js';
 // Material model shared by the two drivers. Shader bodies use only constructors,
@@ -5,12 +6,13 @@ import {BONES} from './draw-list.js';
 const lighting = `
   vec4 pixel = sampleMap(uv);
   if (obj.flags.z == 2.0) { pixel = vec4(1.0,1.0,1.0,pixel.g); }
+  vec3 pigment=pixel.rgb;
   if (obj.flags.z == 1.0) { pixel = vec4(pow(pixel.rgb,vec3(2.2)),pixel.a); }
   vec3 base = pixel.rgb * tint.rgb * obj.color.rgb;
   if(obj.flags.x>0.5 && obj.opts.w<0.5){
     base=pixel.rgb * obj.color.rgb;
     // The last two mask channels carry heel-to-toe distance and sole height.
-    if(tint.g<0.13 && obj.flags.y==7.0){
+    if(tint.g<0.13 && obj.flags.y==14.0){
       float z=tint.r;
       float h=tint.g;
       float cuff=1.0-smoothstep(0.094,0.11,h+0.046*smoothstep(0.45,0.98,z));
@@ -33,7 +35,7 @@ const lighting = `
   if (dot(n,eye)<0.0) { n = -n; }
   float mode = obj.flags.y;
   // Build a tangent frame from the actual deformed surface, including UV seams.
-  if((mode==7.0 || (mode==12.0 && obj.flags.w>=0.0 && cam.arena.z>.5)) && cam.right.w>0.0){
+  if((mode==7.0 || (mode==14.0 && obj.flags.w>0.0) || (mode==12.0 && obj.flags.w>=0.0 && cam.arena.z>.5)) && cam.right.w>0.0){
     vec3 dp1=dFdx(world);
     vec3 dp2=dFdy(world);
     vec2 st1=dFdx(uv);
@@ -51,16 +53,10 @@ const lighting = `
       bump=bump*(1.0-.84*orbital)*(1.0-step(.5,tint.r))*(1.0-step(.75,uv.y))*vec3(.69,-.69,1.0);
     }
     float detailWeight=1.0-smoothstep(3.0,12.0,length(cam.eye.xyz-world));
+    if(mode==14.0){bump=bump*mix(.32,.048,clamp(-tint.b,0.0,1.0));}
     n=normalize(n+(tanU*bump.x+tanV*bump.y)*inv*mix(0.13,0.68,detailWeight));
   }
-  // Match bright body albedo to portrait exposure. Restrict the warm
-  // correction to lightly saturated skin, excluding white bands and kits.
-  if(obj.flags.x>0.5 && obj.opts.w<0.5){
-    float red=max(base.r,0.001);
-    float neutral=smoothstep(0.52,0.77,base.g/red)*smoothstep(0.33,0.57,base.b/red);
-    float skinTone=smoothstep(0.055,0.18,base.r-base.b)*neutral*smoothstep(0.29,0.67,red);
-    base=base*mix(vec3(1.0),vec3(0.68,0.57,0.5),skinTone);
-  }
+  ${athleteSurface}
   if(opacity<obj.glow.a){discard;}
   float scalp=0.0;
   if(mode==12.0){
@@ -551,52 +547,8 @@ const lighting = `
       lit = env*(0.76+fres*0.46) + gloss + vec3(0.05,0.22,0.30)*rim;
       opacity = 0.058+0.30*fres+0.06*rim+0.11*min(1.0,length(gloss));
     }
-    if((mode==7.0 || mode==8.0) && q>0.0){
-      float luminance=dot(base,vec3(0.21,0.72,0.07));
-      float dark=1.0-smoothstep(0.018,0.095,luminance);
-      float warm=smoothstep(0.022,0.18,base.r-base.b)*smoothstep(0.012,0.07,base.g-base.b);
-      float clothMask=0.0;
-      if(mode==7.0){clothMask=tint.b;}
-      warm=warm*(1.0-clothMask)*smoothstep(0.29,0.52,base.g/max(0.001,base.r));
-      float wrap=max(0.0,dot(n,-sun)*0.55+0.45);
-      vec3 rimLight=mix(vec3(1.0,0.56,0.26),vec3(0.24,0.68,1.0),smoothstep(-0.45,0.45,n.x));
-      lit=lit+vec3(0.21,0.068,0.028)*warm*wrap+rimLight*fres*(0.18+0.17*dark);
-      // Broad cheek fill and a tangent highlight on dark hair. Fade fine
-      // material features outside the close-up to prevent shimmer.
-      float closeup=1.0-smoothstep(2.6,5.0,length(world-cam.eye.xyz));
-      vec3 halfSun=normalize(sun+eye);
-      float halfDot=clamp(dot(n,halfSun),0.0,1.0);
-      float skinSpec=0.12*pow(halfDot,24.0)+0.18*pow(halfDot,90.0);
-      lit=lit+warm*closeup*(vec3(1.0,0.91,0.81)*skinSpec*visibility+vec3(0.12,0.029,0.012)*fres);
-      vec3 tangent=vec3(0.01,1.0,0.12)-n*dot(n,vec3(0.01,1.0,0.12));
-      float axis=dot(halfSun,normalize(tangent+vec3(0.001,0.0,0.0)));
-      float sheen=pow(max(0.0,1.0-axis*axis),14.0)*halfDot*(1.0-clothMask);
-      float strands=0.85+0.15*sin(uv.x*398.0+sin(uv.y*52.0));
-      lit=lit+closeup*(rimLight*dark*sheen*strands*0.19+base*warm*(1.0-nv)*0.23);
-      if(q>1.0 && closeup>0.001){
-        // UV-locked micro detail on the rig. The portrait uses vertex
-        // colours, so keep its soft secondary lobe independent of UVs.
-        float grain=sin(uv.x*1287.0+sin(uv.y*117.0))*cos(uv.y*936.0);
-        float fiberLine=sin(uv.x*723.0+sin(uv.y*59.0)*2.1);
-        float edgeLight=pow(1.0-nv,2.0)*wrap;
-        vec3 scatter=vec3(0.21,0.061,0.025)*edgeLight;
-        float fine=0.025*grain*warm+0.052*dark*sheen*fiberLine;
-        lit=lit+closeup*(warm*scatter+base*fine+rimLight*dark*sheen*0.085);
-      }
-      if(mode==7.0){
-        float fabric=tint.b;
-        float thread=sin((uv.x+uv.y)*1060.0)*sin((uv.y-uv.x)*1100.0);
-        float nearFade=1.0-smoothstep(2.0,4.0,length(world-cam.eye.xyz));
-        float tension=dot(obj.cloth.xyz,n)*115.0+obj.hair.w*71.0;
-        float pleat=uv.y*89.0+sin(uv.x*43.0)*2.1+tension;
-        float folds=sin(pleat)*0.075+cos(pleat*2.0)*0.032;
-        lit=lit+base*fabric*(0.12*pow(1.0-halfDot,3.0)+0.04*cos(pleat));
-        lit=lit*(1.0+fabric*nearFade*(thread*0.051+folds))+fabric*rimLight*fres*0.13;
-      }
-    }
-    if (obj.flags.x>0.5) {
-      lit = lit + vec3(0.028,0.030,0.037)*fres + base*0.08;
-    }
+    if(obj.flags.x>0.5){lit=lit+vec3(.028,.030,.037)*fres+base*.08;}
+    ${athleteLight}
   }
   if(obj.surface.z==0.0 && abs(obj.surface.w)>4.0) {
     float plane=obj.surface.w;
@@ -646,7 +598,7 @@ const lighting = `
     lit=mix(lit,mist,depth*(.068+sunset*glow*.19));
     fog=fog*.53;
   }
-  if(cam.arena.z>.5 && mode==12.0 && abs(obj.surface.w)<4.0){opacity=0.0;}
+  if(cam.arena.z>.5 && (mode==8.0 || obj.flags.x>.5) && abs(obj.surface.w)<4.0){opacity=0.0;}
   return vec4(mix(lit,vec3(0.022,0.038,0.088),fog)+emission,opacity);
 `;
 
@@ -658,7 +610,7 @@ const vertex = `
     mat4 a1 = rig.pose[int(ids.y)];
     mat4 a2 = rig.pose[int(ids.z)];
     mat4 a3 = rig.pose[int(ids.w)];
-    if(obj.flags.y==12.0){
+    if(obj.flags.y==12.0 || (obj.flags.y==14.0 && cam.right.w>0.0)){
       // Blend rigid motion without narrowing a wrist when the forearm
       // twists. Match signs to the most influential bone before summing.
       vec4 refQ = a0[0];
@@ -675,10 +627,11 @@ const vertex = `
       vec3 r = realQ.xyz;
       vec3 translation = 2.0*(realQ.w*dualQ.xyz-dualQ.w*r+cross(r,dualQ.xyz));
       vec3 rest=position;
+      if(obj.flags.y==14.0){rest=position*a0[2].x;}
       // Facial motion is local to the cranium before skin deformation.
       // UV scale is unused by this atlas. Its lanes carry expression and
       // effort independently of left/right gaze in the scroll pair.
-      if(position.y>1.49 && position.z>.09 && (color.z==0.0 || color.z==4.0 || (color.z==5.0 && obj.flags.w>=0.0))){
+      if(obj.flags.y==12.0 && position.y>1.49 && position.z>.09 && (color.z==0.0 || color.z==4.0 || (color.z==5.0 && obj.flags.w>=0.0))){
         float female=step(.5,-obj.flags.w);
         float mouthY=position.y-1.631+.09*female;
         mouthY=mouthY-.006*(1.0-female);
@@ -693,7 +646,7 @@ const vertex = `
         rest.x=rest.x+.0018*sign(position.x)*corner*cheekLift;
         rest.z=rest.z+.0017*cheekLift*(cheek-corner);
       }
-      if((color.z==0.0 || color.z==5.0) && color.x!=0.0){
+      if(obj.flags.y==12.0 && (color.z==0.0 || color.z==5.0) && color.x!=0.0){
         float blinkTime=4.31*fract((cam.eye.w+obj.flags.w*.49)/4.31);
         float blink=smoothstep(.0,.065,blinkTime)*(1.0-smoothstep(.081,.182,blinkTime));
         // Keep the eye on the ball through the contact window.
@@ -714,6 +667,7 @@ const vertex = `
   if (obj.flags.x>0.5) {
     float wave = 0.79+0.21*sin(obj.cloth.w+position.y*35.0+position.x*16.0);
     float textile=abs(color.x);
+    if(obj.flags.y==14.0 && color.x>1.5){textile=0.0;}
     if(obj.flags.y==12.0 && (color.z==0.0 || color.z==1.0 || color.z==5.0)){textile=0.0;}
     vec3 travel=obj.cloth.xyz*wave;
     if(color.x<0.0){travel=travel*0.53;}
@@ -728,7 +682,7 @@ const vertex = `
     float looseHair=max(0.0,color.y);
     if(obj.flags.y==12.0 && obj.flags.w>=0.0){looseHair=0.0;}
     wp = wp + vec4(travel*textile+obj.hair.xyz*looseHair,0.0);
-    if(color.y<0.0 && cam.right.w>0.0){
+    if(obj.flags.y!=14.0 && color.y<0.0 && cam.right.w>0.0){
       // Restore up to 9 mm of volume when linear skinning collapses
       // normals on the inside of a bend. Rigid hands and shoes stay pinned.
       vec3 axisN=(obj.inverseT*localN).xyz;
@@ -761,12 +715,14 @@ const vertex = `
   vec4 worldN = obj.inverseT*inst*localN;
   vec4 paint = instanceColor*mix(vec4(1.0),color,obj.opts.w);
   if(obj.flags.x>0.5 && obj.opts.w<0.5){paint=vec4(color.z,color.w,abs(color.x),1.0);}
+  if(obj.flags.y==14.0 && color.x>1.5){paint.b=2.0-color.x;}
   if(obj.flags.y==12.0){
     paint=vec4(color.z,position.y,position.x,color.w);
     if(color.z==1.0){paint.y=color.x;}
     if(color.z==0.0 && obj.flags.w>=0.0){paint.z=color.y;}
   }
   vec2 coords = tex*obj.uv.xy+obj.uv.zw;
+  if(obj.flags.y==14.0){coords=tex;}
   if(obj.flags.y==12.0){
     coords=tex;
     if(color.z==3.0){
@@ -818,7 +774,7 @@ const finish = `
         dir=vec2(-.73737*dir.x-.67549*dir.y,.67549*dir.x-.73737*dir.y);
       }
       vec3 blurred=sum/max(total,.001);
-      c=mix(c,blurred*.72,smoothstep(.18,.96,coverage)*step(.5,total));
+      c=mix(c,blurred*.47,smoothstep(.18,.96,coverage)*step(.5,total));
     }
   }
   vec3 glow = vec3(0.0);
@@ -873,7 +829,9 @@ void main(){`+vertex+`
 in vec3 world,norm;
 in vec4 tint;
 in vec2 uv;
-uniform sampler2D albedo, fibers, skyline, detailMap, indirect;
+uniform sampler2D albedo, fibers, skyline, detailMap, indirect, complexions;
+vec3 eyelid(vec2 st){return textureLod(complexions,st,2.1).rgb;}
+vec3 complexionMap(vec2 st){return texture(complexions,st).rgb;}
 vec3 probe(vec2 st){return textureLod(indirect,st,0.0).rgb;}
 vec3 relief(vec2 st){return texture(detailMap,st).rgb;}
 vec3 panorama(vec3 d,float r){return textureLod(skyline,vec2(0.5+atan(d.x,-d.z)*0.63662,clamp(d.y*1.95+0.29,0.06,0.94)),1.0+r*4.0).rgb;}
@@ -931,6 +889,9 @@ fn relief(st:vec2f)->vec3f{return textureSample(detailMap,texSampler,st).rgb;}
 @group(0) @binding(4) var grassSampler:sampler;
 @group(0) @binding(5) var skyline:texture_2d<f32>;
 @group(0) @binding(6) var indirect:texture_2d<f32>;
+@group(0) @binding(7) var complexions:texture_2d<f32>;
+fn eyelid(st:vec2f)->vec3f{return textureSampleLevel(complexions,texSampler,st,2.1).rgb;}
+fn complexionMap(st:vec2f)->vec3f{return textureSample(complexions,texSampler,st).rgb;}
 fn probe(st:vec2f)->vec3f{return textureSampleLevel(indirect,grassSampler,st,0.0).rgb;}
 fn panorama(d:vec3f,r:f32)->vec3f{return textureSampleLevel(skyline,grassSampler,vec2f(0.5+atan2(d.x,-d.z)*0.63662,clamp(d.y*1.95+0.29,0.06,0.94)),1.0+r*4.0).rgb;}
 struct Varyings {

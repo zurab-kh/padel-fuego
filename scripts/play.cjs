@@ -24,7 +24,7 @@ function choose(port) {
     process.env.PF_BIND = host;
     const url = 'http://' + host + ':' + port + '/';
     require('../server.js');
-    console.log('Padel Fuego 6.1.1  |  '+url);
+    console.log('Padel Fuego 6.1.4  |  '+url);
     if(lan) console.log('Для совместной игры откройте этот адрес на устройствах в той же сети.');
     console.log('Оставьте это окно открытым на время игры. Для остановки нажмите Ctrl+C.');
     if (!noBrowser && process.platform === 'win32') {

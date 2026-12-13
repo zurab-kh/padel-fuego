@@ -96,12 +96,12 @@ const nearPost = (u) => Math.abs(u - Math.round(u / COURT.postEvery) * COURT.pos
  * Simulate a shot from its start until MAX_T, with padel rules.
  * shot: { t0, p:[x,y,z], v:[vx,vy,vz], tp (topspin units), sp (launch lateral accel, m/s²), team, kind, fx, sv (serve), bx (serve box x sign) }
  */
-export function computeTraj(shot) {
+export function computeTraj(shot, preview=false) {
   const DT = C.DT, n = Math.ceil(C.MAX_T / DT);
-  const P = new Float32Array((n + 1) * 3);
-  const W = new Float32Array((n + 1) * 3);   // spin vector per step (rad/s) — drives the ball's visual rotation
-  const B = new Int8Array(n + 1);
-  const LIVE = new Uint8Array(n + 1);
+  const P = preview?null:new Float32Array((n + 1) * 3);
+  const W = preview?null:new Float32Array((n + 1) * 3);   // spin vector per step (rad/s) — drives the ball's visual rotation
+  const B = preview?null:new Int8Array(n + 1);
+  const LIVE = preview?null:new Uint8Array(n + 1);
   const events = [];
   let x = shot.p[0], y = shot.p[1], z = shot.p[2];
   const w0 = shot.w || launchSpin(shot.v, shot.tp, shot.sp);
@@ -140,9 +140,13 @@ export function computeTraj(shot) {
   const scrambleSpin = (i) => { const k = 0.1 + 0.3 * rr(i, 7); st.wx = st.wx * k + (rr(i, 8) - 0.5) * 120; st.wy = st.wy * k + (rr(i, 9) - 0.5) * 120; st.wz *= k; };
 
   for (let i = 0; i <= n; i++) {
-    P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
-    W[i * 3] = st.wx; W[i * 3 + 1] = st.wy; W[i * 3 + 2] = st.wz;
-    B[i] = bounces; LIVE[i] = outcome || letAt >= 0 ? 0 : 1;
+    // A live service warning only needs the outcome, never the replay buffers.
+    if(preview && outcome)break;
+    if(!preview){
+      P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
+      W[i * 3] = st.wx; W[i * 3 + 1] = st.wy; W[i * 3 + 2] = st.wz;
+      B[i] = bounces; LIVE[i] = outcome || letAt >= 0 ? 0 : 1;
+    }
     if (i === n) break;
 
     if (stuck) continue;
@@ -313,6 +317,48 @@ function fly(p, v, top, side) {
   return { x, z, t, netY, fenceY, fenceZ };
 }
 
+// The same legal coordinates are used for preview, local play and the
+// authoritative server. Leave room for the ball at the walls and tape.
+export function serviceTarget(wide,depth,team,serverX){
+  const bx=-Math.sign(serverX||1);
+  return [bx*clamp(wide,.07,C.W-.105),-teamSign(team)*clamp(depth,.38,C.SERVICE-.065)];
+}
+
+// Solve against the same 240 Hz aerodynamic integrator as computeTraj.
+// For a short serve, spend more time in flight rather than skimming the
+// tape. Shooting to a fixed arrival time also avoids frame-rounded bounces.
+function placedServe(p,tx,tz,T,side,top){
+  const fraction=Math.abs(p[2]/(tz-p[2]));
+  const margin=1.21-(p[1]*(1-fraction)+C.R*fraction);
+  T=Math.max(T,Math.sqrt(2*margin/(C.G*fraction*(1-fraction))));
+  const v=[0,0,0];
+  for(let arc=0;arc<5;arc++){
+    const n=Math.ceil(T/C.DT);
+    T=n*C.DT;
+    v[0]=(tx-p[0])/T;v[1]=(C.R-p[1])/T+C.G*(T+C.DT)*.5;v[2]=(tz-p[2])/T;
+    let clearance=-1;
+    for(let i=0;i<10;i++){
+      const [wx,wy,wz]=launchSpin(v,top,side);
+      const state={vx:v[0],vy:v[1],vz:v[2],wx,wy,wz};
+      let x=p[0],y=p[1],z=p[2];
+      clearance=-1;
+      for(let k=0;k<n;k++){
+        aero(state,C.DT);
+        const dz=state.vz*C.DT;
+        if(z*(z+dz)<=0 && dz!==0)clearance=y-state.vy*z/state.vz-netH(x+state.vx*C.DT);
+        x+=state.vx*C.DT;y+=state.vy*C.DT;z+=dz;
+      }
+      const dx=tx-x,dy=C.R-y,dz=tz-z;
+      if(Math.max(Math.abs(dx),Math.abs(dy),Math.abs(dz))<.001)break;
+      const gain=1.13/T;
+      v[0]+=dx*gain;v[1]+=dy*gain;v[2]+=dz*gain;
+    }
+    if(clearance>=.235)return v;
+    T*=1+clamp((.265-clearance)*.68,.06,.24);
+  }
+  return v;
+}
+
 // Aim a shot at (tx, tz) with flight time ≈ T, honouring drag, the full Magnus force and net clearance.
 // Two unknowns are solved together: the launch elevation (for the flight time) and the horizontal
 // speed/heading (for the landing spot); the net clearance is a hard floor on the elevation.
@@ -390,7 +436,8 @@ export function incomingTop(traj, t) {
  * degrees of launch angle (net / long), of direction (wide) and a few percent of pace. How large those errors are
  * comes from the timing, the contact height, the incoming pace and spin, the footwork and the racket.
  */
-export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0, impact = null }) {
+export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', wide, depth:requestedDepth, inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0, impact = null }) {
+  const placed=kind==='serve' && Number.isFinite(wide) && Number.isFinite(requestedDepth);
   const rp = rk ? rk.pow || 0 : 0, rc = rk ? rk.ctl || 0 : 0, rsn = rk ? rk.spn || 0 : 0;   // racket: power, control, spin (-2..2)
   const ts = teamSign(team), rs = rightSign(team);
   if(kind==='serve' && !impact){
@@ -470,6 +517,15 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
           if (need > depth) { const d0 = Math.hypot(tx - p[0], depth * opp - p[2]); depth = need; T *= Math.hypot(tx - p[0], depth * opp - p[2]) / d0; }
         }
       }
+      if(placed){
+        const target=serviceTarget(wide,requestedDepth,team,serverX);
+        tx=target[0];depth=Math.abs(target[1]);
+        const speed=stype==='slice'?11+pw*5:stype==='kick'?12.5+pw*5:13.5+pw*7;
+        T=Math.hypot(tx-p[0],target[1]-p[2])/speed;
+        // Limit side curl on a very short loft, especially at the glass.
+        sp*=Math.min(1,depth/3);
+        tp*=Math.min(1,depth/1.6);
+      }
       sv = 1;
       break;
     }
@@ -544,7 +600,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     T/=Math.max(.55,transfer);
     depth*=1-(1-transfer)*(touch?0.42:0.83);
   }
-  const exact = kind === 'por3';
+  const exact = kind === 'por3' || placed;
   let tz = kind === 'serve' ? opp * depth : opp * clamp(depth, 0.7, 9.6);
   if (kind !== 'serve') tx = clamp(tx, -4.6, 4.6);
   if (dry) return { kind, tx, tz, T, clear, pw, pressure, by };   // the plan only (tactics): where and how fast, no flight solved
@@ -560,7 +616,8 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
       sp+=clamp(impact.friction[0]*k,-.26,.26);
     }
   }
-  const v = solve(p, tx, tz, T, sp, clear, tp);
+  const v = placed ? placedServe(p,tx,tz,T,Math.round(sp*100)/100,Math.round(tp*100)/100)
+    : solve(p, tx, tz, T, sp, clear, tp);
   if(impact && !exact){
     // Retain assist for trajectory and clearance. Transfer the measured
     // normal impulse and a bounded tangential impulse into the launch.

@@ -50,7 +50,8 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     assert.ok(!Object.keys(m.files).some(f=>/\/models\/(studio\/)?head\d+\.glb$/.test(f)));
     for(const f of ['models/alba.glb','models/tiago.glb','heroes/h15.webp','heroes/h16.webp'])assert.ok(!m.files['/assets/'+f],f);
     for(const f of ['js/news.js','changelog.json','js/engine/native/webgl.js','js/engine/native/webgpu.js','js/engine/core/index.js','js/engine/core/glb.js','js/engine/core/motion.js','js/vendor/meshopt.js',
-      'tour.css','assets/models/cap.glb',
+      'tour.css','assets/models/cap.glb','assets/models/athletes.webp',
+      'js/engine/athletes.js','js/engine/native/athlete-light.js',
       ...Array.from({length:8},(_,i)=>'assets/heroes/h'+(i+1)+'.webp'),
       ...['miami','barcelona','dubai','cover'].map(n=>'assets/tour/'+n+'.webp')]){
       const asset=m.files['/'+f];
@@ -76,7 +77,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'6.1.1');
+    assert.equal(release.label,'6.1.4');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);

@@ -1,3 +1,4 @@
+import { serviceInput } from './engine/service.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
@@ -7,13 +8,13 @@ import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
-import { C, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
+import { C, serviceTarget, COURT, OUT_X, OUT_Z, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import {driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,inReach,coverLane} from './engine/stride.js';
 import { chooseShot } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { openScene } from './scene.js';
 import { Sound } from './audio.js';
-import {renderNews,shouldWelcome} from './news.js';
+import {renderNews} from './news.js';
 import { updater } from './update.js';
 import { RACKETS, racketById, levelOf, matchXP, STAT_NAMES, paintRacketCard } from './rackets.js';
 import { account } from './account.js';
@@ -828,8 +829,8 @@ function updateMe(dt, now) {
   if (pendingServe && (!serving || pendingServe.rid !== G.rid)) pendingServe = null;
   if (pendingServe && now >= pendingServe.at) {
     const g = pendingServe.g; pendingServe = null;
-    const sh = makeShot({ rnd:Net.arena?shotRandom(G.seed+G.seq):Math.random, kind: 'serve', p: serveHandPos(mySlot), team: t, aim: g.aim, power: g.power, q: 'good', serverX: p.x, stype: serveType(swipeClass(g)), rk: myRk() });
-    if(Net.arena)sh.intent={kind:'serve',st:sh.st,aim:g.aim,power:g.power};
+    const sh=playerServe(g,Net.arena?shotRandom(G.seed+G.seq):Math.random);
+    if(Net.arena)sh.intent={kind:'serve',st:sh.st,aim:g.aim,power:g.power,wide:g.wide,depth:g.depth};
     fireShot(sh, now);
   }
   // closest pass of the incoming ball (for early / late timing)
@@ -843,8 +844,7 @@ function updateMe(dt, now) {
     const age = localNow() - swipe.at;
     if (serving) {
       if (!pendingServe) {
-        const g = gesture(swipe);
-        if (swipeClass(g) === 'tap') { g.power = 0.45; g.aim = 0; }   // a tap: a steady flat serve to the middle of the box
+        const g = serviceGesture(swipe);
         pendingServe = { g, at: now + SERVE_WINDUP, rid: G.rid };
       }
       swipe = null;
@@ -939,7 +939,7 @@ function gesture(sw) {
   const k = S.sens || 1;
   const rawLen = Math.hypot(sw.dx, sw.dy), len = rawLen * k;
   const dur = Math.max(sw.dur, 0.04), speed = len / dur, rawSpeed = rawLen / dur;
-  const aim = clamp((sw.dx * k) / 150, -1, 1);   // one aim scale for every swipe direction (and for the serve)
+  const aim = clamp((sw.dx * k) / 150, -1, 1);
   const power = clamp((speed - 300) / 1700, 0, 1) * 0.7 + clamp((len - 40) / 220, 0, 1) * 0.3;
   return { len, speed, rawLen, rawSpeed, aim, power, dx: sw.dx, dy: sw.dy, curve: sw.curve, hold: !!sw.hold };
 }
@@ -1226,16 +1226,24 @@ function renderBall(now) {
     }
   }
   scene.setLanding(land, traj && traj.shot.fx ? 0xff2d8a : 0xffffff);
-  if (mySlot >= 0 && G.phase === 'serve' && G.srv === mySlot && !pendingServe && players[mySlot]) {
+  const showBox=mySlot>=0 && G.phase==='serve' && G.srv===mySlot && !!players[mySlot];
+  if($('swipehelp').hidden!==showBox)$('swipehelp').hidden=showBox;
+  if (showBox) {
     const t = myTeam();
     scene.setServeBox(-(Math.sign(players[mySlot].x) || 1), -teamSign(t), t === 0 ? 0xff7a1a : 0x22d3ff);
   } else scene.setServeBox(null);
   const ti = now===timingAt ? liveTiming : timingInfo(now);
   if (ti && ti!==liveTiming) ti.glass = offGlass(myTeam(), now + ti.dt);
   lastTiming = ti;
-  const aimSw = dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18 ? dragSwipe : swipe;
+  const ownServe=showBox;
+  fenceWarning=false;
+  if(ownServe && dragSwipe?.directPoint){
+    const p=dragSwipe.directPoint;
+    dragSwipe.target=serviceInput(scene.camera,p.x,p.y,innerWidth,innerHeight,myTeam(),players[mySlot].x,p);
+  }
+  const aimSw=dragSwipe && (ownServe || Math.hypot(dragSwipe.dx,dragSwipe.dy)>18)?dragSwipe:swipe;
   if (aimSw && mySlot >= 0 && (G.phase==='rally'||G.phase==='serve')) {
-    scene.setPower(players[mySlot],gesture(aimSw).power,myTeam());
+    scene.setPower(players[mySlot],(ownServe?serviceGesture(aimSw):gesture(aimSw)).power,myTeam());
   } else scene.setPower(null);
   if (aimSw && mySlot >= 0 && G.phase === 'rally' && ballComing(myTeam(), now)) {
     const t = myTeam(), rs = rightSign(t), g = gesture(aimSw);
@@ -1249,11 +1257,11 @@ function renderBall(now) {
     const x = clamp(rs * ax * 4.45, -4.8, 4.8);
     const risky = Math.abs(x) + spread > 4.95 || depth + spread > 9.95 || (low && pw > 0.55);
     scene.setAim([x, -teamSign(t) * depth], t === 0 ? 0xff7a1a : 0x22d3ff, Math.max(0.25, spread), risky);
-  } else if (aimSw && mySlot >= 0 && G.phase === 'serve' && G.srv === mySlot && !pendingServe) {
-    // serving: the target in the service box follows the finger, for the serve type the swipe will give
-    const pv = servePreview(gesture(aimSw));
-    if (pv) scene.setAim(pv.at, pv.fault ? 0xff4d5e : myTeam() === 0 ? 0xff7a1a : 0x22d3ff, pv.spread, pv.fault);
-    else scene.setAim(null);
+  } else if (ownServe && (pendingServe || aimSw)) {
+    const g=pendingServe?.g || serviceGesture(aimSw);
+    const at=serviceTarget(g.wide,g.depth,myTeam(),players[mySlot].x);
+    const risk=fenceWarning=sideFenceRisk(at,g);
+    scene.setAim(at,risk?0xff654b:0xc9ff38,.29,risk,true);
   } else scene.setAim(null);
   if (ti && mySlot >= 0) {
     const p = players[mySlot];
@@ -1263,20 +1271,32 @@ function renderBall(now) {
   } else { scene.setTiming(null); swipeNow = false; }
 }
 
-let svPrev = null;
-function servePreview(g) {
-  if (swipeClass(g) === 'tap') g = { ...g, power: 0.45, aim: 0 };   // as served: a tap is a steady serve to the middle
-  const stype = serveType(swipeClass(g));
-  const key = [Math.round(g.aim * 20), Math.round(g.power * 20), stype, G.rid].join();
-  if (svPrev && svPrev.key === key) return svPrev.v;
-  const p = players[mySlot];
-  const sh = makeShot({ kind: 'serve', p: serveHandPos(mySlot), team: myTeam(), aim: g.aim, power: g.power, q: 'good', serverX: p.x, stype, rnd: () => 0.5, rk: myRk() });
-  sh.t0 = 0;
-  const tr = computeTraj(sh), f = tr.events.find((e) => e.type === 'floor');
-  const pw = g.power, spread = Math.max(0.25, (0.22 + 0.95 * pw * pw) * 0.45 * (stype === 'kick' ? 0.75 : 1));
-  const v = f ? { at: [f.p[0], f.p[2]], fault: !!tr.outcome.fault, spread } : null;
-  svPrev = { key, v };
-  return v;
+function serviceGesture(sw){
+  const g=gesture(sw),tap=swipeClass(g)==='tap';
+  const bx=-Math.sign(players[mySlot].x||1),rs=rightSign(myTeam());
+  // Keyboard taps and space retain a safe, deep central serve.
+  g.wide=sw.target?.wide??(2.5+g.aim*rs*bx*2.35);
+  g.depth=sw.target?.depth??(tap?4.75:4.15+g.power*2.15);
+  g.aim=clamp((g.wide-2.5)*rs*bx/2.5,-1,1);
+  if(tap)g.power=.45;
+  return g;
+}
+
+function playerServe(g,rnd){
+  return makeShot({kind:'serve',p:serveHandPos(mySlot),team:myTeam(),aim:g.aim,power:g.power,
+    wide:g.wide,depth:g.depth,serverX:players[mySlot].x,stype:serveType(swipeClass(g)),rk:myRk(),rnd});
+}
+
+let fenceWarning=false,lastServeCheck=null;
+// Keep the marker continuous. Only the warning is cached, with the same
+// side-wall and door rules that decide the point on the server.
+function sideFenceRisk(at,g){
+  const key=[G.rid,mySlot,at[0].toFixed(2),at[1].toFixed(2),g.power.toFixed(2),serveType(swipeClass(g))].join();
+  if(lastServeCheck?.key!==key){
+    const tr=computeTraj(playerServe(g,()=>.5),true);
+    lastServeCheck={key,risk:tr.outcome.fault};
+  }
+  return lastServeCheck.risk;
 }
 
 // ---------------------------------------------------------------- networking
@@ -1963,8 +1983,9 @@ function hud(now) {
   setText('netstat', online ? (Net.arena && localNow()-Net.hostSeenAt>1.5?'Восстанавливаем связь':(Net.spectator?'Зритель · ':'')+Net.code+(Net.viewers?' · Зрителей '+Net.viewers:'')) + (Net.room && Net.room.rtt && Net.room.rtt() ? ' · ' + Math.round(Net.room.rtt()) + ' мс' : '') : '');
   // hint
   if(Net.spectator)setHint('',false);
+  else if (fenceWarning && G.phase==='serve' && G.srv===mySlot) setHint('Риск боковой решётки · Целься глубже или ближе к центру',false);
   else if (Net.arena && G.phase==='serve' && G.srv===mySlot && now-G.phaseAt>8) setHint('Подача · '+Math.max(0,Math.ceil(14+G.phaseAt-now))+' с',false);
-  else if (G.phase === 'serve' && G.srv === mySlot) setHint((G.faults ? 'Вторая подача' : 'Подача') + ': ↑ плоская · ↑ и держи — кручёная · ↓ резаная', false);
+  else if (G.phase === 'serve' && G.srv === mySlot) setHint((G.faults ? 'Вторая подача' : 'Подача') + ' · Выбери точку в квадрате и отпусти', false);
   else if (G.phase === 'serve') setHint('Подаёт ' + G.slots[G.srv].n, false);
   else if (G.phase === 'rally' && dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18) setHint(swipePreview(dragSwipe), true);
   else if (G.phase === 'rally' && swipe) setHint('Готов: ' + swipePreview(swipe), true);
@@ -2129,6 +2150,7 @@ function coachEvent(e) {
 function coachTick(now) {
   if (!coach) return;
   const t = localNow() - coach.t;
+  if(G.phase==='serve' && G.srv===mySlot){coachHide();return;}
   if (coach.step === 'pre') { if (localNow() >= introUntil) { coach.step = 'move'; coach.t = localNow(); coachShow((S.lefty ? 'Правая' : 'Левая') + ' половина экрана — бег. Проведи пальцем в нужную сторону'); } }
   else if (coach.step === 'move' && (joy.active || t > 5)) { coach.step = 'wait'; coach.t = localNow(); coachHide(); }
   else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп снизу вверх ' + (S.lefty ? 'слева' : 'справа') + ' — удар. Попади, когда кольцо у ног станет золотым'); }
@@ -2386,14 +2408,6 @@ async function openNews(available) {
   $('newsList').focus({preventScroll:true});
   store.set('seenNews',list[0].id);
 }
-function offerNews(list) {
-  if(!shouldWelcome(list[0],store.get('seenNews',''),{
-    menu:!$('menu').classList.contains('hidden')&&!studio?.active&&!nameGate.required,
-    playing:inGame||online||!!Net.game,
-    invite:startedFromInvite||!!pendingJoin||!!lastInviteKey
-  }))return;
-  openNews(list);
-}
 function closeNews() {
   show(newsFrom);
   if(newsFrom==='settings')$('newsBtn').focus({preventScroll:true});
@@ -2402,8 +2416,6 @@ updater.start({
   inMatch: () => inGame || !!Net.game,
   busy: () => inGame || online || !!Net.game || !$('nameGate').classList.contains('hidden') || !$('tcreate').classList.contains('hidden'),
   onDeferred: () => toast('', 'Новая версия установится после матча', 'cyan'),
-  onNews: list => { if(!inGame && !$('menu').classList.contains('hidden'))openNews(list); },
-  onWelcome:offerNews,
 });
 
 // ---- rackets UI ----
@@ -2571,7 +2583,9 @@ function setupInput() {
     e.preventDefault();
     if (skipIntro()) return;   // the tap that skips the fly-over is not a shot
     try { touch.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
-    const left = (S.lefty ? e.clientX > innerWidth * 0.55 : e.clientX < innerWidth * 0.45) && e.pointerType !== 'mouse';
+    const serving=G?.phase==='serve' && mySlot>=0 && G.srv===mySlot;
+    if(serving && (pendingServe || (!e.isPrimary && Object.keys(sw).length)))return;
+    const left = !serving && (S.lefty ? e.clientX > innerWidth * 0.55 : e.clientX < innerWidth * 0.45) && e.pointerType !== 'mouse';
     // a primary touch means no other finger is down: a stick or swipe still on record lost its release (a notification,
     // an edge gesture, a call) and must not leave the stick dead until the app is restarted
     if (e.isPrimary && e.pointerType === 'touch') {
@@ -2583,9 +2597,15 @@ function setupInput() {
       const j = $('joy'); j.style.left = e.clientX + 'px'; j.style.top = e.clientY + 'px'; j.classList.add('on');
       $('knob').style.transform = 'translate(0,0)';
     } else {
-      sw[e.pointerId] = { pts: [[e.clientX, e.clientY, performance.now()]], lastMove: performance.now(), fired: false };
+      const s=sw[e.pointerId]={pts:[[e.clientX,e.clientY,performance.now()]],lastMove:performance.now(),fired:false,serving,rid:G?.rid};
+      if(serving)dragSwipe={at:localNow(),dx:0,dy:0,dur:.04,curve:0,hold:false,target:pointServe(e,s),directPoint:s.direct?s:null};
     }
   });
+  function pointServe(e,s){
+    if(!s.serving || G?.phase!=='serve' || G.srv!==mySlot || s.rid!==G.rid)return;
+    s.x=e.clientX;s.y=e.clientY;
+    return serviceInput(scene.camera,e.clientX,e.clientY,innerWidth,innerHeight,myTeam(),players[mySlot].x,s);
+  }
   touch.addEventListener('pointermove', (e) => {
     if (e.pointerId === joy.id) {
       // the base stays where the thumb first landed; past the rim the knob just pins to the edge (full speed)
@@ -2608,14 +2628,16 @@ function setupInput() {
       trail.push([e.clientX, e.clientY, performance.now()]);
       // live aim while the finger is still moving
       const a = pts[0], b = pts[pts.length - 1];
-      dragSwipe = { at: localNow(), dx: b[0] - a[0], dy: b[1] - a[1], dur: Math.max(0.03, (b[2] - moveStart(pts)) / 1000), curve: 0, hold: false };
+      dragSwipe = { at: localNow(), dx: b[0] - a[0], dy: b[1] - a[1], dur: Math.max(0.03, (b[2] - moveStart(pts)) / 1000), curve: 0, hold: false,target:pointServe(e,s),directPoint:s.direct?s:null };
     }
   });
   const end = (e) => {
     if (e.pointerId === joy.id) { joy.id = null; joy.active = false; joy.vx = joy.vy = 0; $('joy').classList.remove('on'); return; }
     const s = sw[e.pointerId]; if (!s) return;
     delete sw[e.pointerId]; dragSwipe = null;
-    if (s.fired) return;   // already sent as a held lob
+    if(s.fired || e.type==='pointercancel')return;
+    const target=pointServe(e,s);
+    if(s.serving && !target)return;
     // ignore a still tail before release (speed = the stroke itself), timed by the real samples (the end used to be
     // stamped 16 ms after the last step, which made a slow dejada read as a fast drive)
     const moving = s.pts.filter((q) => q[2] <= s.lastMove + 1);
@@ -2623,7 +2645,7 @@ function setupInput() {
     // the GLOBO hint was on screen: what the hint promised is what is played
     const a = s.pts[0], dy = e.clientY - a[1], dx = e.clientX - a[0];
     const held = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87 && performance.now() - s.lastMove >= HOLD_HINT;
-    registerSwipe(moving, held);
+    registerSwipe(moving,held,target);
   };
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
@@ -2656,7 +2678,7 @@ function setupInput() {
       const a = s.pts[0], b = s.pts[s.pts.length - 1], dy = b[1] - a[1], dx = b[0] - a[0];
       const lobLike = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87;
       if (lobLike && dragSwipe && t - s.lastMove >= HOLD_HINT) dragSwipe.hold = true;   // the live hint: from here on it IS a lob
-      if (t - s.lastMove >= HOLD_FIRE && lobLike) {
+      if (!s.serving && t - s.lastMove >= HOLD_FIRE && lobLike) {
         s.fired = true; dragSwipe = null;
         registerSwipe(s.pts.filter((q) => q[2] <= s.lastMove + 1), true);
         buzz(12);
@@ -2701,7 +2723,7 @@ function moveStart(pts) {
   for (const q of pts) { if (Math.hypot(q[0] - a[0], q[1] - a[1]) > 5) break; t0 = q[2]; }
   return t0;
 }
-function registerSwipe(pts, hold = false) {
+function registerSwipe(pts, hold = false, target) {
   if (!inGame || paused || mySlot < 0) return;
   const a = pts[0], b = pts[pts.length - 1];
   const dx = b[0] - a[0], dy = b[1] - a[1], dur = Math.max(0.03, (b[2] - moveStart(pts)) / 1000);
@@ -2713,7 +2735,7 @@ function registerSwipe(pts, hold = false) {
     if (l1 > 8 && l2 > 8) curve = Math.asin(clamp((v1[0] * v2[1] - v1[1] * v2[0]) / (l1 * l2), -1, 1));
   }
   if (swipe && Math.hypot(dx, dy) < 22 && Math.hypot(swipe.dx, swipe.dy) < 22) return;
-  swipe = { at: localNow(), dx, dy, dur, curve, hold };
+  swipe = { at: localNow(), dx, dy, dur, curve, hold, target };
   lastD = 1e9;
 }
 
@@ -2799,7 +2821,7 @@ function processLobbyHost() {
 async function boot() {
   try { scene = await openScene($('c'), { quality: S.gfx }); } catch (e) {
     console.error('Fuego startup', e);
-    $('loading').textContent = 'WebGL недоступен в этом браузере. Открой игру в Chrome или Safari.'; return;
+    $('updTitle').textContent = 'WebGL недоступен в этом браузере. Открой игру в Chrome или Safari.'; return;
   }
   setupNameGate();
   initTours({ show, play: playTourMatch, alert: alertLike });
@@ -2924,15 +2946,15 @@ async function boot() {
   $('newsBack').addEventListener('click', closeNews);
   $('setVer').textContent = verText() + ' · Fuego Engine · ' + scene.metrics().backend.toUpperCase();
   if (/debug/.test(location.hash)) window.__pf = { spectate() { if (G && mySlot >= 0) { G.slots[mySlot].k = 'bot'; mySlot = -1; } }, scene, get G() { return G; }, get players() { return players; }, localNow: () => localNow(), get rid() { return G && G.rid; }, get now() { return hostNow(); }, get traj() { return traj ? { s: traj.shot.s, t0: traj.t0, by: traj.shot.by, kind: traj.shot.kind } : null; }, get corr() { return ballCorr ? Math.hypot(...ballCorr) : 0; }, get debt() { return ballDebt; }, get delay() { return Net.delay; }, get net() { return Net.room ? { rtt: Net.room.rtt && Net.room.rtt(), ok: netClock() } : null; }, get slot() { return mySlot; }, netStats, get isHost() { return isHost; }, get botMem() { return botMem; }, get ic() { if (!G || mySlot < 0 || !traj) return null; const ic = getIC(mySlot, hostNow(), 30, 0); return ic ? [ic.x, ic.z] : null; } };
-  const bar = $('loadBar'), lt = $('loadText');
+  const lt=$('updTitle');
   const finish = () => { if (!$('loading')) return; $('loading').remove(); if(!inGame)show('menu'); updater.ready(); startAccount(); };
-  const warm = () => { if (lt) lt.textContent = 'Готовлю корт…'; return new Promise((res) => requestAnimationFrame(() => { try { scene.prewarm(); } catch (e) { console.warn('prewarm', e); } res(); })); };
+  const warm = () => { updater.progress(.99); return new Promise((res) => requestAnimationFrame(() => { try { scene.prewarm(); } catch (e) { console.warn('prewarm', e); } res(); })); };
   setupInvites();
   // an update that is about to replace this page must not start loading the old game's models
   updater.early();   // normally already running from the page's first script; a no-op then
   Promise.race([updater.gate, new Promise((r) => setTimeout(r, 20000))]).then(loadGame);
   function loadGame() {
-  scene.loadAssets((f) => { if (bar) bar.style.width = Math.round(f * 100) + '%'; if (lt) lt.textContent = 'Загружаю игроков… ' + Math.round(f * 100) + '%'; })
+  scene.loadAssets(f=>updater.progress(.98*f))
     .then(warm).then(() => { finish(); if (inGame && players.length) rebuildKeep(); }, (e) => { console.warn('models failed', e); if (lt) lt.textContent = 'Не удалось загрузить 3D-модели: ' + (e && e.message || e); setTimeout(finish, 2500); });
   setTimeout(finish, 120000);
   }

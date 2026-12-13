@@ -5,6 +5,7 @@ export function accessory(asset, brightness=1) {
   mesh.geometry.computeVertexNormals();
   mesh.material=new MeshStandardMaterial({vertexColors:true,roughness:0.78});
   mesh.material.color.setScalar(brightness);
+  mesh.material.userData.fuego=8;
   mesh.castShadow=true;
   mesh.userData.attachment=true;
   return mesh;

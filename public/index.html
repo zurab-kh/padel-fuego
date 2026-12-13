@@ -500,95 +500,22 @@ html.ios-scroll body{min-height:calc(100vh + 120px);min-height:calc(100lvh + 120
 [data-lay=land] .rk-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 [data-lay=land] #menu .rk-chip{min-height:46px}
 [data-lay=port][data-form=tablet] .rk-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
-/* Release update cinematic */
-#upd{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:calc(var(--sat) + 24px) calc(var(--sar) + 24px) calc(var(--sab) + 24px) calc(var(--sal) + 24px);background:#04060e;overflow:hidden}
-#upd.hidden{display:none}
-html.pf-carry,html.pf-carry body{background:#04060e}
-html.pf-carry #loading{visibility:hidden}
-html.pf-carry #upd.hidden{display:flex}
-/* the screen fades in over whatever was there (the loading screen, the menu) instead of cutting to black first */
-#upd.in:not(.still){animation:updFade .35s ease-out both}
-@keyframes updFade{from{opacity:0}}
-.upd-bg{position:absolute;inset:-25%;pointer-events:none;transition:opacity .6s ease-in}
-.upd-bg i{position:absolute;inset:0;opacity:0}
-.upd-bg .g1{background:radial-gradient(38% 34% at 28% 30%,rgba(255,45,138,.30),transparent 70%),radial-gradient(44% 40% at 74% 70%,rgba(34,211,255,.20),transparent 70%);animation:updDrift 9s ease-in-out infinite alternate;transition:opacity 1.4s}
-.upd-bg .g2{background:radial-gradient(28% 28% at 62% 24%,rgba(255,122,26,.24),transparent 70%);animation:updDrift2 12s ease-in-out infinite alternate;transition:opacity 1.8s .25s}
-.upd-bg .sweep{opacity:1;left:-40%;right:auto;width:30%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.05),transparent);animation:updSweep 4.2s 1.2s ease-in-out infinite}
-#upd.in .upd-bg .g1,#upd.in .upd-bg .g2{opacity:1}
-@keyframes updDrift{to{transform:translate(4%,-3%) scale(1.08)}}
-@keyframes updDrift2{to{transform:translate(-5%,4%) scale(1.14)}}
-@keyframes updSweep{0%{left:-40%}55%,100%{left:115%}}
-.upd-card{position:relative;width:min(100%,420px);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;transition:opacity .52s ease-in,transform .52s ease-in,filter .52s ease-in}
-.upd-logo{line-height:.86;font-size:58px;margin-bottom:6px}
-.upd-logo span{display:block;transform:skewX(-8deg);text-shadow:0 8px 30px rgba(0,0,0,.5)}
-.upd-logo .fuego-text{filter:drop-shadow(0 0 18px rgba(255,45,138,.45))}
-.upd-kicker{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--orange)}
-.upd-title{font-size:22px;font-weight:700;line-height:1.15;text-wrap:balance;max-width:24ch}
-.upd-meter{width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:6px}
-.upd-pct{position:relative;font-size:84px;line-height:.85;font-variant-numeric:tabular-nums;height:72px;display:flex;align-items:center;justify-content:center}
-.upd-num{background:var(--fuego);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;transition:opacity .3s,transform .3s}
-.upd-pct small{font-size:36px;margin-left:4px}
-.upd-check{position:absolute;width:64px;height:64px;fill:none;stroke:var(--good);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;opacity:0;filter:drop-shadow(0 0 12px rgba(61,255,162,.5))}
-.upd-track{position:relative;width:100%;height:10px;border-radius:99px;background:rgba(255,255,255,.08);margin:16px 0 8px;box-shadow:inset 0 0 0 1px rgba(140,200,255,.14)}
-.upd-track i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:99px;background:var(--fuego);box-shadow:0 0 18px rgba(255,90,60,.45);transition:width .15s linear}
-.upd-track b{position:absolute;top:50%;left:0;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f6ff9a,#d8ec2c 45%,#a8bd12);box-shadow:0 4px 12px rgba(0,0,0,.45);transition:left .15s linear,transform .35s cubic-bezier(.2,1.6,.4,1)}
-.upd-track b::after{content:"";position:absolute;inset:3px;border-radius:50%;border:2px solid rgba(255,255,255,.85);border-left-color:transparent;border-right-color:transparent;transform:rotate(var(--spin,0deg))}
-.upd-sub{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:18px}
-.upd-notes{list-style:none;margin:14px 0 0;padding:0;width:100%;display:flex;flex-direction:column;gap:8px;text-align:left}
-.upd-notes li{position:relative;padding:10px 12px 10px 30px;border-radius:14px;background:rgba(18,28,60,.55);box-shadow:inset 0 0 0 1px rgba(140,200,255,.12);font-size:13.5px;line-height:1.38;color:#dbe4fb;text-wrap:pretty;opacity:0;animation:updUp .6s cubic-bezier(.2,.8,.2,1) both}
-.upd-notes li::before{content:"";position:absolute;left:12px;top:1.05em;width:8px;height:8px;border-radius:50%;background:var(--cyan)}
-.upd-notes li.n-added::before{background:var(--fuego)}
-.upd-notes li.n-fixed::before{background:var(--good)}
-/* entrance: the logo resolves out of a blur, then kicker, title, meter and the notes rise one after another */
-#upd .upd-logo,#upd .upd-kicker,#upd .upd-title,#upd .upd-meter{opacity:0}
-#upd.in .upd-logo{animation:updLogo 1s cubic-bezier(.2,.8,.2,1) both}
-#upd.in .upd-kicker{animation:updUp .6s .32s cubic-bezier(.2,.8,.2,1) both}
-#upd.in .upd-title{animation:updUp .6s .42s cubic-bezier(.2,.8,.2,1) both}
-#upd.in .upd-meter{animation:updUp .6s .52s cubic-bezier(.2,.8,.2,1) both}
-@keyframes updLogo{from{opacity:0;transform:scale(.84);filter:blur(14px);letter-spacing:.18em}to{opacity:1;transform:none;filter:blur(0);letter-spacing:.01em}}
-@keyframes updUp{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
-/* done: the number gives way to a drawn check, the ball pops */
-#upd.done .upd-num{opacity:0;transform:scale(.8)}
-#upd.done .upd-check{opacity:1;stroke-dashoffset:0;transition:stroke-dashoffset .5s .1s cubic-bezier(.2,.8,.2,1),opacity .2s}
-#upd.done .upd-track b{transform:scale(1.25)}
-#upd.done .upd-track i{box-shadow:0 0 26px rgba(61,255,162,.5)}
-#upd.done .upd-sub{color:var(--good)}
-/* picked up after the reload: already done, no entrance (it continues the screen the player just saw) */
-#upd.still .upd-logo,#upd.still .upd-kicker,#upd.still .upd-title,#upd.still .upd-meter{opacity:1;animation:none}
-#upd.still .upd-notes li{animation:none;opacity:1;transform:none;translate:none}
-#upd.still .upd-notes.late li{animation:updUp .45s cubic-bezier(.2,.8,.2,1) both}
-#upd.still .upd-bg .g1,#upd.still .upd-bg .g2{transition:none}
-#upd.still .upd-check{transition:none}
-#upd.still .upd-sub{animation:updBreath 1.6s ease-in-out infinite}
-@keyframes updBreath{50%{opacity:.55}}
-/* exit: a soft blur-out with a slight push in */
-#upd.out .upd-card{opacity:0;transform:scale(1.06);filter:blur(10px)}
-#upd.out .upd-bg{opacity:0}
-/* after the reload: the "updated" banner */
-#updBanner{position:fixed;z-index:58;top:calc(var(--sat) + 10px);left:50%;width:min(calc(100vw - 24px),440px);display:flex;align-items:center;gap:12px;padding:10px 10px 10px 12px;border-radius:18px;background:rgba(14,20,44,.94);box-shadow:inset 0 0 0 1px rgba(61,255,162,.35),0 12px 40px rgba(0,0,0,.45);transform:translate(-50%,-170%);opacity:0;transition:transform .65s cubic-bezier(.2,1.25,.3,1),opacity .3s}
-#updBanner.hidden{display:none}
-#updBanner.in{transform:translate(-50%,0);opacity:1}
-#updBanner.out{transform:translate(-50%,-170%);opacity:0;transition:transform .42s cubic-bezier(.5,0,.75,0),opacity .42s}
-.ub-ic{width:36px;height:36px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(61,255,162,.14)}
-.ub-ic svg{width:20px;height:20px;fill:none;stroke:var(--good);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
-.ub-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.ub-txt b{font-size:14px}
-.ub-txt span{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#ubMore{flex:none;min-height:44px;padding:0 14px;border-radius:12px;font-weight:700;font-size:13px;color:var(--cyan);background:rgba(34,211,255,.12);box-shadow:inset 0 0 0 1px rgba(34,211,255,.4)}
-/* landscape: brand and progress on the left, the release notes on the right */
-[data-lay=land] .upd-card{width:min(100%,900px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);grid-template-rows:auto auto auto auto 1fr;column-gap:40px;align-items:center;text-align:center}
-[data-lay=land] .upd-logo,[data-lay=land] .upd-kicker,[data-lay=land] .upd-title,[data-lay=land] .upd-meter{grid-column:1}
-[data-lay=land] .upd-notes{grid-column:2;grid-row:1 / span 5;margin:0;align-self:center}
-[data-lay=land] .upd-logo{font-size:46px}
-[data-lay=land] .upd-pct{font-size:64px;height:56px}
-@media (max-height:520px){.upd-logo{font-size:38px;margin-bottom:0}.upd-title{font-size:19px}.upd-notes li{padding:8px 10px 8px 26px;font-size:12.5px}.upd-notes li:nth-child(n+5){display:none}}
+/* One surface for the manifest, installation, reload and first frame. */
+#upd{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:20px;overflow:auto;color:white;background:radial-gradient(ellipse at 50% 115%,#18304c,transparent 65%),#050c1b;font-family:Tour,Arial,sans-serif}
+#upd.hidden,#loading{display:none}
+.upd-card{width:min(84vw,368px);text-align:center}
+.upd-logo{font-size:clamp(43px,10vw,64px);line-height:1;transform:skewX(-7deg);white-space:nowrap;letter-spacing:-.02em}
+.upd-logo span{color:#ff752a}
+.upd-meter{margin-top:clamp(22px,6vh,42px);display:flex;justify-content:space-between;align-items:baseline;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.upd-track{height:5px;margin:12px 0 14px;background:#ffffff20;border-radius:4px;overflow:hidden}
+#updBar{display:block;width:0;height:100%;border-radius:4px;background:linear-gradient(90deg,#ff6025,#ffac44)}
+#updSub{font-size:13px;color:#b1c2da;line-height:1.55;min-height:3.1em;text-wrap:balance}
+#updKicker{font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:#ff994c;min-height:16px;margin-bottom:8px;font-weight:700}
+html.pf-carry,html.pf-carry body{background:#050c1b}
 /* What's new */
 
 .ver{font-size:11px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}
 #pause{z-index:30;background:rgba(4,6,15,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);justify-content:center}
-#loading{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px}
-#loading .bar{width:160px;height:4px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}
-#loading .bar i{display:block;height:100%;width:3%;background:var(--fuego);transition:width .2s}
 @keyframes load{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
 .screen:not(.hidden) .screen-inner>*{animation:blockIn .34s both cubic-bezier(.2,.8,.2,1)}
 .screen:not(.hidden) .screen-inner>*:nth-child(2){animation-delay:.04s}
@@ -682,6 +609,8 @@ html.pf-carry #upd.hidden{display:flex}
 <!-- HOW TO -->
 <!-- RACKETS -->
 <section id="preview" class="screen hidden" aria-label="Примерка"><button class="iconbtn glass" id="previewBack" aria-label="В раздевалку">←</button>
+  <button id="portraitView" class="glass" hidden aria-pressed="false">Крупный план</button>
+  <button id="strokeAngle" class="glass" hidden title="Сменить ракурс">Сбоку</button>
   <button id="freezeStroke" class="glass" hidden>Стоп-кадр</button>
   <div id="studio">
     <div id="catalog" hidden><button aria-label="Предыдущая модель" id="prevModel">‹</button><strong id="modelName"></strong><button aria-label="Следующая модель" id="nextModel">›</button></div>
@@ -937,39 +866,29 @@ html.pf-carry #upd.hidden{display:flex}
   </div>
 </section>
 
-<!-- RELEASE UPDATE -->
-<section id="upd" class="hidden" role="status" aria-live="polite">
-  <div class="upd-bg" aria-hidden="true"><i class="g1"></i><i class="g2"></i><i class="sweep"></i></div>
+<!-- The same overlay survives a cache switch. No separate welcome panel. -->
+<section id="upd" role="status" aria-live="polite">
   <div class="upd-card">
-    <div class="upd-logo disp" aria-hidden="true"><span>PADEL</span><span class="fuego-text">FUEGO</span></div>
-    <div class="upd-kicker" id="updKicker">Новая версия</div>
-    <div class="upd-title" id="updTitle">Обновляем Padel Fuego</div>
-    <div class="upd-meter">
-      <div class="upd-pct disp"><span class="upd-num"><span id="updPct">0</span><small>%</small></span><svg class="upd-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
-      <div class="upd-track"><i id="updBar"></i><b id="updBall"></b></div>
-      <div class="upd-sub" id="updSub">Готовим обновление…</div>
-    </div>
-    <ul class="upd-notes" id="updNotes"></ul>
+    <div id="updKicker">Fuego Engine</div>
+    <div class="upd-logo disp">PADEL <span>FUEGO</span></div>
+    <div class="upd-meter"><span id="updTitle">Подготовка игры</span><span><span id="updPct">0</span>%</span></div>
+    <div class="upd-track"><i id="updBar"></i></div>
+    <div id="updSub"></div>
   </div>
 </section>
 <script>
-(function () {
-  if (!document.documentElement.classList.contains('pf-carry')) return;
-  var g = function (id) { return document.getElementById(id); }, snap = null;
-  try { snap = JSON.parse(localStorage.getItem('pf_updSnap') || 'null'); } catch (e) {}
-  g('upd').className = 'in done still';
-  g('updKicker').textContent = (snap && snap.k) || 'Новая версия';
-  g('updTitle').textContent = 'Готово'; g('updSub').textContent = 'Запускаем новую версию'; g('updPct').textContent = '100';
-  g('updBar').style.width = '100%'; g('updBall').style.left = '100%'; g('updBall').style.setProperty('--spin', '900deg');
-  if (snap && snap.n && snap.n.length) snap.n.slice(0, 5).forEach(function (x) { var li = document.createElement('li'); li.className = 'n-' + x[0]; li.textContent = x[1]; g('updNotes').appendChild(li); });
+(function(){
+  if(!document.documentElement.classList.contains('pf-carry'))return;
+  var snap;
+  try { snap=JSON.parse(localStorage.getItem('pf_updSnap')||'null'); } catch(e){}
+  document.getElementById('updKicker').textContent=snap?.k||'Fuego Engine';
+  document.getElementById('updTitle').textContent='Запуск игры';
+  document.getElementById('updSub').textContent=snap?.summary||'';
+  var pct=snap?.pct||100;
+  document.getElementById('updPct').textContent=pct;
+  document.getElementById('updBar').style.width=pct+'%';
 })();
 </script>
-<div id="updBanner" class="hidden" role="status">
-  <span class="ub-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
-  <div class="ub-txt"><b>Игра обновлена</b><span id="ubTitle"></span></div>
-  <button id="ubMore">Что нового</button>
-</div>
-
 <!-- WHAT'S NEW -->
 <section class="screen hidden" id="news" aria-labelledby="newsHeading">
   <header class="release-head">
@@ -1015,16 +934,17 @@ html.pf-carry #upd.hidden{display:flex}
   </div>
 </section>
 
-<div id="loading"><div class="disp skew" style="font-size:48px">PADEL <span class="fuego-text">FUEGO</span></div><div class="bar"><i id="loadBar"></i></div><div class="sub" id="loadText">Загрузка…</div></div>
+<div id="loading" hidden></div>
 
 <script type="module">import { initFit } from './js/fit.js'; initFit();</script>
 <script type="module">
-// The update check runs first, on a free main thread. Fuego and the game is loaded
-// only once the check has answered — or after 1.5 s on a slow network — and never while an update is running,
-// so a returning player on an old version sees the update at once instead of the old game starting.
+// The manifest request already has a timeout. Never race it with the old app.
 import { updater } from './js/update.js';
-updater.early();
-new Promise((go) => { updater.gate.then(go); setTimeout(() => { if (!updater.updating) go(); }, 1500); }).then(() => import('./js/main.js'));
+updater.early().catch(()=>{});
+updater.gate.then(()=>import('./js/main.js')).catch(()=>{
+  document.getElementById('updTitle').textContent='Не удалось запустить игру';
+  document.getElementById('updSub').textContent='Проверь подключение и перезагрузи страницу';
+});
 </script>
 </body>
 </html>
