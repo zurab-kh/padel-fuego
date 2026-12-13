@@ -59,3 +59,18 @@ export function courtReach(p,ball){
   const at=Math.abs(p.z+f*(z-p.z));
   return at>=COURT.doorZ[0] && at<=COURT.doorZ[1] && 1+f*(y-1)<COURT.doorH;
 }
+
+// the walk toward (tx, tz): through the near half of the opening at the net when the fence is in the way.
+// Returns [x, z, final] — `final` is false for a waypoint, which the player runs through without braking.
+const routeOut = [0, 0, true];
+export function routeTo(p, tx, tz) {
+  const pin = isInside(p.x, p.z), tin = isInside(tx, tz);
+  routeOut[2] = pin === tin;
+  if (pin === tin) { routeOut[0] = tx; routeOut[1] = tz; return routeOut; }
+  const sx = Math.sign(pin ? tx : p.x) || 1, dz = (Math.sign(p.z) || 1) * DOOR_Z;
+  const inBand = Math.abs(Math.abs(p.z) - DOOR_Z) < 0.17, ax = Math.abs(p.x);
+  if (pin) { routeOut[0] = sx * (inBand && ax > FENCE_IN - 0.7 ? FENCE_OUT + 0.4 : FENCE_IN - 0.1); routeOut[1] = dz; }
+  else if (Math.abs(p.z) > 10.05 && ax < FENCE_OUT + 0.1) { routeOut[0] = sx * (FENCE_OUT + 0.35); routeOut[1] = Math.sign(p.z) * 10.2; }   // behind the back wall: round the corner first
+  else { routeOut[0] = sx * (inBand && ax < FENCE_OUT + 0.7 ? FENCE_IN - 0.4 : FENCE_OUT + 0.1); routeOut[1] = dz; }
+  return routeOut;
+}

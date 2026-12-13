@@ -17,7 +17,8 @@ export const pro=Object.freeze({
 export function proContact(tr,t,player,team,kind,aim,power){
   const first=racketHit(tr,t,player,team,kind,aim,power);
   if(first)return {impact:first,kind,aim,power};
-  const cover=kind==='drive'?'slice':'drive';
+  const high=kind==='smash'||kind==='por3'||kind==='vibora';
+  const cover=high?'bandeja':kind==='drive'?'slice':'drive';
   const compactAim=aim*.55;
   const impact=racketHit(tr,t,player,team,cover,compactAim,.82);
   return {impact,kind:cover,aim:compactAim,power:.82};
@@ -80,6 +81,8 @@ export function chooseShot(ctx) {
   const bz = Math.abs(ball[2]), by = ball[1];
   const oppAtNet = opps.filter((o) => Math.abs(o.z) < 5.2), oppDeep = opps.filter((o) => Math.abs(o.z) > 7.2);
   const nearNet = bz < 4.8, volleyBall = ctx.bounces === 0 && nearNet;
+  const proRead=skill===PRO && ctx.rally!=null;
+  const retreat=proRead && ((team?-1:1)*(ctx.vz||0)>1.65 || bz>7.5);
   const cand = [];
   const add = (kind, aims, powers, extra = {}) => { for (const a of aims) for (const p of powers) cand.push({ kind, aim: a, power: p, ...extra }); };
   const maxP = ctx.maxPower ?? 1;
@@ -87,7 +90,7 @@ export function chooseShot(ctx) {
     add('smash', [-0.75, 0, 0.75], [0.7, 0.95]);
     add('bandeja', [-0.7, 0, 0.7], [0.5]);
     add('vibora', [-0.8, 0.8], [0.75]);
-    if (ctx.fuego) add('por3', [-1, 1], [1], { fx: 'por3' });
+    if (ctx.fuego && (!proRead || (bz<5.5 && by>2))) add('por3', [-1, 1], [1], { fx: 'por3' });
   } else if (bz < 1.65 && by < 1.1) {
     // Under the tape: favour a compact lift or a short touch into space.
     add(volleyBall?'volley':'slice', [-.52,0,.52], [.38]);
@@ -108,7 +111,17 @@ export function chooseShot(ctx) {
     if (oppAtNet.length && bz > 6) add('chiquita', [-0.5, 0, 0.5], [0.5]);
     if (bz < 7.5) add('drop', [-0.6, 0.6], [0.4]);
   }
-  const proRead=skill===PRO && ctx.rally!=null;
+  // A staggered pair leaves a lane between the defenders. Aim through
+  // the opening at their depth, rather than at the midpoint on the baseline.
+  if(proRead && opps.length===2 && !ctx.overhead && by>.76 && bz>1.65){
+    const [a,b]=opps;
+    if(Math.abs(a.x-b.x)>3.5){
+      const depth=volleyBall?6.5:8;
+      const frac=(bz+Math.min(Math.abs(a.z),Math.abs(b.z)))/(bz+depth);
+      const gap=ball[0]+((a.x+b.x)*.5-ball[0])/clamp(frac,.35,1);
+      add(volleyBall?'volley':'drive',[clamp(gap*(team?-1:1)/4.45,-.86,.86)],[.8]);
+    }
+  }
   const appetite = [1.4, 1.0, 0.75][skill] ?? 1;
   let best = null;
   const scored = [];
@@ -131,6 +144,22 @@ export function chooseShot(ctx) {
       if (c.feet && lateral < 1.0) score += 0.55 + (by > 1.0 ? 0.25 : 0);   // down at their feet: they must lift it
     }
     if(proRead){
+      // Pressure at the net depends on the passing lane, not only
+      // where the ball eventually bounces.
+      if(c.kind==='drive' || c.kind==='volley' || c.kind==='bajada' || c.kind==='vibora'){
+        let gap=Infinity;
+        for(const o of oppAtNet){
+          if(Math.abs(o.z)>Math.abs(lz))continue;
+          const along=(bz+Math.abs(o.z))/(bz+Math.abs(lz));
+          gap=Math.min(gap,Math.abs(ball[0]+(lx-ball[0])*along-o.x));
+        }
+        if(Number.isFinite(gap) && !c.feet)score+=clamp((gap-1.05)*.32,-.32,.19);
+      }
+      if(ctx.overhead && retreat){
+        if(c.kind==='bandeja')score+=.22;
+        if(c.kind==='smash')score-=.38;
+      }
+      if(ctx.glass && by>.95 && c.kind==='bajada')score+=.13;
       if(c.kind==='lob' && ctx.rally>5 && volleyBall)score+=.16;
       if(c.kind==='lob' && ctx.rally>8 && !volleyBall)score-=.54;
       // A low volley against slice is a reset, not a punch at the feet.

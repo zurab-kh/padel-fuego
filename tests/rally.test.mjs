@@ -6,6 +6,64 @@ import {clampHalf,courtReach} from '../public/js/engine/bounds.js';
 import {shotRandom} from '../public/js/engine/competition.js';
 import {chooseServe,chooseShot} from '../public/js/tactics.js';
 
+import {readDefense} from '../public/js/engine/defense.js';
+
+test('Pro retreats to the racket shoulder on the two recorded descending lobs',()=>{
+  for(const size of [1,2])for(const sign of [-1,1])for(const hz of [25,30,60,120]){
+    const team=sign===1?0:1,first=team*size;
+    const g=new Match({now:10,diff:2,seed:42,slots:Array.from({length:size*2},(_,i)=>
+      Math.floor(i/size)===team?[0,'']:[1,'other'])});
+    const p=size===1?[.298,1.115,-2.515]:[-.083,.696,-1.777];
+    const v=size===1?[-.642,12.567,5.482]:[-.097,12.626,4.58];
+    const mirror=([x,y,z])=>[x*sign,y,z*sign];
+    g.shot={team:1-team,s:1,t0:12,by:(1-team)*size,kind:'lob',tp:.54,sp:0,p:mirror(p),v:mirror(v)};
+    g.phase='rally';g.seq=1;g.rally=2;g.traj=computeTraj(g.shot);
+    const floor=g.traj.events[0];
+    assert.ok(floor.type==='floor' && Math.abs(floor.p[2])>8);
+    const starts=size===1?[[1.461,3.211,.992,-2.958]]:[[2.3,4.7,1.465,-.526],[-2.3,4.7,-.029,1.468]];
+    starts.forEach(([x,z,vx,vz],k)=>Object.assign(g.players[first+k],{x:x*sign,z:z*sign,vx:vx*sign,vz:vz*sign}));
+    g.planBots(12);
+    const ic=g.plan;
+    assert.ok(ic && !ic.b && ic.y>1.92 && ic.y<2.45);
+    assert.ok(Math.abs((ic.bx-ic.x)*sign-.2)<1e-6);
+    for(let i=0;i<hz*4 && g.seq===1;i++)g.tick(12+i/hz);
+    assert.equal(g.seq,2);
+    assert.equal(g.shot.by,ic.slot);
+    assert.ok(g.shot.t0<12+floor.t && g.shot.contact.impulse>0);
+    assert.equal(g.traj.outcome.winner,team);
+  }
+});
+
+test('a late read can recover a deep lob off the back glass before the second bounce',()=>{
+  const g=new Match({now:10,diff:2,seed:9,slots:[[1,'a'],[0,'']]});
+  g.shot={...makeShot({p:[.3,1.1,4],team:0,kind:'lob',aim:.65,power:.95,q:'perfect',rnd:()=>.5}),t0:12,s:1,by:0};
+  g.traj=computeTraj(g.shot);g.phase='rally';g.rally=2;g.seq=1;
+  const [floor,glass]=g.traj.events,deadline=g.traj.outcome.t+12;
+  assert.equal(glass.type,'glass');
+  const late=12+floor.t-.07;
+  Object.assign(g.players[1],{x:2.8,z:-8.6});
+  g.planBots(late,true);
+  assert.ok(g.plan.b===1 && g.plan.t>12+glass.t);
+  for(let i=0;i<200 && g.seq===1;i++)g.tick(late+i/50);
+  assert.equal(g.shot.by,1);
+  assert.ok(g.shot.t0>12+glass.t && g.shot.t0<deadline && g.shot.contact.impulse>0);
+});
+
+test('on descent a mixed pair rechecks the bot lane without taking a human return',()=>{
+  const tr=computeTraj({...makeShot({p:[0,1.1,5],team:0,kind:'lob',aim:.55,power:.8,q:'perfect',rnd:()=>.5}),t0:12,s:1,by:0});
+  const players=[{},{},{x:-1.3,z:-5},{x:2.4,z:-1.6}];
+  const read=(t,retry)=>readDefense(tr,players,i=>i===3,2,t,2,retry);
+  const first=read(12,false);
+  assert.equal(first.ic,null);
+  assert.ok(Number.isFinite(first.reviewAt));
+  players[3].z=-8.2;
+  const cover=read(first.reviewAt,true);
+  assert.equal(cover.ic.slot,3);
+  assert.equal(cover.reviewAt,Infinity);
+  players[2]={x:cover.ic.x,z:cover.ic.z};
+  assert.equal(read(first.reviewAt,true).ic,null);
+});
+
 test('mixed doubles reserve playable balls, split the middle and cover short balls on either end',()=>{
   for(const team of [0,1])for(const lane of [1,-1]){
     const sign=1-team*2,human=team*2+(lane===sign?0:1),bot=human^1;
@@ -164,6 +222,28 @@ test('server and client respect the fence, opening and reach on both halves',()=
     assert.equal(p.x,side*5.1);
     assert.ok(!courtReach({x:side*5.5,z:sign*6},[side*4.7,1,sign*6]));
   }
+});
+
+test('Pro goes through the doorway to retrieve an escaping ball, without crossing the fence',()=>{
+  const g=new Match({now:10,diff:2,seed:3,slots:[[1,'a'],[0,'']]});
+  g.shot={p:[3.6,2.2,.1],v:[2.4,-2,-1.5],t0:12,team:0,kind:'drive',by:0,s:1};
+  g.traj=computeTraj(g.shot);
+  assert.equal(g.traj.outcome.reason,'puerta');
+  g.phase='rally';g.rally=2;g.seq=1;
+  const p=g.players[1];
+  Object.assign(p,{x:.6,z:-1.6});
+  g.planBots(12);
+  let through=false;
+  for(let i=0;i<120 && g.seq===1;i++){
+    g.tick(12+i/50);
+    if(p.x>4.75 && p.x<5.35){
+      assert.ok(-p.z>=.45 && -p.z<=.9+1e-6);
+      through=true;
+    }
+  }
+  assert.ok(through && p.x>=5.35);
+  assert.equal(g.seq,2);
+  assert.ok(g.shot.p[0]>5 && g.shot.contact.impulse>0);
 });
 
 test('outside recovery may go around a post but cannot cross solid mesh or land outside',()=>{

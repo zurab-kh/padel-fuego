@@ -726,7 +726,8 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
   const i0 = idxAt(traj, now + reaction);
   let best = null, bestScore = -1e9;
   for (let i = i0; i <= traj.n; i += step) {
-    if (!hittableIdx(traj, i, team)) { if (best && !traj.LIVE[i]) break; continue; }
+    if (!traj.LIVE[i]) break;
+    if (!hittableIdx(traj, i, team)) continue;
     const bx = traj.P[i * 3], by = traj.P[i * 3 + 1], bz = traj.P[i * 3 + 2];
     const b = traj.B[i];
     if(by>2.6)continue; // above the shared arm reach
@@ -735,8 +736,11 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     const out = !door && Math.abs(bx) > C.W + 0.05;   // a ball still touching the side glass is played from inside, not via the door
     // Approach on the nearer side of the body. Prefer the normal
     // forehand stance when no additional step is necessary.
+    const highLob=proRead && traj.shot.kind==='lob' && !door && by>1.75;
     const hand=door?Math.sign(bx):proRead && (bx-from[0])*rs<-.24?-rs:rs;
-    const sx=clamp(bx-hand*.45,out?-OUT_X:-4.7,out?OUT_X:4.7);
+    // The overhead strike is above the racket shoulder, not at the
+    // waist-height forehand/backhand offset. Match prepareBlade's anchor.
+    const sx=clamp(bx-(highLob?rs*.2:hand*.45),out?-OUT_X:-4.7,out?OUT_X:4.7);
     const sz = ts * clamp(ts * bz + .35, .5, door ? .9 : out ? OUT_Z : 9.75);
     const t = traj.t0 + i * C.DT;
     const avail = t - now - reaction;
@@ -759,7 +763,12 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
       score-=clamp((-forward-1.6)*.18,0,1.9);
       score-=clamp((.14-spare)*2.7,0,.7);
       if(!b && by>.82 && by<2.45 && Math.abs(bz)<6.2)score+=.34;
-      if(!b && by>1.92 && by<2.48 && traj.shot.kind==='lob')score+=.86;
+      if(highLob && !b && by>1.92 && by<2.45){
+        // A balanced descending ball can be taken overhead. If the
+        // retreat is rushed leave it for the bounce or the glass instead.
+        const margin=clamp((spare-.04)/.28,0,1);
+        score+=margin*(1.34-Math.abs(by-2.18)*.9);
+      }
       if(by>2.48)score-=.34;
     }
     score -= (t - now) * 0.12;

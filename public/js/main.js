@@ -1,6 +1,7 @@
 import { beginService, steerService, servicePower } from './engine/service.js';
+import {readDefense,supportPosition} from './engine/defense.js';
 import {partnerLane,partnerShouldChase,yieldAtContact} from './engine/doubles.js';
-import {clampHalf,isInside,DOOR_Z,FENCE_IN,FENCE_OUT,courtReach} from './engine/bounds.js';
+import {clampHalf,isInside,DOOR_Z,routeTo,courtReach} from './engine/bounds.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
@@ -510,7 +511,7 @@ function playersAway() {
 function onNewRally() {
   clearInput();
   undoHit=null;
-  ballDebt=0;ballCorr=null;partnerCall=null;
+  ballDebt=0;ballCorr=null;partnerCall=null;defense=null;
   cmin.s=-1;
   for(const p of players){
     // Interpolation samples and correction offsets belong to one rally.
@@ -564,8 +565,45 @@ function basePos(s) {
   return [x, ts * depth];
 }
 
+const isBotSlot=s=>G.slots[s].k==='bot';
+let defense=null;
+function defenseFor(now,retry=false){
+  if(retry || defense?.traj!==traj || now>=defense.reviewAt){
+    const reread=retry || defense?.traj===traj;
+    const read=readDefense(traj,players,isBotSlot,traj.shot.sv?serveReceiver():-1,now,G.rally,reread);
+    defense={traj,...read};
+  }
+  return defense;
+}
+
+function defendPro(s,dt,now,mem){
+  const t=slotTeam(s),p=players[s],read=defenseFor(now),ic=read.ic;
+  const mine=ic?.slot===s;
+  const [x,z]=mine?[ic.x,ic.z]:supportPosition(s,t,players,isBotSlot,ic,
+    traj.shot.kind==='lob',p.mesh?.style||variantStyle(s));
+  if(now-traj.t0<pro.react)driveVelocity(p,0,0,dt);
+  else moveToward(p,x,z,speedOf(s),dt,pro.response);
+  if(!mine)return;
+  botPlanAhead(s,now);
+  // Sample the planned instant even when a frame straddles the floor
+  // or glass bounce. Never swing just because the ball came close.
+  if(now<ic.t)return;
+  const ci=contactInfo(s,ic.t);
+  if(ci && G.mode==='2v2' && !traj.shot.sv && !isBotSlot(s^1) &&
+     yieldAtContact(players[s^1],p,ci.ball)){
+    read.ic=null;mem.plan=null;return;
+  }
+  if(ci && botHit(s,ci,ic.t))return;
+  mem.plan=null;
+  defenseFor(now,true);
+}
+
 const icCache = {};
 function getIC(s, now, speed, react) {
+  if(G.diff===PRO && isBotSlot(s) && ballComing(slotTeam(s),now)){
+    const ic=defenseFor(now).ic;
+    return ic?.slot===s?ic:null;
+  }
   const cache=icCache[s] || (icCache[s]=new Map());
   const c=cache.get(react);
   if (c && c.traj === traj && c.speed===speed && c.react===react &&
@@ -584,6 +622,9 @@ function designated(t, now) {
   const ss = teamSlots(t);
   if (ss.length === 1) return ss[0];
   if (traj && traj.shot.sv && G.phase === 'rally' && slotTeam(G.srv) !== t) return serveReceiver();
+  if(G.diff===PRO && ballComing(t,now) && ss.some(isBotSlot)){
+    return defenseFor(now).ic?.slot ?? ss.find(s=>!isBotSlot(s)) ?? -1;
+  }
   if(traj && G.phase==='rally' && traj.shot.team!==t && G.slots[ss[0]].k!==G.slots[ss[1]].k){
     const bot=ss.find(s=>G.slots[s].k==='bot');
     if(bot!=null){
@@ -617,20 +658,6 @@ function ballComing(t, now) {
   return traj && G.phase === 'rally' && traj.shot.team !== t && traj.LIVE[idxAt(traj, now)];
 }
 
-// the walk toward (tx, tz): through the near half of the opening at the net when the fence is in the way.
-// Returns [x, z, final] — `final` is false for a waypoint, which the player runs through without braking.
-const routeOut = [0, 0, true];
-function routeTo(p, tx, tz) {
-  const pin = isInside(p.x, p.z), tin = isInside(tx, tz);
-  routeOut[2] = pin === tin;
-  if (pin === tin) { routeOut[0] = tx; routeOut[1] = tz; return routeOut; }
-  const sx = Math.sign(pin ? tx : p.x) || 1, dz = (Math.sign(p.z) || 1) * DOOR_Z;
-  const inBand = Math.abs(Math.abs(p.z) - DOOR_Z) < 0.17, ax = Math.abs(p.x);
-  if (pin) { routeOut[0] = sx * (inBand && ax > FENCE_IN - 0.7 ? FENCE_OUT + 0.4 : FENCE_IN - 0.1); routeOut[1] = dz; }
-  else if (Math.abs(p.z) > 10.05 && ax < FENCE_OUT + 0.1) { routeOut[0] = sx * (FENCE_OUT + 0.35); routeOut[1] = Math.sign(p.z) * 10.2; }   // behind the back wall: round the corner first
-  else { routeOut[0] = sx * (inBand && ax < FENCE_OUT + 0.7 ? FENCE_IN - 0.4 : FENCE_OUT + 0.1); routeOut[1] = dz; }
-  return routeOut;
-}
 // walking distance to (tx, tz), through the opening when the fence is in the way
 function pathLen(p, tx, tz) {
   if (isInside(p.x, p.z) === isInside(tx, tz)) return Math.hypot(tx - p.x, tz - p.z);
@@ -712,6 +739,7 @@ function botServe(s, now) {
 function botThink(s, dt, now) {
   const p = players[s], t = slotTeam(s), d = DIFF[G.diff];
   const mem = botMem[s] || (botMem[s] = { prevD: 1e9, aimJit: Math.random() - 0.5 });
+  if(G.diff===PRO && ballComing(t,now))return defendPro(s,dt,now,mem);
   let target = basePos(s);
   if (G.phase === 'serve') target = [p.x, p.z];
   else if (ballComing(t, now) && now - traj.t0 <= d.react) target = [p.x, p.z];   // split-step: read the ball before the first step
@@ -738,7 +766,7 @@ function botThink(s, dt, now) {
     }
     botPlanAhead(s, now);
     const ci = contactInfo(s, now);
-    if (ci && ci.d < 1.15 && mem.whiff !== traj.shot.s) {
+    if (ci && ci.d < 1.15 && (mem.whiff!==traj.shot.s || ci.bounces>mem.missedBounce)) {
       if(G.mode==='2v2' && !traj.shot.sv && G.slots[s^1].k==='human' &&
           yieldAtContact(players[s^1],p,ci.ball)){
         mem.prevD=1e9;return;
@@ -756,7 +784,7 @@ function botThink(s, dt, now) {
       if (fire) {
         // reflexes: a fast ball that reaches them in under ~0.35 s and not right at the body sometimes just goes by
         const tAvail = now - traj.t0;
-        if (!ci.overhead && tAvail < 0.38 && ci.d > 0.55 && ci.inSpd > 17 && Math.random() < (0.38 - tAvail) / 0.2 * [0.7, 0.5, 0.065][G.diff]) { mem.whiff = traj.shot.s; players[s].swing = { t: now, kind: 'volley', side: ci.side }; return; }
+        if (!ci.overhead && tAvail < 0.38 && ci.d > 0.55 && ci.inSpd > 17 && Math.random() < (0.38 - tAvail) / 0.2 * [0.7, 0.5, 0.065][G.diff]) { mem.whiff = traj.shot.s; mem.missedBounce=ci.bounces; players[s].swing = { t: now, kind: 'volley', side: ci.side }; return; }
         botHit(s, ci, now); mem.prevD = 1e9; return;
       }
       mem.prevD = ci.d;
@@ -768,17 +796,20 @@ function botThink(s, dt, now) {
 function botChoice(s, ball, bounces, overhead, glass) {
   const t = slotTeam(s), d = DIFF[G.diff];
   const opps = teamSlots(1 - t).map((o) => players[o]);
-  return chooseShot({ ball, team: t, rally:G.rally, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+  return chooseShot({ ball, team: t, vz:players[s].vz, rally:G.rally, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
 }
 // a bot decides its shot as it sets up (~0.6 s before contact), like a player does: the take-back then already
 // belongs to that stroke (a cortado high, a lob low and open, a bandeja side-on) instead of changing at contact
 function botPlanAhead(s, now) {
   const mem = botMem[s], t = slotTeam(s);
-  if (!mem || !traj || (mem.plan && mem.plan.s === traj.shot.s) || designated(t, now) !== s) return;
+  if (!mem || !traj || designated(t, now) !== s) return;
+  const planned=mem.plan?.s===traj.shot.s;
+  if(planned && (G.diff!==PRO || mem.plan.final || mem.plan.at-now>.18))return;
   const ic = getIC(s, now, speedOf(s), 0.05);
   if (!ic || ic.t - now > 0.65) return;
   const bounces = traj.B[Math.min(traj.n - 1, idxAt(traj, ic.t))], overhead = ic.y > 1.75;
-  mem.plan = { s: traj.shot.s, bounces, overhead, c: botChoice(s, [ic.bx, ic.y, ic.bz], bounces, overhead, offGlass(t, ic.t)) };
+  // One final read of the passing lane before committing the swing.
+  mem.plan = { s: traj.shot.s, at:ic.t, final:ic.t-now<=.18, bounces, overhead, c: botChoice(s, [ic.bx, ic.y, ic.bz], bounces, overhead, offGlass(t, ic.t)) };
 }
 
 function botHit(s, ci, now) {
@@ -799,13 +830,19 @@ function botHit(s, ci, now) {
   let kind=c.kind,impact;
   if(expert)({kind,impact,aim,power}=proContact(traj,now,players[s],t,kind,aim,power));
   else impact=racketHit(traj,now,players[s],t,kind,aim,power);
-  if(!impact){players[s].swing={t:now,kind:c.kind,side:ci.side};botMem[s].whiff=traj.shot.s;return;}
+  if(!impact){
+    if(!expert){
+      players[s].swing={t:now,kind:c.kind,side:ci.side};
+      botMem[s].whiff=traj.shot.s;botMem[s].missedBounce=ci.bounces;
+    }
+    return false;
+  }
   const sh = makeShot({impact,kind,p:ci.ball,team:t,aim,power,q,
     fx:kind===c.kind?c.fx||'':'',feet:kind===c.kind?c.feet||0:0,
     spin:kind==='vibora'?0:(Math.random()-.5)*(expert ? .65 : 3),inSpd:ci.inSpd,inTop:ci.inTop,
     run:ci.run,skill:expert?form.skill:BOT_SKILL[G.diff],readSpin:expert&&q!=='stretch'?form.spinRead:0});
   sh.t0 = r3(now-(sh.contact?.timeBack||0)); sh.s = G.seq + 1; sh.by = s;
-  acceptHit(sh);
+  return acceptHit(sh);
 }
 
 // ---------------------------------------------------------------- local player
