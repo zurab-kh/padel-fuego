@@ -70,6 +70,88 @@ body,.screen,.screen button,.screen input,#loading{font-family:Tour,Arial,sans-s
 .venueBanner .venueInfo:before{display:none}
 .venueBanner .venueInfo strong{font-size:23px}
 .config{display:grid;gap:8px}
+/* Quick match. Size the controls against the usable area inside the
+   camera and home-indicator insets, including Safari's shorter view. */
+/* Static Montserrat Cyrillic (wght 780), for engines that render the
+   variable font's thinnest master regardless of the requested weight. */
+@font-face{font-family:QuickTour;src:url(assets/tour/quick-ru.woff2) format('woff2');font-weight:780;font-display:swap;unicode-range:U+0401,U+0410-044F,U+0451}
+#setup{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+#setup,#setup .h1,#setup button{font-family:QuickTour,system-ui,Arial,sans-serif}
+[data-lay=land] #setup{
+  container:quick / size;
+  padding:calc(var(--sat) + 10px) calc(var(--sar) + 18px) calc(var(--sab) + 10px) calc(var(--sal) + 18px);
+}
+[data-lay=land] #setup .screen-inner{
+  zoom:clamp(1,var(--k),1.25);
+  display:grid;
+  grid-template-columns:minmax(0,39fr) minmax(0,61fr);
+  grid-template-areas:"head head" "court options" "court play";
+  align-content:center;
+  gap:12px 16px;
+  max-width:872px;
+}
+[data-lay=land] #setup .head{grid-area:head;gap:12px}
+[data-lay=land] #setup .h1{font-size:28px}
+[data-lay=land] #setup .venueBanner{grid-area:court;min-height:0;align-items:end}
+[data-lay=land] #setup .venueBanner:before{
+  background:linear-gradient(180deg,transparent 30%,#030d2099 62%,#020b19fa),var(--pic) center/cover;
+}
+[data-lay=land] #setup .venuePicker{
+  display:grid;grid-template-columns:44px minmax(0,1fr) 44px;
+  width:100%;gap:8px;padding:0 12px 12px;
+}
+[data-lay=land] #setup .venuePicker button{width:100%;height:44px}
+[data-lay=land] #setup .venuePicker .venueInfo{height:60px;padding:0;gap:3px;white-space:nowrap}
+[data-lay=land] #setup .venueInfo small{letter-spacing:.1em}
+[data-lay=land] #setup .venueInfo strong{font-size:22px}
+[data-lay=land] #setup .config{
+  grid-area:options;
+  grid-template-columns:auto minmax(0,1fr);
+  align-items:center;
+  gap:10px 16px;
+  padding:16px;
+}
+[data-lay=land] #setup .config label{margin:0;font-size:12px;letter-spacing:.05em}
+[data-lay=land] #setup .seg{gap:8px}
+[data-lay=land] #setup .seg button{min-height:44px;padding:4px 2px;white-space:nowrap}
+[data-lay=land] #setup .seg button:after{display:none}
+[data-lay=land] #setup .seg button.on{font-weight:850}
+[data-lay=land] #playBots{grid-area:play;height:54px}
+
+@container quick (max-height:340px){
+  [data-lay=land] #setup .screen-inner{gap:8px 12px}
+  [data-lay=land] #setup .config{gap:6px 12px;padding:10px}
+  [data-lay=land] #setup .seg{padding:3px}
+  [data-lay=land] #playBots{height:48px;min-height:48px}
+}
+@container quick (max-width:710px) or (max-height:304px){
+  [data-lay=land] #setup .screen-inner{
+    grid-template-areas:"head options" "court options" "court play";
+    grid-template-rows:44px auto auto;
+    gap:8px 12px;
+  }
+  [data-lay=land] #setup .head{gap:8px}
+  [data-lay=land] #setup .h1{font-size:clamp(18px,3cqw,24px)}
+  [data-lay=land] #setup .venuePicker{padding:0 6px 8px;gap:4px}
+  [data-lay=land] #setup .venueInfo small{font-size:9px;letter-spacing:0}
+  [data-lay=land] #setup .venueInfo strong{font-size:clamp(15px,2.7cqw,20px)}
+}
+@container quick (max-width:710px){
+  [data-lay=land] #setup .config{gap:6px 8px;padding:8px}
+  [data-lay=land] #setup .seg{padding:2px;gap:6px}
+  [data-lay=land] #setup .seg button{font-size:12px}
+  [data-lay=land] #setup .config label{font-size:11px;line-height:14px;letter-spacing:.02em}
+}
+@container quick (max-width:590px) and (min-height:274px){
+  [data-lay=land] #setup .config{grid-template-columns:minmax(0,1fr);gap:2px;padding:6px 8px}
+  [data-lay=land] #setup .seg{padding:0 2px}
+  [data-lay=land] #setup .config label{min-height:0;padding:0}
+}
+@container quick (max-width:590px) and (max-height:273px){
+  [data-lay=land] #setup .seg button{font-size:11px}
+  [data-lay=land] #setup .config{padding:6px}
+}
+[data-lay=land] #setup .venuePicker .venueInfo:hover{background:none}
 .config label,.screen .lk-h{font-weight:750;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:#bdcce1;margin-top:6px}
 #fixtures{display:grid;gap:10px}
 .fixture{isolation:isolate;overflow:hidden;text-align:left;position:relative;display:grid;gap:6px;padding:16px 21px;color:white;border:1px solid var(--line);border-radius:12px}

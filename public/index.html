@@ -591,9 +591,9 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
  <div class="screen-inner">
    <div class="head"><button class="iconbtn glass" id="quickBack" aria-label="Назад"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2 class="h1 disp">Быстрый матч</h2></div>
    <div class="venueBanner"><div class="venuePicker"><button data-step="-1" aria-label="Предыдущий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="venueInfo" data-step="1"><small>Корт</small><strong data-venue></strong></button><button data-step="1" aria-label="Следующий корт"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
-   <div class="card glass config"><label>Формат</label><div class="seg" id="modeSeg"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
-      <label>Сложность</label><div class="seg small warm" id="diffSeg"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Средний</button><button data-v="2">Про</button></div>
-      <label>Сет до</label><div class="seg small" id="lenSeg"><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
+   <div class="card glass config"><label id="quickModeLabel">Формат</label><div class="seg" id="modeSeg" role="group" aria-labelledby="quickModeLabel"><button data-v="1v1" class="on">1 НА 1</button><button data-v="2v2">2 НА 2</button></div>
+      <label id="quickDiffLabel">Сложность</label><div class="seg small warm" id="diffSeg" role="group" aria-labelledby="quickDiffLabel"><button data-v="0">Лёгкий</button><button data-v="1" class="on">Средний</button><button data-v="2">Про</button></div>
+      <label id="quickLenLabel">Сет до</label><div class="seg small" id="lenSeg" role="group" aria-labelledby="quickLenLabel"><button data-v="2">2 геймов</button><button data-v="4" class="on">4 геймов</button><button data-v="6">6 геймов</button></div>
 </div>
    <button class="btn btn-primary" id="playBots"><span>Играть с ботами</span></button>
  </div>
