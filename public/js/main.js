@@ -2,7 +2,7 @@ import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
 import {startingPositions,point,division,shotRandom} from './engine/competition.js';
-import { mountTour,stops,validCity } from './engine/tour.js';
+import { mountTour,stops,validCity,tourOpponent } from './engine/tour.js';
 import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots.js';
@@ -65,7 +65,7 @@ const DIFF = [
 // bots' consistency by level (scales their launch errors; a human player is 1)
 const BOT_SKILL = [1.9, 1.75, 1.45];
 const BOT_ACCEL = [3.2, 4.2, 5.5];   // 1/s: how quickly a bot gets up to running speed
-const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'Инес', 'Рауль', 'Пепа'];
+const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'София', 'Рауль', 'Пепа'];
 const TEAM_NAMES = ['КОМАНДА 1', 'КОМАНДА 2'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO', bajada: 'BAJADA', chiquita: 'CHIQUITA' };
 const SERVE_NAMES = { flat: 'SAQUE PLANO', slice: 'SAQUE CORTADO', kick: 'SAQUE LIFTADO' };
@@ -120,12 +120,10 @@ let pauseAccum = 0, pauseStart = 0;
 let players = [];          // per slot runtime
 // ---- rackets & progression (saved on this device) ----
 import {glassTurn as turnAtGlass} from './engine/performance.js';
-// the playable heroes (looks only: same speed and reach for everyone); eight base rigs and six tour challengers
+// the playable heroes (looks only: same speed and reach for everyone)
 const HEROES = [
   { n: 'Пабло', d: 'Мадрид' }, { n: 'Лусия', d: 'Севилья' }, { n: 'Марта', d: 'Барселона' }, { n: 'Диего', d: 'Буэнос-Айрес' },
   { n: 'Ана', d: 'Валенсия' }, { n: 'Самуэль', d: 'Малага' }, { n: 'Хорхе', d: 'Бильбао' }, { n: 'Ирене', d: 'Пальма' },
-  { n: 'Кайо', d: 'Рио' }, { n: 'Инес', d: 'Лиссабон' }, { n: 'Финн', d: 'Дублин' },
-  { n:'Вега', d:'Мадрид' }, { n:'Энцо', d:'Буэнос-Айрес' }, { n:'Юна', d:'Сеул' },
 ];
 const heroOk = (h) => Number.isInteger(h) && h >= 0 && h < HEROES.length;
 const savedHero = store.get('hero', 0);
@@ -158,7 +156,7 @@ function heroOfSlot(i) {
   const used = new Set();
   for (let k = 0; k < nSlots(); k++) {
     if (k === mySlot) used.add(prog.hero);
-    else { const o = G.slots[k]; if (o && o.k === 'human' && heroOk(o.h)) used.add(o.h); }
+    else { const o = G.slots[k]; if (o && (o.k === 'human' || G.stage != null || Net.arena) && heroOk(o.h)) used.add(o.h); }
   }
   const t = slotTeam(i), pref = t === 0 ? [0, 2][teamSlots(0).indexOf(i)] : [3, 1][teamSlots(1).indexOf(i)];
   // bots ahead of this one claim theirs first, so every bot gets a different hero
@@ -2144,7 +2142,7 @@ function startOffline(stage) {
   G = fixture?newMatchState(fixture.mode,2,fixture.diff):newMatchState(S.mode, S.len, S.diff);
   if(fixture){G.stage=stage;G.pts=fixture.pts;G.city=fixture.city;
     const opponent=G.slots[teamSlots(1)[0]];
-    opponent.h=8+((stage+(prog.hero===8+stage?1:0))%6);
+    opponent.h=tourOpponent(stage,prog.hero);
     opponent.n=HEROES[opponent.h].n;
   }
   G.slots[0] = { k: 'human', peer: 'me', n: myName() };

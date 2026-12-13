@@ -93,11 +93,20 @@ test('turns cross the angle seam by the short arc and split-step lands before re
 import {point,division,startingPositions} from '../public/js/engine/competition.js';
 import {Match} from '../lib/match.mjs';
 import {rosterSize} from '../public/js/engine/stride.js';
+import {stops,tourOpponent} from '../public/js/engine/tour.js';
 
-test('matches retain the 6.0 roster and replace unavailable heroes',()=>{
-  assert.equal(rosterSize,14);
-  const g=new Match({slots:[[1,'a','A','','',15],[0,'','B','','',14],[1,'b','C','','',13],[0,'','D','','',0]],now:1});
-  assert.deepEqual(g.slots.map(s=>s[5]),[0,1,13,5]);
+test('all six career stops select distinct available opponents for each original hero',()=>{
+  for(let hero=0;hero<rosterSize;hero++){
+    const ids=stops.map((_,stage)=>tourOpponent(stage,hero));
+    assert.equal(new Set(ids).size,6);
+    assert.ok(ids.every(id=>id!==hero && id>=0 && id<rosterSize));
+  }
+});
+
+test('matches retain the original eight heroes and replace unavailable heroes',()=>{
+  assert.equal(rosterSize,8);
+  const g=new Match({slots:[[1,'a','A','','',13],[0,'','B','','',8],[1,'b','C','','',7],[0,'','D','','',0]],now:1});
+  assert.deepEqual(g.slots.map(s=>s[5]),[0,1,7,5]);
 });
 import {FuegoEngine,FrameClock} from '../public/js/engine/runtime.js';
 
@@ -120,7 +129,7 @@ test('support ankle remains planted until the foot lifts',()=>{
   const lock={},p={x:1,y:0.09,z:5};
   pinFoot(lock,p,0.016,true);p.x+=0.08;pinFoot(lock,p,0.016,true);
   assert.equal(p.x,1);p.y=0.25;pinFoot(lock,p,0.016,true);
-  assert.equal(lock.locked,false);assert.notEqual(variantStyle(12),variantStyle(13));
+  assert.equal(lock.locked,false);assert.notEqual(variantStyle(6),variantStyle(7));
 });
 test('visible stalled RAF has a separate recovery tick and disposal',()=>{
   let watch,draw=0,active=false;
@@ -194,7 +203,7 @@ test('strike envelope rejects impossible overheads and distant lateral balls',()
 });
 test('roster styles differ in court coverage and shot decisions with identical input',()=>{
  const picks=new Set(),styles=new Set();
- for(let i=0;i<14;i++){
+ for(let i=0;i<8;i++){
   const style=variantStyle(i);styles.add(style);
   const a=coverLane(-1,4,4,style),b=coverLane(1,4,4,style);
   assert.ok(a[0]<0 && b[0]>2 && b[0]<4.85);
@@ -206,7 +215,7 @@ test('roster styles differ in court coverage and shot decisions with identical i
   }
   picks.add(list.join(','))
  }
- assert.equal(styles.size,14);assert.ok(picks.size>=3);
+ assert.equal(styles.size,8);assert.ok(picks.size>=3);
 });
 
 test('server history interpolates at contact and bounds the lag window',()=>{
@@ -259,17 +268,18 @@ test('back glass turn follows a nearby rebound and clears before contact',()=>{
   assert.equal(glassTurn([],1.1,.35,0,8,0),0);
 });
 test('captured curves shape preparation but leave contact timing unchanged',()=>{
-  for(const kind of ['drive','serve','smash','volley']){
+  for(let id=0;id<rosterSize;id++)for(const kind of ['drive','serve','smash','volley']){
     for(const side of [-1,1]){
       const pose=t=>{
         const s={t,side,kind,weight:1,dip:0,twist:0,wide:0,low:0,through:0,short:kind==='volley',over:kind==='smash',action:{pace:25}};
-        followCapture(s,variantStyle(13));
+        followCapture(s,variantStyle(id));
         return s;
       };
       const impact=pose(0);
       assert.equal(impact.wristPath,0);
       assert.equal(impact.dip,0);assert.equal(impact.twist,0);
-      assert.ok(Math.abs(pose(-.21).wristPath)>.001);
+      // Compare the same preparation phase across different swing tempos.
+      assert.ok(Math.abs(pose(-.21/variantStyle(id).cadence).wristPath)>.001);
       assert.equal(impact.block,kind==='volley'?1:0);
     }
   }

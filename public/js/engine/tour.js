@@ -1,3 +1,10 @@
+import {rosterSize} from './stride.js';
+
+// Cycle through the other players without a mirror match or repeated opponents.
+export function tourOpponent(stage,hero){
+  return (hero+1+stage%(rosterSize-1))%rosterSize;
+}
+
 export const cities=[
   {name:'Майами',art:'miami',time:'Закат'},
   {name:'Дубай',art:'dubai',time:'Ночь'},

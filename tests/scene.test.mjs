@@ -60,10 +60,10 @@ test('scene loads the complete roster and blends poses into independent GPU pale
     },
   });
   const draw = createDrawList(gpu);
-  for (let start = 0; start < 14; start += 4) {
-    scene.setVenue([0,3,1,2][start/4]);
+  for (const [round,venue] of [0,3,1,2].entries()) {
+    scene.setVenue(venue);
     const players = Array.from({ length: 4 }, (_, i) =>
-      scene.makePlayer(i % 2, 'Player', i === 0, (i + start) % 14, i === 3),
+      scene.makePlayer(i % 2, 'Player', i === 0, (i + round * 4) % 8, i === 3),
     );
     assert.ok(players.every((pm) => pm.real));
     assert.notEqual(players[0].bones.Hips, players[1].bones.Hips);
@@ -96,7 +96,7 @@ test('scene loads the complete roster and blends poses into independent GPU pale
 });
 
 import { Vector3 } from '../public/js/engine/core/index.js';
-test('contact distance for 14 players on both ends of the court', async () => {
+test('contact distance for 8 players on both ends of the court', async () => {
   setup();
   const scene = createScene({ style: {} }, { display: { resize: noop, dispose: noop } });
   await scene.loadAssets();
@@ -108,7 +108,7 @@ test('contact distance for 14 players on both ends of the court', async () => {
     ['serve', 0.85, 1],
   ]) {
     const distances = [];
-    for (let id = 0; id < 14; id++) {
+    for (let id = 0; id < 8; id++) {
       const team = id % 2,
         s = team ? -1 : 1,
         over = kind === 'smash',
@@ -156,7 +156,7 @@ test('continuous grip through preparation, impact and follow-through',async()=>{
   try{
     for(const hz of [30,60,120])for(const [kind,h,side] of [['drive',1,1],['drive',1,-1],['volley',1.25,1],['smash',2.12,1],['serve',.85,1],['idle',1,1]]){
       const dt=1/hz;
-      for(let id=0;id<14;id++){
+      for(let id=0;id<8;id++){
         const pm=scene.makePlayer(id%2,'',false,id),s=id%2?-1:1,over=kind==='smash';
         const cp=[s*side*(over?.2:kind==='serve'?C.SERVE_X:.45),h,s*4.65];
         const plan={kind,h,side,over,cp,w:1};
@@ -326,7 +326,7 @@ test('all stroke profiles present the correct face, swing through contact and li
   try{
     for(const kind of Object.keys(strokes))for(const side of (kind==='drive'?[1,-1]:[kind==='slice'||kind==='drop'?-1:1])){
       const h=heights[kind],over=h>1.75;
-      for(let id=0;id<14;id++){
+      for(let id=0;id<8;id++){
         const team=id%2,s=team?-1:1,pm=scene.makePlayer(team,'',false,id);
         const cp=[s*side*(over?.2:kind==='serve'?C.SERVE_X:.45),h,4.65*s];
         const plan={kind,h,cp,over,side};
@@ -413,12 +413,12 @@ test('late snapshots, a direction reversal and the transition back to ready keep
 import {collideBlade} from '../public/js/engine/blade.js';
 import {C} from '../public/js/physics.js';
 
-test('all 14 avatars have independent, weighted finger chains and finite bind matrices',async()=>{
+test('all 8 avatars have independent, weighted finger chains and finite bind matrices',async()=>{
   setup();
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
   const nodes=new Set(),styles=new Set();
-  for(let id=0;id<14;id++){
+  for(let id=0;id<8;id++){
     const pm=scene.makePlayer(0,'',false,id);
     scene.posePlayer(pm,{x:0,z:5,yaw:0,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:[0,1,0]},1/60);
     styles.add(pm.style.takeBack);
@@ -439,7 +439,7 @@ test('all 14 avatars have independent, weighted finger chains and finite bind ma
     }
     scene.removePlayer(pm);
   }
-  assert.equal(styles.size,14);
+  assert.equal(styles.size,8);
   scene.dispose();
 });
 
@@ -483,7 +483,7 @@ test('waiting server holds the racket above the grip with the elbow tucked on bo
   setup();
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
-  for(let id=0;id<14;id++)for(const team of [0,1]){
+  for(let id=0;id<8;id++)for(const team of [0,1]){
     const pm=scene.makePlayer(team,'',false,id),sign=team?-1:1;
     const prep={kind:'serve',sk:0,w:0,h:.85,side:1,over:false};
     const st={x:0,z:7*sign,yaw:-.03,mvx:0,mvz:0,speed:0,split:2,mood:0,ball:[0,1,6.6*sign],prep};
@@ -689,7 +689,7 @@ test('match contact keeps the volley elbow down and extends the arm on a smash',
     const over=kind==='smash',cp=[over?-.2:-.69,h,4.35];
     const contact=collideBlade({player:{x:0,z:4},team:1,kind,aim:0,power:.6,
       from:[cp[0],h,4.4],to:cp,predicted:cp,dt:C.DT,radius:C.RS});
-    for(let id=0;id<14;id++){
+    for(let id=0;id<8;id++){
       const pm=scene.makePlayer(1,'',false,id),plan={kind,h,cp,over,side:1,contact};
       for(let f=-36;f<=0;f++){
         const t=f/60;
@@ -713,7 +713,7 @@ test('two-handed drives capture the upper grip on both ends and release after im
   setup();
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
-  for(const team of [0,1])for(let id=0;id<14;id++){
+  for(const team of [0,1])for(let id=0;id<8;id++){
     const pm=scene.makePlayer(team,'',false,id),sign=team?1:-1,cp=[sign*.58,1,4+sign*.35];
     const plan={kind:'drive',side:-1,h:1,cp,contact:collideBlade({player:{x:0,z:4},team,kind:'drive',aim:0,power:.6,
       from:[cp[0],1,cp[2]+sign*.05],to:cp,predicted:cp,dt:C.DT,radius:C.RS})};
@@ -761,7 +761,7 @@ test('serve leaves room for the elbow and keeps the wrist within its cone',async
   setup();
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
-  for(let id=0;id<14;id++){
+  for(let id=0;id<8;id++){
     const pm=scene.makePlayer(1,'',false,id),cp=[-C.SERVE_X,.85,4.35];
     const contact=prepareBlade({x:0,z:4},1,'serve',0,.6,cp,C.RS);
     for(let f=-36;f<=0;f++){
@@ -780,33 +780,28 @@ test('serve leaves room for the elbow and keeps the wrist within its cone',async
   scene.dispose();
 });
 
-test('high quality local portrait can switch back without replacing a remote mesh',async()=>{
+test('caps stay attached to each original head across quality changes',async()=>{
   setup();
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
-  scene.setQuality('high');
-  const local=scene.makePlayer(0,'',true,8),remote=scene.makePlayer(1,'',false,8);
-  const original=remote.model.userData.portrait.geometry;
-  const gpu=resources({mesh:()=>({}),image:()=>({}),freeImage:noop,freeMesh:noop,upload:noop,writeMesh:noop});
-  const draw=createDrawList(gpu);
-  const count=()=>draw(scene.scene,scene.camera,'mid',0).find(item=>item.o===local.model.userData.portrait).geometry.count;
-  assert.equal(count(),original.index.count);
-  for(let n=0;n<10 && local.loadingPortrait;n++)await new Promise(r=>setImmediate(r));
-  assert.ok(local.highPortrait);
-  assert.equal(local.model.userData.portrait.geometry,local.highPortrait);
-  assert.equal(remote.model.userData.portrait.geometry,original);
-  assert.equal(count(),local.highPortrait.index.count);
-  scene.setQuality('mid');
-  assert.equal(local.model.userData.portrait.geometry,local.basePortrait);
-  assert.equal(count(),original.index.count);
-  gpu.dispose();scene.removePlayer(remote);scene.removePlayer(local);scene.dispose();
+  for(let id=0;id<8;id++){
+    const local=scene.makePlayer(0,'',true,id,true),remote=scene.makePlayer(1,'',false,id,false);
+    for(const q of ['high','mid','low']){
+      scene.setQuality(q);
+      assert.equal(local.bones.Head.children.filter(c=>c.userData.attachment).length,1);
+      assert.ok(!remote.bones.Head.children.some(c=>c.userData.attachment));
+      assert.equal(local.hero,id);
+    }
+    scene.removePlayer(local);scene.removePlayer(remote);
+  }
+  scene.dispose();
 });
 
 test('the lanyard stays attached to the butt and cuff through the whole serve',async()=>{
   setup();
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
-  for(let id=0;id<14;id++)for(const team of [0,1]){
+  for(let id=0;id<8;id++)for(const team of [0,1]){
     const pm=scene.makePlayer(team,'',false,id),sign=team?-1:1;
     const cp=[sign*C.SERVE_X,.85,-sign*4.35];
     const contact=prepareBlade({x:0,z:-sign*4},team,'serve',0,.6,cp,C.RS);
@@ -839,7 +834,7 @@ test('removed or invalid hero IDs resolve to the original first player',async()=
   const scene=createScene({style:{}},{display:{resize:noop,dispose:noop}});
   await scene.loadAssets();
   const pablo=scene.makePlayer(0,'',false,0);
-  for(const id of [14,15,-1,999]){
+  for(const id of [8,9,10,11,12,13,14,15,-1,999]){
     const pm=scene.makePlayer(0,'',false,id);
     assert.equal(pm.hero,0);
     assert.equal(pm.style,pablo.style);

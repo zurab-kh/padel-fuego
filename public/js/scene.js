@@ -4,7 +4,7 @@ import {createSwing} from './engine/impact.js';
 import {mountPaddle,curlFist} from './engine/grip.js';
 import {fitShoes,createStance} from './engine/footwork.js';
 import { variantStyle, rosterHero } from './engine/stride.js';
-import { challengers, accessory, dress } from './engine/roster.js';
+import { accessory, dress } from './engine/roster.js';
 import { makeMotion } from './engine/dynamics.js';
 import { openDisplay } from './engine/native/display.js';
 import { FrameBudget } from './engine/budget.js';
@@ -447,7 +447,6 @@ export function createScene(canvas, opts = {}) {
   function removePlayer(pm) {
     if (!pm) return;
     pm.wrist?.rope.geometry.dispose();
-    localPortraits.delete(pm);
     scene.remove(pm.g); if (pm.paddle && pm.paddle.parent === scene) scene.remove(pm.paddle); if (pm.swoosh) scene.remove(pm.swoosh.m);
     if (pm.mixer) { pm.mixer.stopAllAction(); if (pm.model) pm.mixer.uncacheRoot(pm.model); }
     if (pm.label) { pm.label.material.map && pm.label.material.map.dispose(); pm.label.material.dispose(); }
@@ -457,25 +456,9 @@ export function createScene(canvas, opts = {}) {
     if (pm.model) pm.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose(); });
   }
 
-  // Only the local athlete gets the close-up mesh in a live match.
-  const localPortraits=new Map();
-  function updatePortraits(){
-    const full=quality==='high' && budget.scale>=.92;
-    for(const [pm,id] of localPortraits){
-      const part=pm.model.userData.portrait;
-      if(full && !pm.highPortrait && !pm.loadingPortrait)enhancePortrait(pm,id);
-      if(pm.highPortrait)part.geometry=full?pm.highPortrait:pm.basePortrait;
-    }
-  }
   function makePlayer(team,name,isMe,variant=0,cap=false){
     if(!assets.ok)return makeSimplePlayer(team,name,isMe);
-    variant=rosterHero(variant);
-    const pm=makeRealPlayer(team,name,isMe,variant,cap);
-    if(isMe && pm.model.userData.portrait){
-      pm.basePortrait=pm.model.userData.portrait.geometry;
-      localPortraits.set(pm,variant);updatePortraits();
-    }
-    return pm;
+    return makeRealPlayer(team,name,isMe,rosterHero(variant),cap);
   }
 
   // ---------- Realistic rigged players (Meshy models, Mixamo skeleton) ----------
@@ -489,7 +472,7 @@ export function createScene(canvas, opts = {}) {
   const CONTACT_SHIFT = { fh: -0.1 };
   function loadAssets(onProgress) {
     const loader = new FuegoGLB();
-    const files = [...BASE_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint', 'cap', ...challengers.map((_,i)=>'head'+i)];
+    const files = [...BASE_FILES, 'paddle', 'anim_idle', 'anim_walk', 'anim_run', 'anim_sprint', 'cap'];
     const NH = BASE_FILES.length;
     const prog = new Array(files.length).fill(0);
     const tick = () => onProgress && onProgress(prog.reduce((a, b) => a + b, 0) / files.length);
@@ -515,7 +498,6 @@ export function createScene(canvas, opts = {}) {
         assets.rest = assets.chars.map((c) => restInfo(c.scene));   // bind poses, before anything poses them
         assets.paddle = g[NH].scene;
         assets.cap=accessory(g[NH+5]);
-        assets.faces=g.slice(NH+6).map(g=>accessory(g,0.82));
         ['idle', 'walk', 'run', 'sprint'].forEach((k, i) => {
           const clip = g[NH + 1 + i].animations[0];
           if (!clip) return;
@@ -650,38 +632,8 @@ export function createScene(canvas, opts = {}) {
     return new Fuego.AnimationClip(clip.name, clip.duration, out);
   }
 
-  const portraitCache=new Map();
-  function enhancePortrait(pm,id){
-    const part=pm.model.userData.portrait,idx=id-BASE_FILES.length;
-    if(!part || quality==='low')return;
-    if(!portraitCache.has(idx)){
-      const job=new Promise((yes,no)=>new FuegoGLB().load('assets/models/studio/head'+idx+'.glb',yes,undefined,no))
-        .then(asset=>accessory(asset,0.82).geometry)
-        .catch(()=>{portraitCache.delete(idx);return null});
-      portraitCache.set(idx,job);
-    }
-    pm.loadingPortrait=true;
-    portraitCache.get(idx).then(geo=>{
-      pm.loadingPortrait=false;
-      if(!geo || !pm.g.parent)return;
-      if(pm.basePortrait){
-        pm.highPortrait=geo;
-        updatePortraits();
-        return;
-      }
-      // The studio keeps the detail mesh until the preview closes.
-      const detail=part.clone();
-      detail.geometry=geo;
-      part.parent.add(detail);part.parent.remove(part);
-      pm.model.userData.portrait=detail;
-    });
-  }
-
   function makeRealPlayer(team, name, isMe, variant,cap=false) {
     const style=variantStyle(variant);
-    const edition=variant-BASE_FILES.length;
-    const hero=challengers[edition];
-    if(hero)variant=hero.rig;
     const src = assets.chars[variant % assets.chars.length];
     const model = cloneRig(src.scene);
     const g = new Fuego.Group(); const body = new Fuego.Group(); g.add(body); body.add(model);
@@ -715,7 +667,7 @@ export function createScene(canvas, opts = {}) {
         headUp = new Fuego.Vector3(0, 1, 0).applyQuaternion(q.invert()).normalize();   // world-up at bind, in head space
       });
     }
-    dress(model,bones.Head,hero,assets.faces[edition],cap?assets.cap:null);
+    dress(model,bones.Head,cap?assets.cap:null);
     const stance=createStance(bones);
     const motion=makeMotion();
     model.traverse(o=>{
@@ -1038,7 +990,7 @@ export function createScene(canvas, opts = {}) {
 
   function shake(a) { if (reducedMotion.matches) return; shakeAmp = Math.max(shakeAmp, a); }
   function zoomPunch(a) { if (reducedMotion.matches) return; punch = Math.max(punch, a); }
-  function setQuality(q) { if (q !== quality) { quality = q; budget.reset(); applyQuality(); updatePortraits(); } }
+  function setQuality(q) { if (q !== quality) { quality = q; budget.reset(); applyQuality(); } }
 
   // cinematic camera: match intro fly-over
   let introT = -1, introDur = 0, dbgCam = null;
@@ -1089,7 +1041,7 @@ export function createScene(canvas, opts = {}) {
 
   const lookS = new Fuego.Vector3();
   function render(dt, realDt = dt) {
-    if (!dbgCam && budget.measure(realDt)) {resize();updatePortraits();}   // the real frame time independent of hit-stop
+    if (!dbgCam && budget.measure(realDt)) resize();   // the real frame time independent of hit-stop
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     fenceUpdate(Math.min(dt, 0.05));
@@ -1167,8 +1119,6 @@ export function createScene(canvas, opts = {}) {
     for(const map of lighting)map?.dispose();
     turf.dispose();
     for(const sky of Object.values(skies))sky?.dispose();
-    for(const job of portraitCache.values())job.then(geo=>geo?.dispose());
-    portraitCache.clear();localPortraits.clear();
     arena.dispose();
     display?.dispose();
     const resources = new Set();
@@ -1183,7 +1133,7 @@ export function createScene(canvas, opts = {}) {
     });
     resources.forEach(asset => asset.dispose());
   }
-  return { dispose, enhancePortrait, setVenue, cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setPortrait, setFollow, shake, zoomPunch, render, setQuality };
+  return { dispose, setVenue, cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setPortrait, setFollow, shake, zoomPunch, render, setQuality };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

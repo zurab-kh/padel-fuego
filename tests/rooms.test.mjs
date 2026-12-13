@@ -46,10 +46,12 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
   await t.test('manifest contains both native backends and all tour assets',async()=>{
     assert.equal(await (await fetch(url+'/healthz')).text(),'ok');
     const m=await (await fetch(url+'/asset-manifest.json')).json();
+    assert.equal(Object.keys(m.files).filter(f=>f.startsWith('/assets/heroes/')).length,8);
+    assert.ok(!Object.keys(m.files).some(f=>/\/models\/(studio\/)?head\d+\.glb$/.test(f)));
     for(const f of ['models/alba.glb','models/tiago.glb','heroes/h15.webp','heroes/h16.webp'])assert.ok(!m.files['/assets/'+f],f);
-    for(const f of ['js/news.js','changelog.json','js/engine/native/webgl.js','js/engine/native/webgpu.js','js/engine/core/index.js','js/engine/core/glb.js','js/engine/core/motion.js','js/vendor/meshopt.js','assets/models/studio/head0.glb',
-      'tour.css','assets/models/head0.glb','assets/models/head1.glb','assets/models/head2.glb','assets/models/cap.glb',
-      ...Array.from({length:14},(_,i)=>'assets/heroes/h'+(i+1)+'.webp'),
+    for(const f of ['js/news.js','changelog.json','js/engine/native/webgl.js','js/engine/native/webgpu.js','js/engine/core/index.js','js/engine/core/glb.js','js/engine/core/motion.js','js/vendor/meshopt.js',
+      'tour.css','assets/models/cap.glb',
+      ...Array.from({length:8},(_,i)=>'assets/heroes/h'+(i+1)+'.webp'),
       ...['miami','barcelona','dubai','cover'].map(n=>'assets/tour/'+n+'.webp')]){
       const asset=m.files['/'+f];
       assert.ok(asset,f);
@@ -74,7 +76,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'6.1.0');
+    assert.equal(release.label,'6.1.1');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
