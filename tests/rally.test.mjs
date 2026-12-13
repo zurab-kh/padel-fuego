@@ -6,6 +6,40 @@ import {clampHalf,courtReach} from '../public/js/engine/bounds.js';
 import {shotRandom} from '../public/js/engine/competition.js';
 import {chooseServe,chooseShot} from '../public/js/tactics.js';
 
+test('Pro doubles cover fast attacks and low slices from both sides without skipping contact',()=>{
+  const counts=[];
+  for(const diff of [0,1,2]){
+    const rnd=shotRandom(1701);
+    let legal=0,returned=0;
+    for(const kind of ['drive','volley','slice','smash','vibora','lob','bajada','drop']){
+      let faced=0,played=0;
+      for(let i=0;i<60;i++){
+        const g=new Match({now:10,diff,seed:1+Math.floor(rnd()*1e8),
+          slots:[[1,'a'],[1,'b'],[0,''],[0,'']]});
+        const side=i%2?1:-1,over=kind==='smash'||kind==='vibora';
+        const near=over||kind==='volley'||kind==='drop';
+        const p=[side*(.2+3.9*rnd()),over?1.9+.6*rnd():.72+.65*rnd(),near?1.2+3*rnd():5+4*rnd()];
+        g.shot={...makeShot({p,kind,team:0,aim:2*rnd()-1,power:.2+.8*rnd(),q:'perfect',rnd}),s:1,t0:12,by:0};
+        g.traj=computeTraj(g.shot);
+        if(g.traj.outcome.winner!==0)continue;
+        faced++;
+        g.phase='rally';g.seq=1;g.rally=2;
+        for(const slot of [2,3])Object.assign(g.players[slot],{x:slot===2?-2.2:2.2,z:i%3===0?-3.8:-6.6});
+        g.planBots(12);
+        for(let j=0;j<320&&g.seq===1&&g.phase==='rally';j++)g.tick(12+j/50);
+        if(g.seq===1)continue;
+        assert.ok(g.shot.by===2||g.shot.by===3);
+        assert.ok(g.shot.contact?.impulse>0 && g.shot.t0>12);
+        if(g.traj.outcome.winner===1)played++;
+      }
+      if(diff===2)assert.ok(faced>=50 && played/faced>=.9,kind+' '+played+'/'+faced);
+      legal+=faced;returned+=played;
+    }
+    counts.push(returned/legal);
+  }
+  assert.ok(counts[2]>.95 && counts[2]>counts[1]+.08 && counts[2]>counts[0]+.08);
+});
+
 const arena=(n=4,diff=1,seed=1)=>new Match({now:10,diff,seed,
   slots:[[1,'a'],...Array.from({length:n-1},()=>[0,''])]});
 function shortServe(n,diff,seed,parity,st,wide){

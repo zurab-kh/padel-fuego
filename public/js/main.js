@@ -11,7 +11,7 @@ import { insertSnapshot, sampleRemote, ballCorrection } from './engine/snapshots
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, serviceTarget, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import {driveVelocity,movement,arrivalSpeed,plantScale,variantStyle,coverLane} from './engine/stride.js';
-import { chooseShot, chooseServe } from './tactics.js';
+import { chooseShot, chooseServe, PRO, pro, proContact, attackPlan, proForm } from './tactics.js';
 import { FrameClock, FuegoEngine } from './engine/runtime.js';
 import { openScene } from './scene.js';
 import { Sound } from './audio.js';
@@ -62,11 +62,11 @@ const S = {
 const DIFF = [
   { speed: 3.7, react: 0.3, err: 0.75, perfect: 0.15, smash: 0.3, power: 0.55 },
   { speed: 4.6, react: 0.18, err: 0.45, perfect: 0.35, smash: 0.55, power: 0.8 },
-  { speed: 5.5, react: 0.09, err: 0.25, perfect: 0.6, smash: 0.75, power: 1 },
+  { ...pro, smash: .9, power: 1 },
 ];
 // bots' consistency by level (scales their launch errors; a human player is 1)
-const BOT_SKILL = [1.9, 1.75, 1.45];
-const BOT_ACCEL = [3.2, 4.2, 5.5];   // 1/s: how quickly a bot gets up to running speed
+const BOT_SKILL = [1.9, 1.75, pro.skill];
+const BOT_ACCEL = [3.2, 4.2, pro.response];   // 1/s: how quickly a bot gets up to running speed
 const BOT_NAMES = ['Пако', 'Лола', 'Хави', 'Кармен', 'Начо', 'София', 'Рауль', 'Пепа'];
 const TEAM_NAMES = ['КОМАНДА 1', 'КОМАНДА 2'];
 const SHOT_NAMES = { drive: 'DRIVE', volley: 'VOLEA', lob: 'GLOBO', drop: 'DEJADA', smash: 'REMATE', bandeja: 'BANDEJA', vibora: 'VÍBORA', por3: 'POR 3!!', serve: 'SAQUE', slice: 'CORTADO', bajada: 'BAJADA', chiquita: 'CHIQUITA' };
@@ -474,7 +474,7 @@ function buildPlayers() {
   for (let i = 0; i < nSlots(); i++) {
     const s = G.slots[i];
     const t = slotTeam(i);
-    const label = s.k === 'bot' && !/^бот /i.test(s.n) ? s.n + ' · бот' : s.n;
+    const label = s.k === 'bot' && !/^бот /i.test(s.n) ? s.n + (online?' · бот Про':' · бот') : s.n;
     const hero = heroOfSlot(i);
     const cap=i===mySlot?prog.cap:!!s.cap;
     players.push({ x: pos[i][0], z: pos[i][1], tx: pos[i][0], tz: pos[i][1], vx: 0, vz: 0, speed: 0, yaw: 0, swing: null, prep: null, lastSide: 1, role:s.k, peer:s.peer, name:s.n, choice:s.h, local:i===mySlot, cap, mesh: scene.makePlayer(t, label, i === mySlot, hero,cap) });
@@ -565,7 +565,8 @@ function getIC(s, now, speed, react) {
   if (c && c.traj === traj && c.speed===speed && c.react===react &&
       now>=c.at && now-c.at<.09 && (!c.v || c.v.t>=now)) return c.v;
   const p = players[s];
-  const v = traj ? intercept(traj, slotTeam(s), [p.x, p.z], speed, now, react, 3) : null;
+  const expert=G.diff===PRO && G.slots[s].k==='bot';
+  const v = traj ? intercept(traj, slotTeam(s), [p.x, p.z], speed, now, react, expert?2:3,expert) : null;
   cache.set(react,{ at: now, traj, speed, react, v });
   return v;
 }
@@ -587,7 +588,7 @@ function designated(t, now) {
 }
 
 function speedOf(s) {
-  if (G.slots[s].k === 'bot') return DIFF[G.diff].speed;
+  if (G.slots[s].k === 'bot') return G.diff===PRO?proForm(G.rally).speed:DIFF[G.diff].speed;
   return movement.speed;
 }
 
@@ -698,7 +699,7 @@ function botThink(s, dt, now) {
     if (lf > 0 && now - lf < d.react + 0.2 && mem.target) target = mem.target;  // fence bounce: needs a moment to read it
     else if (designated(t, now) === s) {
       // plan with the first step included: a bot needs ~half its acceleration time before it is at speed
-      const ic = getIC(s, now, d.speed, d.react * 0.5 + 0.5 / BOT_ACCEL[G.diff]);
+      const ic = getIC(s, now, speedOf(s), d.react * 0.5 + 0.5 / BOT_ACCEL[G.diff]);
       // looks out of reach: still run for it (a real player chases and sometimes gets there), never walk away
       const far = ic || intercept(traj, t, [p.x, p.z], 30, now, 0, 3);
       if (far) target = [far.x, far.z];
@@ -707,7 +708,7 @@ function botThink(s, dt, now) {
   }
   // a real first step: a bot needs a moment to get up to speed (a sprint takes ~0.3–0.5 s), so pace and angles beat it
   if (G.phase === 'point') { if (now - G.phaseAt > walkBackFrom(p)) walkBack(p, s, now, dt, BOT_ACCEL[G.diff]); else moveToward(p, p.x, p.z, 0, dt, BOT_ACCEL[G.diff]); }
-  else if (G.phase !== 'serve') moveToward(p, target[0], target[1], d.speed, dt, BOT_ACCEL[G.diff]);
+  else if (G.phase !== 'serve') moveToward(p, target[0], target[1], speedOf(s), dt, BOT_ACCEL[G.diff]);
   else driveVelocity(p,0,0,dt);   // the same slow-down at 30, 60 or 120 fps
   // hit
   if (G.phase === 'rally') {
@@ -727,7 +728,7 @@ function botThink(s, dt, now) {
       if (fire) {
         // reflexes: a fast ball that reaches them in under ~0.35 s and not right at the body sometimes just goes by
         const tAvail = now - traj.t0;
-        if (!ci.overhead && tAvail < 0.38 && ci.d > 0.55 && ci.inSpd > 17 && Math.random() < (0.38 - tAvail) / 0.2 * [0.7, 0.5, 0.3][G.diff]) { mem.whiff = traj.shot.s; players[s].swing = { t: now, kind: 'volley', side: ci.side }; return; }
+        if (!ci.overhead && tAvail < 0.38 && ci.d > 0.55 && ci.inSpd > 17 && Math.random() < (0.38 - tAvail) / 0.2 * [0.7, 0.5, 0.065][G.diff]) { mem.whiff = traj.shot.s; players[s].swing = { t: now, kind: 'volley', side: ci.side }; return; }
         botHit(s, ci, now); mem.prevD = 1e9; return;
       }
       mem.prevD = ci.d;
@@ -739,7 +740,7 @@ function botThink(s, dt, now) {
 function botChoice(s, ball, bounces, overhead, glass) {
   const t = slotTeam(s), d = DIFF[G.diff];
   const opps = teamSlots(1 - t).map((o) => players[o]);
-  return chooseShot({ ball, team: t, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+  return chooseShot({ ball, team: t, rally:G.rally, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
 }
 // a bot decides its shot as it sets up (~0.6 s before contact), like a player does: the take-back then already
 // belongs to that stroke (a cortado high, a lob low and open, a bandeja side-on) instead of changing at contact
@@ -758,16 +759,23 @@ function botHit(s, ci, now) {
   const pl = botMem[s] && botMem[s].plan;
   const c = pl && pl.s === traj.shot.s && pl.overhead === ci.overhead && pl.bounces === ci.bounces &&
     !(Math.abs(ci.ball[2])<1.65 && ci.ball[1]<1.1) ? pl.c : botChoice(s, ci.ball, ci.bounces, ci.overhead, ci.glass);
-  const aim = clamp(c.aim + (Math.random() - 0.5) * d.err * 0.6, -1, 1);
+  const expert=G.diff===PRO,form=proForm(G.rally);
+  if(expert)attackPlan(c,ci.ball,G.rally,false,Math.random);
+  let aim = clamp(c.aim + (Math.random() - 0.5) * d.err * 0.6, -1, 1);
   // a quick ball leaves no time to set up: the shorter the time since the opponent's hit, the likelier a stretch
   const tAvail = now - traj.t0;
-  const rushed = !ci.overhead && Math.random() < clamp((0.6 - tAvail) / 0.35, 0, 1) * [0.8, 0.6, 0.4][G.diff];
-  const q = rushed ? 'stretch' : ci.d < 0.5 && Math.random() < d.perfect ? 'perfect' : ci.d < 0.9 ? 'good' : 'stretch';
-  const power = clamp(c.power * (0.85 + Math.random() * 0.25), 0, 1);
+  const rushed = !ci.overhead && Math.random() < clamp((0.6 - tAvail) / 0.35, 0, 1) * [0.8, 0.6, form.rushed][G.diff];
+  const q = rushed ? 'stretch' : ci.d < 0.5 && Math.random() < (expert?form.perfect:d.perfect) ? 'perfect' : ci.d < 0.9 ? 'good' : 'stretch';
+  let power = clamp(c.power * (expert ? .95+Math.random()*.1 : .85+Math.random()*.25), 0, 1);
   players[s].lastSide = ci.side;
-  const impact=racketHit(traj,now,players[s],t,c.kind,aim,power);
+  let kind=c.kind,impact;
+  if(expert)({kind,impact,aim,power}=proContact(traj,now,players[s],t,kind,aim,power));
+  else impact=racketHit(traj,now,players[s],t,kind,aim,power);
   if(!impact){players[s].swing={t:now,kind:c.kind,side:ci.side};botMem[s].whiff=traj.shot.s;return;}
-  const sh = makeShot({ impact,kind: c.kind, p: ci.ball, team: t, aim, power, q, fx: c.fx || '', spin: c.kind === 'vibora' ? 0 : (Math.random() - 0.5) * 3, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, skill: BOT_SKILL[G.diff], feet: c.feet || 0 });
+  const sh = makeShot({impact,kind,p:ci.ball,team:t,aim,power,q,
+    fx:kind===c.kind?c.fx||'':'',feet:kind===c.kind?c.feet||0:0,
+    spin:kind==='vibora'?0:(Math.random()-.5)*(expert ? .65 : 3),inSpd:ci.inSpd,inTop:ci.inTop,
+    run:ci.run,skill:expert?form.skill:BOT_SKILL[G.diff],readSpin:expert&&q!=='stretch'?form.spinRead:0});
   sh.t0 = r3(now-(sh.contact?.timeBack||0)); sh.s = G.seq + 1; sh.by = s;
   acceptHit(sh);
 }
@@ -1436,7 +1444,7 @@ async function createRoomNow() {
   }
   if (!gr) { setStatus('online', 'Не удалось создать комнату — попробуй ещё раз', true); return; }
   Net.game = gr; Net.code = code; isHost = true; online = true; Net.peerC = {}; Net.peerU = {}; Net.seenHit = {};
-  G = newMatchState(S.mode, S.len, S.diff);
+  G = newMatchState(S.mode, S.len, PRO);
   G.slots[0] = { k: 'human', peer: Net.myPeer || 'host', n: myName() };
   mySlot = 0;
   Net.unsub = gr.onPeers(onGamePeers, () => leaveOnline('Связь с комнатой потеряна'));
@@ -2011,12 +2019,12 @@ function renderLobby() {
         else if (host) tok.append(mk('span', 'tag host', 'ХОСТ'));
         pos.append(tok, mk('div', 'nm', slot.n));
       } else if (T) {
-        pos.append(tok, mk('div', 'nm muted', slot.n), mk('div', 'wait', T.bots[s] ? 'бот' : 'ждём · иначе бот'));
+        pos.append(tok, mk('div', 'nm muted', slot.n), mk('div', 'wait', T.bots[s] ? 'бот Про' : 'ждём · иначе бот Про'));
       } else {
-        tok.setAttribute('aria-label', 'Сесть на место бота ' + slot.n);
+        tok.setAttribute('aria-label', 'Сесть на место бота «Про» ' + slot.n);
         tok.addEventListener('click', () => sitAt(s));
         const sit = mk('button', 'sitb', 'Сесть'); sit.addEventListener('click', () => sitAt(s));
-        pos.append(tok, mk('div', 'nm muted', 'Бот ' + slot.n), sit);
+        pos.append(tok, mk('div', 'nm muted', 'Про · ' + slot.n), sit);
       }
       court.append(pos);
     });
@@ -2035,7 +2043,8 @@ function renderLobby() {
   $('shareBtn').classList.toggle('hidden', !Net.code);
   $('lobbyLen').classList.toggle('hidden', !isHost);
   if (!isHost && Net.hostStale) setStatus('lobby', HOST_AWAY, true);
-  else setStatus('lobby', isHost ? 'Пустые места займут боты' : (mySlot >= 0 ? 'Ты в составе. До ' + G.len + ' геймов' : 'Выбери место'));
+  else if(isHost)setStatus('lobby',humans<nSlots()?'Свободные места займут боты «Про»':'Все игроки на месте');
+  else setStatus('lobby',mySlot>=0?'Ты в составе. До '+G.len+' геймов':'Выбери место');
 }
 
 // The host's phone runs the room: while its game is in the background (a phone puts the page to sleep) nothing in
@@ -2163,6 +2172,7 @@ function startOffline(stage) {
 
 function hostStart() {
   if (!isHost || !G) return;
+  if(online)G.diff=PRO;
   if(online && !G.tour){
     const {sl,len,city,diff}=packHost(hostNow());
     if(!Net.room.arena('start',{room:Net.game.name,sl,len,city,diff}))setStatus('lobby','Нет связи с сервером',true);

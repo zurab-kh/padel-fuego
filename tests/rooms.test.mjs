@@ -77,7 +77,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'6.1.8');
+    assert.equal(release.label,'6.1.9');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
@@ -228,6 +228,28 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     assert.deepEqual([current.live.a,current.live.b],[0,0]);
     group[2].arena('leave');group[3].arena('leave');await sleep(250);
   });
+  await t.test('two friends against two Pro bots, independent of the host solo setting',async()=>{
+    const r=await group[0].join('pf-duo2'),s=await group[1].join('pf-duo2');
+    await until(()=>r.peers().length===2,'party');
+    const sl=[[1,me(r),'Orange'],[1,me(s),'Blue'],[0,'','Bot A'],[0,'','Bot B']];
+    group[0].arena('start',{sl,room:r.name,city:0,len:2,diff:0});
+    await until(()=>states.slice(0,2).every(m=>m.h.code==='DUO2'),'friendly 2v2');
+    const id=states[0].id;
+    for(const i of [0,1]){
+      assert.equal(states[i].h.diff,2);
+      assert.deepEqual(states[i].h.sl.map(slot=>slot[0]),[1,1,0,0]);
+      assert.equal(states[i].id,id);
+    }
+    const ts=group[0].serverNow();
+    group[0].arena('input',{id,ts,rid:1,hit:{s:1,t0:ts,kind:'serve',st:'slice',aim:0,power:.8,wide:2.5,depth:5}});
+    await until(()=>states[0].h.seq===2 && states[1].h.seq===2,'both friends see the return');
+    const reply=states[0].h.shot;
+    assert.equal(reply.by,2);
+    assert.ok(reply.contact && reply.v[2]>0);
+    assert.deepEqual(reply,states[1].h.shot);
+    group[0].arena('leave');group[1].arena('leave');
+    await r.leave();await s.leave();await sleep(200);
+  });
   await t.test('friendly match stays alive after the captain exits',async()=>{
     const r=await group[0].join('pf-pro1'),s=await group[1].join('pf-pro1');
     await until(()=>r.peers().length===2,'party');
@@ -268,6 +290,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     await r.leave();
     await until(()=>!states[1].h.sl[0][0] && states[1].h.seq>0,'bot takes over');
     assert.equal(states[1].id,id);assert.equal(states[1].h.city,3);
+    assert.equal(states[1].h.diff,2);
   });
 });
 

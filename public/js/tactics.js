@@ -2,11 +2,59 @@
 // (where it would land, how long it flies) and scored against where the opponents actually stand —
 // how far they must run, whether a net player can cut it off, whether it pulls them out of position — minus the
 // risk of the stroke. Better players pick the best option almost always; weaker ones choose more loosely.
-import { makeShot, C } from './physics.js';
+import { makeShot, racketHit, C } from './physics.js';
+
+// Both the local player simulation and the authoritative server use
+// these settings. The reach envelope and acceleration limits stay human.
+export const PRO=2;
+export const pro=Object.freeze({
+  speed:6.15, react:.065, response:16, err:.11, perfect:.88, skill:.67
+});
+
+// Choose the face before committing the stroke. If the ball is moving
+// away too fast for a short swing, use a drive at the same instant.
+// Neither alternative changes the supporting feet or the collision test.
+export function proContact(tr,t,player,team,kind,aim,power){
+  const first=racketHit(tr,t,player,team,kind,aim,power);
+  if(first)return {impact:first,kind,aim,power};
+  const cover=kind==='drive'?'slice':'drive';
+  const compactAim=aim*.55;
+  const impact=racketHit(tr,t,player,team,cover,compactAim,.82);
+  return {impact,kind:cover,aim:compactAim,power:.82};
+}
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // how often each stroke goes wrong at a given pace (rough, from the shot audit); scaled by the risk appetite
 const RISK = { drive: [0.02, 0.1], volley: [0.03, 0.12], slice: [0.02, 0.08], bajada: [0.02, 0.1], lob: [0.03, 0.12], drop: [0.06, 0.12], chiquita: [0.04, 0.08], bandeja: [0.02, 0.08], vibora: [0.04, 0.1], smash: [0.04, 0.1], por3: [0.03, 0] };
+
+// Fatigue builds under sustained pressure. Keep opening returns sharp,
+// then demand more footwork and allow timing errors in long exchanges.
+const rallyLoad=rally=>clamp((rally-7)/12,0,1);
+const forms=Array.from({length:20},(_,count)=>{
+  const fatigue=rallyLoad(count);
+  return Object.freeze({
+    speed:pro.speed*(1-.23*fatigue),
+    perfect:pro.perfect-.72*fatigue,
+    rushed:.14+.52*fatigue,
+    skill:pro.skill+1.7*fatigue,
+    spinRead:1-fatigue
+  });
+});
+export const proForm=rally=>forms[clamp(rally|0,0,forms.length-1)];
+
+export function attackPlan(pick,ball,rally,charged,rnd){
+  const load=rallyLoad(rally);
+  if(['drive','volley','bajada','smash','vibora'].includes(pick.kind) && ball[1]>.8){
+    if(charged)pick.fx='fire';
+    if(load>0 && rnd()<load*.9){
+      // Change direction into a tight corner to break a volley exchange.
+      pick.aim=(pick.aim<0?-1:1)*.98;
+      pick.power=1;
+      delete pick.feet;
+    }
+  }
+  return pick;
+}
 
 // Local matches and the server use the same service box and clearance
 // solver as a placed human serve. Choose a safer lane on second serve.
@@ -60,6 +108,7 @@ export function chooseShot(ctx) {
     if (oppAtNet.length && bz > 6) add('chiquita', [-0.5, 0, 0.5], [0.5]);
     if (bz < 7.5) add('drop', [-0.6, 0.6], [0.4]);
   }
+  const proRead=skill===PRO && ctx.rally!=null;
   const appetite = [1.4, 1.0, 0.75][skill] ?? 1;
   let best = null;
   const scored = [];
@@ -80,6 +129,17 @@ export function chooseShot(ctx) {
       if (['drive', 'volley', 'slice', 'bajada', 'bandeja'].includes(c.kind) && !c.feet && lateral < 1.4) score -= 0.35;
       if (c.kind === 'chiquita' && lateral < 1.6) score += 0.25;
       if (c.feet && lateral < 1.0) score += 0.55 + (by > 1.0 ? 0.25 : 0);   // down at their feet: they must lift it
+    }
+    if(proRead){
+      if(c.kind==='lob' && ctx.rally>5 && volleyBall)score+=.16;
+      if(c.kind==='lob' && ctx.rally>8 && !volleyBall)score-=.54;
+      // A low volley against slice is a reset, not a punch at the feet.
+      if(by<1.12 && c.feet)score-=.86;
+      if(c.kind==='drop' && by<.7)score-=.22;
+      if(c.kind==='smash' && by>2.12 && bz<5)score+=.24;
+      if(c.kind==='bandeja' && bz>5.5)score+=.12;
+      if(c.kind==='lob' && oppAtNet.length===opps.length && ctx.rally<8)score+=.15;
+      if(c.kind==='drive' && Math.abs(lx)>3 && Math.abs(lz)>7)score+=.07;
     }
     // the lob: only worth it over players at the net, and only deep
     if (c.kind === 'lob') score += (oppAtNet.length ? (Math.abs(lz) > 7.8 ? 0.35 : 0) : -0.5) - (volleyBall ? 0.35 : 0);

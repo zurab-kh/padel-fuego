@@ -471,7 +471,7 @@ export function incomingTop(traj, t) {
  * degrees of launch angle (net / long), of direction (wide) and a few percent of pace. How large those errors are
  * comes from the timing, the contact height, the incoming pace and spin, the footwork and the racket.
  */
-export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', wide, depth:requestedDepth, inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0, impact = null }) {
+export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', wide, depth:requestedDepth, inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0, impact = null, readSpin = 0 }) {
   const placed=kind==='serve' && Number.isFinite(wide) && Number.isFinite(requestedDepth);
   const rp = rk ? rk.pow || 0 : 0, rc = rk ? rk.ctl || 0 : 0, rsn = rk ? rk.spn || 0 : 0;   // racket: power, control, spin (-2..2)
   const ts = teamSign(team), rs = rightSign(team);
@@ -641,6 +641,12 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   const exact = kind === 'por3' || placed;
   let tz = kind === 'serve' ? opp * depth : opp * clamp(depth, 0.7, 9.6);
   if (kind !== 'serve') tx = clamp(tx, -4.6, 4.6);
+  // Open the face into heavy backspin. Pro players absorb part of
+  // the incoming rotation, especially when blocking a low slice.
+  if(readSpin && ground){
+    clear+=readSpin*(.055+Math.max(0,-inTop)*.045);
+    T*=1+readSpin*clamp((1.12-by)*.32,0,.15);
+  }
   const distance=Math.abs(p[2]);
   const pickup=kind!=='serve' && distance<3.25 && by<1.32;
   if(pickup){
@@ -694,7 +700,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     const gs = () => (rnd() + rnd() + rnd() - 1.5) * 2;   // ≈ normal, σ = 1, never beyond ±3
     let ePitch = gs() * ctl, eYaw = gs() * ctl * 1.2, eSpd = gs() * ctl * (touch ? 2.8 : 1.8);
     // the incoming spin pushes the ball off the face: topspin kicks it up (long), backspin drags it down (net)
-    ePitch += (block ? 0.009 : kind === 'serve' ? 0 : 0.003) * inTop;
+    ePitch += (block ? 0.009 : kind === 'serve' ? 0 : 0.003) * inTop * (1-.75*readSpin);
     // a rushed flat swing at a low ball sometimes closes the face: the ball dips into the tape or the net
     if ((ground || kind === 'smash') && kind !== 'chiquita' && q !== 'perfect') {   // (a chiquita is a soft touch, not a flat swing)
       const k = rnd();
@@ -715,7 +721,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
  * Find a good place/time for a player of `team` to intercept the ball.
  * Returns { i, t, x, z, y } (stand point) or null.
  */
-export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3) {
+export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3, proRead = false) {
   if (!traj) return null;
   const rs = rightSign(team), ts = teamSign(team);
   const i0 = idxAt(traj, now + reaction);
@@ -728,7 +734,10 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     // At either doorway take a backhand if it saves a trip outside.
     const door=Math.abs(bx)>C.W && Math.abs(bx)<C.W+.46 && inDoor(Math.abs(bz),by);
     const out = !door && Math.abs(bx) > C.W + 0.05;   // a ball still touching the side glass is played from inside, not via the door
-    const sx = clamp(bx - (door?Math.sign(bx):rs) * 0.45, out ? -OUT_X : -4.7, out ? OUT_X : 4.7);
+    // Approach on the nearer side of the body. Prefer the normal
+    // forehand stance when no additional step is necessary.
+    const hand=door?Math.sign(bx):proRead && (bx-from[0])*rs<-.24?-rs:rs;
+    const sx=clamp(bx-hand*.45,out?-OUT_X:-4.7,out?OUT_X:4.7);
     const sz = ts * clamp(ts * bz + .35, .5, door ? .9 : out ? OUT_Z : 9.75);
     const t = traj.t0 + i * C.DT;
     const avail = t - now - reaction;
@@ -736,13 +745,24 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     const fromIn = Math.abs(from[0]) < C.W + 0.05, toIn = Math.abs(sx) < C.W + 0.05;
     let dist = Math.hypot(sx - from[0], sz - from[1]);
     if (fromIn !== toIn) { const dx = Math.sign(toIn ? from[0] : sx) * C.W, dz = ts * 0.66; dist = Math.hypot(dx - from[0], dz - from[1]) + Math.hypot(sx - dx, sz - dz); }
-    if (dist / speed > avail + 0.05) continue;
+    const spare=avail-dist/speed;
+    if (spare < (proRead?-.095:-.05)) continue;
     let score;
     if (by > 1.85) score = 0.75 - Math.abs(by - 2.3) * 0.5;            // overhead
     else score = 1 - Math.abs(by - 1.0) / 1.1;                          // groundstroke
     if (b === 1) score += 0.25;
     if (b === 0 && Math.abs(bz) > 5) score -= 0.5;                      // deep volleys are awkward
     if (b === 0 && Math.abs(bz) < 4.6 && by > 0.6 && by < 1.85 && Math.abs(from[1]) < 5.5) score += 0.4;   // at the net: volley it, keep the net
+    if(proRead){
+      // Prefer a clean volley or a rising ball to one already running
+      // away from the face after the back glass. Leave braking room.
+      const forward=(traj.P[i*3+2]-traj.P[(i-1)*3+2])*ts/C.DT;
+      score-=clamp((-forward-1.6)*.18,0,1.9);
+      score-=clamp((.14-spare)*2.7,0,.7);
+      if(!b && by>.82 && by<2.45 && Math.abs(bz)<6.2)score+=.34;
+      if(!b && by>1.92 && by<2.48 && traj.shot.kind==='lob')score+=.86;
+      if(by>2.48)score-=.34;
+    }
     score -= (t - now) * 0.12;
     if (score > bestScore) { bestScore = score; best = { i, t, x: sx, z: sz, y: by, b, bx, bz }; }
   }
