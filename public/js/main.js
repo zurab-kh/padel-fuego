@@ -1,4 +1,4 @@
-import { serviceInput } from './engine/service.js';
+import { beginService, steerService } from './engine/service.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
@@ -1237,10 +1237,6 @@ function renderBall(now) {
   lastTiming = ti;
   const ownServe=showBox;
   fenceWarning=false;
-  if(ownServe && dragSwipe?.directPoint){
-    const p=dragSwipe.directPoint;
-    dragSwipe.target=serviceInput(scene.camera,p.x,p.y,innerWidth,innerHeight,myTeam(),players[mySlot].x,p);
-  }
   const aimSw=dragSwipe && (ownServe || Math.hypot(dragSwipe.dx,dragSwipe.dy)>18)?dragSwipe:swipe;
   if (aimSw && mySlot >= 0 && (G.phase==='rally'||G.phase==='serve')) {
     scene.setPower(players[mySlot],(ownServe?serviceGesture(aimSw):gesture(aimSw)).power,myTeam());
@@ -1272,7 +1268,10 @@ function renderBall(now) {
 }
 
 function serviceGesture(sw){
-  const g=gesture(sw),tap=swipeClass(g)==='tap';
+  const pad=sw.target;
+  const g=gesture(pad?.swing||sw);
+  if(pad?.swing)g.hold=pad.held;
+  const tap=swipeClass(g)==='tap';
   const bx=-Math.sign(players[mySlot].x||1),rs=rightSign(myTeam());
   // Keyboard taps and space retain a safe, deep central serve.
   g.wide=sw.target?.wide??(2.5+g.aim*rs*bx*2.35);
@@ -1985,7 +1984,7 @@ function hud(now) {
   if(Net.spectator)setHint('',false);
   else if (fenceWarning && G.phase==='serve' && G.srv===mySlot) setHint('Риск боковой решётки · Целься глубже или ближе к центру',false);
   else if (Net.arena && G.phase==='serve' && G.srv===mySlot && now-G.phaseAt>8) setHint('Подача · '+Math.max(0,Math.ceil(14+G.phaseAt-now))+' с',false);
-  else if (G.phase === 'serve' && G.srv === mySlot) setHint((G.faults ? 'Вторая подача' : 'Подача') + ' · Выбери точку в квадрате и отпусти', false);
+  else if (G.phase === 'serve' && G.srv === mySlot) setHint((G.faults ? 'Вторая подача' : 'Подача') + ' · Смахни вверх, наведи прицел и отпусти', false);
   else if (G.phase === 'serve') setHint('Подаёт ' + G.slots[G.srv].n, false);
   else if (G.phase === 'rally' && dragSwipe && Math.hypot(dragSwipe.dx, dragSwipe.dy) > 18) setHint(swipePreview(dragSwipe), true);
   else if (G.phase === 'rally' && swipe) setHint('Готов: ' + swipePreview(swipe), true);
@@ -2598,14 +2597,12 @@ function setupInput() {
       $('knob').style.transform = 'translate(0,0)';
     } else {
       const s=sw[e.pointerId]={pts:[[e.clientX,e.clientY,performance.now()]],lastMove:performance.now(),fired:false,serving,rid:G?.rid};
-      if(serving)dragSwipe={at:localNow(),dx:0,dy:0,dur:.04,curve:0,hold:false,target:pointServe(e,s),directPoint:s.direct?s:null};
+      if(serving){
+        s.pad=beginService(e.clientX,e.clientY,innerWidth,innerHeight,myTeam(),players[mySlot].x);
+        dragSwipe={at:localNow(),dx:0,dy:0,dur:.04,curve:0,hold:false,target:s.pad};
+      }
     }
   });
-  function pointServe(e,s){
-    if(!s.serving || G?.phase!=='serve' || G.srv!==mySlot || s.rid!==G.rid)return;
-    s.x=e.clientX;s.y=e.clientY;
-    return serviceInput(scene.camera,e.clientX,e.clientY,innerWidth,innerHeight,myTeam(),players[mySlot].x,s);
-  }
   touch.addEventListener('pointermove', (e) => {
     if (e.pointerId === joy.id) {
       // the base stays where the thumb first landed; past the rim the knob just pins to the edge (full speed)
@@ -2628,7 +2625,9 @@ function setupInput() {
       trail.push([e.clientX, e.clientY, performance.now()]);
       // live aim while the finger is still moving
       const a = pts[0], b = pts[pts.length - 1];
-      dragSwipe = { at: localNow(), dx: b[0] - a[0], dy: b[1] - a[1], dur: Math.max(0.03, (b[2] - moveStart(pts)) / 1000), curve: 0, hold: false,target:pointServe(e,s),directPoint:s.direct?s:null };
+      const dur=Math.max(.03,(b[2]-moveStart(pts))/1000);
+      if(s.pad)steerService(s.pad,b[0],b[1],dur);
+      dragSwipe={at:localNow(),dx:b[0]-a[0],dy:b[1]-a[1],dur,curve:0,hold:false,target:s.pad};
     }
   });
   const end = (e) => {
@@ -2636,8 +2635,7 @@ function setupInput() {
     const s = sw[e.pointerId]; if (!s) return;
     delete sw[e.pointerId]; dragSwipe = null;
     if(s.fired || e.type==='pointercancel')return;
-    const target=pointServe(e,s);
-    if(s.serving && !target)return;
+    if(s.serving && (G?.phase!=='serve' || G.srv!==mySlot || s.rid!==G.rid))return;
     // ignore a still tail before release (speed = the stroke itself), timed by the real samples (the end used to be
     // stamped 16 ms after the last step, which made a slow dejada read as a fast drive)
     const moving = s.pts.filter((q) => q[2] <= s.lastMove + 1);
@@ -2645,7 +2643,11 @@ function setupInput() {
     // the GLOBO hint was on screen: what the hint promised is what is played
     const a = s.pts[0], dy = e.clientY - a[1], dx = e.clientX - a[0];
     const held = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87 && performance.now() - s.lastMove >= HOLD_HINT;
-    registerSwipe(moving,held,target);
+    if(s.pad){
+      steerService(s.pad,e.clientX,e.clientY,Math.max(.03,(s.lastMove-moveStart(moving))/1000));
+      if(s.pad.swing?.dy<0 && performance.now()-s.lastMove>=HOLD_HINT)s.pad.held=true;
+    }
+    registerSwipe(moving,held,s.pad);
   };
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
@@ -2675,10 +2677,14 @@ function setupInput() {
     // swipe up and keep the finger still ~0.28 s → a lob, sent right away (no need to release)
     for (const id in sw) {
       const s = sw[id]; if (s.fired || s.pts.length < 2) continue;
+      if(s.pad){
+        if(s.pad.swing?.dy<0 && t-s.lastMove>=HOLD_HINT)s.pad.held=true;
+        continue;
+      }
       const a = s.pts[0], b = s.pts[s.pts.length - 1], dy = b[1] - a[1], dx = b[0] - a[0];
       const lobLike = -dy > 55 && Math.abs(dy) >= Math.abs(dx) * 0.87;
       if (lobLike && dragSwipe && t - s.lastMove >= HOLD_HINT) dragSwipe.hold = true;   // the live hint: from here on it IS a lob
-      if (!s.serving && t - s.lastMove >= HOLD_FIRE && lobLike) {
+      if (t - s.lastMove >= HOLD_FIRE && lobLike) {
         s.fired = true; dragSwipe = null;
         registerSwipe(s.pts.filter((q) => q[2] <= s.lastMove + 1), true);
         buzz(12);

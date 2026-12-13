@@ -1,30 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {C,computeTraj,makeShot,serviceTarget,netH} from '../public/js/physics.js';
-import {serviceInput} from '../public/js/engine/service.js';
-import {PerspectiveCamera,Vector3} from '../public/js/engine/core/index.js';
+import {beginService,steerService} from '../public/js/engine/service.js';
 import {Match} from '../lib/match.mjs';
 
-test('screen touches map to both diagonals without a dead zone or mirrored depth',()=>{
+test('thumb steering works from either side, independent of the court projection',()=>{
   for(const [w,h] of [[411,884],[884,411]])for(const team of [0,1])for(const x of [-2.3,2.3]){
-    const s=1-team*2;
-    const camera=new PerspectiveCamera(w<h?62:42,w/h,.05,110);
-    camera.position.set(x,8,s*16);
-    camera.lookAt(new Vector3(-x*.5,.45,0));
-    camera.updateMatrixWorld(true);
-    const drag={pts:[[0,0]]};
-    for(const wide of [.11,2.4,4.87])for(const depth of [.4,3.8,6.8]){
-      const [tx,tz]=serviceTarget(wide,depth,team,x);
-      const screen=new Vector3(tx,.022,tz).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix);
-      const p=serviceInput(camera,(screen.x+1)*w/2,(1-screen.y)*h/2,w,h,team,x,drag);
-      assert.ok(drag.direct && Math.abs(p.wide-wide)<.001 && Math.abs(p.depth-depth)<.001);
+    for(const start of [.28,.72]){
+      const sx=w*start,sy=h*.88;
+      const p=beginService(sx,sy,w,h,team,x);
+      const move=(dx,dy)=>steerService(p,sx+dx,sy+dy,.25);
+      assert.equal(p.wide,2.5);
+      move(0,-100);
+      assert.ok(p.swing.dy<0);
+      const stroke={...p.swing};
+      const sign=-Math.sign(x)*(1-2*team);
+      for(const [dx,dy] of [[-90,-100],[90,0],[-90,0],[90,-100]]){
+        move(dx,dy);
+        const [tx,tz]=serviceTarget(p.wide,p.depth,team,x);
+        assert.equal(Math.abs(tx),dx*sign>0?4.895:.07);
+        assert.equal(Math.abs(tz),dy<0?6.885:.38);
+        assert.deepEqual(p.swing,stroke);
+      }
+      move(90,-180);
+      move(89,-179);
+      assert.ok(p.depth<6.885 && p.wide>.07 && p.wide<4.895);
+      move(89,-179);
+      assert.deepEqual(p.swing,stroke);
     }
-    const pad={pts:[[.7*w,.85*h]]};
-    const move=(dx,dy)=>serviceInput(camera,.7*w+dx,.85*h+dy,w,h,team,x,pad);
-    const start=move(0,0);
-    assert.ok(!pad.direct && start.wide===2.5 && start.depth===4.75);
-    assert.ok(move(40,-40).depth>start.depth && move(-40,40).depth<start.depth);
   }
+});
+
+test('one continuous swipe gives the same target at different input sampling rates',()=>{
+  const drag=n=>{
+    const p=beginService(150,710,411,884,0,2.3);
+    for(let i=1;i<=n;i++)steerService(p,150+38*i/n,710-68*i/n,.2*i/n);
+    return p;
+  };
+  const a=drag(1),b=drag(24);
+  for(const key of ['wide','depth'])assert.ok(Math.abs(a[key]-b[key])<1e-8);
+  assert.ok(Math.abs(a.swing.dur-b.swing.dur)<1e-8);
 });
 
 test('all placed serve types clear the tape and land at the selected point, including short corners',()=>{
