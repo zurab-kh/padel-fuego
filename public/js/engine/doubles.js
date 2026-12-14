@@ -2,17 +2,21 @@ import {C,teamSign,hittableIdx,idxAt} from '../physics.js';
 import {movement} from './stride.js';
 import {courtReach} from './bounds.js';
 
-// World-space side, including a change of ends or a player switching
-// lanes. Inside the middle strip keep the normal doubles assignment.
-export function partnerLane(botSlot,team,human){
-  return Math.abs(human.x)>1 ? -Math.sign(human.x) : teamSign(team)*(botSlot%2?-1:1);
+// The server may still be crossing back when the return is struck.
+// Keep their partner's home lane through those two strokes. The next
+// exchange can use the players' actual positions for a tactical switch.
+export const openingServer=game=>game.rally<=2?game.srv:-1;
+export function partnerLane(botSlot,team,human,server=-1){
+  const home=teamSign(team)*(botSlot%2?-1:1);
+  if(server===(botSlot^1))return home;
+  return Math.abs(human.x)>1 ? -Math.sign(human.x) : home;
 }
 
 // A net player and a baseline player have different windows on the same
 // ball. Compare the run to each window, not who can touch it first.
-export function partnerShouldChase(tr,team,botSlot,bot,human,ic,now){
+export function partnerShouldChase(tr,team,botSlot,bot,human,ic,now,server=-1){
   if(!ic)return false;
-  const lane=partnerLane(botSlot,team,human);
+  const lane=partnerLane(botSlot,team,human,server);
   const own=ic.bx*lane;
   const run=Math.hypot(ic.x-bot.x,ic.z-bot.z);
   const margin=own<-.6?1.45:own>.6?-.45:.7;

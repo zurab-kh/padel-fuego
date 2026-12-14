@@ -5,6 +5,9 @@ import {cleanBuild,playerBuild,energyStep,moveScale,shoeGrip,shotQuality,formati
 import {voteResult} from '../public/js/engine/vote.js';
 import {settlePairs,pairStandings} from '../lib/pairs.mjs';
 import {Match} from '../lib/match.mjs';
+import {openingServer,partnerLane} from '../public/js/engine/doubles.js';
+import {supportPosition} from '../public/js/engine/defense.js';
+import {variantStyle} from '../public/js/engine/stride.js';
 
 test('Equipment is validated per choice and cannot inject a numerical bonus',()=>{
   const build=cleanBuild({role:'defense',shape:'diamond',foam:'soft',pow:200,shoes:'toString'});
@@ -41,6 +44,68 @@ test('Classic covers the other service lane, Australian keeps the partner on one
     }
   }
 });
+test('The serving human changes boxes, their bot keeps its seat lane for either side and second serves',()=>{
+  for(const srv of [0,1,2,3])for(const form of ['classic','australian']){
+    const bot=srv^1,sign=srv<2?1:-1,lane=sign*(bot%2?-1:1);
+    const slots=Array.from({length:4},(_,i)=>i===bot?[0,'bot']:[1,'p'+i,'',0,0,i,false,{form}]);
+    const local=slots.map(s=>({k:s[0]?'human':'bot',build:s[7]}));
+    const game=new Match({slots,now:0,diff:2});game.srv=srv;
+    for(const points of [[0,0],[1,2],[3,3],[6,7]]){
+      const start=formationPositions(4,srv,points,local);
+      assert.equal(Math.sign(start.positions[bot][0]),lane);
+      assert.equal(start.positions[bot][1],sign*3.6);
+      assert.equal(start.receiver,(srv<2?2:0)+(points[0]+points[1])%2);
+      game.score.p=points;
+      for(const fault of [0,1]){
+        game.faults=fault;game.newRally(1);
+        assert.deepEqual(game.players.map(p=>[p.x,p.z]),start.positions);
+        assert.equal(game.receiver,start.receiver);
+      }
+    }
+  }
+});
+
+test('Serving across the court never sends a bot into the human recovery lane',()=>{
+  for(const srv of [0,1,2,3])for(const diff of [0,1,2])for(const running of [false,true]){
+    const bot=srv^1,sign=srv<2?1:-1,lane=sign*(bot%2?-1:1);
+    const slots=Array.from({length:4},(_,i)=>i===bot?[0,'bot']:[1,'p'+i,'',0,0,i,false,{form:'australian'}]);
+    const g=new Match({slots,now:10,diff,seed:123});
+    g.srv=srv;g.score.p=srv%2?[0,0]:[1,2];g.newRally(10);
+    const p=g.players[bot],human=g.players[srv];
+    assert.ok(human.x*lane>2 && p.x*lane>2);
+    assert.ok(g.strike(srv,{kind:'serve',st:'flat',power:.6,aim:0},10,false));
+    for(let i=1;i<=38;i++){
+      const now=10+i/50;
+      if(running)g.input(srv,{rid:g.rid,ts:now,x:-lane*2.3,z:sign*5.2},now);
+      g.tick(now);
+      assert.ok(lane*p.tx>1 && lane*p.x>1,'bot stays on its half during serve');
+    }
+    assert.ok(running?human.x*lane<0:human.x*lane>2);
+  }
+});
+
+test('The first return leaves the recovery lane open, later tactical switches still work',()=>{
+  for(const srv of [0,1,2,3]){
+    const team=Math.floor(srv/2),bot=srv^1,sign=1-2*team;
+    const lane=sign*(bot%2?-1:1);
+    const players=Array.from({length:4},()=>({x:0,z:0}));
+    const server=players[srv],isBot=i=>i===bot;
+    Object.assign(players[bot],{x:lane*3,z:sign*3.6});
+    const g={srv,rally:2};
+    for(const x of [2.3,1.1,.5,0,-1.2,-2.3]){
+      server.x=lane*x;
+      for(const lob of [false,true]){
+        const [tx,tz]=supportPosition(bot,team,players,isBot,null,lob,variantStyle(bot),openingServer(g));
+        assert.ok(tx*lane>1 && tz*sign>0);
+      }
+    }
+    server.x=2.3*lane;
+    g.rally=3;
+    assert.equal(partnerLane(bot,team,server,openingServer(g)),-lane);
+    assert.equal(partnerLane(bot,team,server,openingServer({srv:(srv+2)%4,rally:1})),-lane);
+  }
+});
+
 test('Votes resolve each column separately, skip empty seats, use seat order for ties',()=>{
   assert.deepEqual(voteResult([null,null],3),{city:3,mod:'normal',surface:'club',count:0});
   const a={city:1,mod:'low',surface:'neon'},b={city:2,mod:'wind',surface:'roof'};

@@ -58,13 +58,12 @@ export function formationPositions(count,srv,points,slots){
   const state=startingPositions(count,srv,points);
   if(count!==4)return state;
   const server=slots?.[srv],form=(server?.build||server?.[7])?.form;
-  // Default formation keeps the partner on the opposite side.
-  // Australian locks the net player to their lane through service changes.
-  if(form){
-    const x=state.positions[srv][0],partner=srv^1;
-    const lane=(partner%2?-1:1)*(partner<2?1:-1);
-    state.positions[partner][0]=form==='australian'?
-      lane*(lane===Math.sign(x)?3:2.3):-Math.sign(x)*2.3;
+  // A bot already has a permanent side in startingPositions. The service
+  // box rotates independently. Only a human partner follows classic setup.
+  const partner=slots?.[srv^1];
+  const bot=Array.isArray(partner)?!partner[0]:partner?.k==='bot';
+  if(!bot && form==='classic'){
+    state.positions[srv^1][0]=-Math.sign(state.positions[srv][0])*2.3;
   }
   return state;
 }

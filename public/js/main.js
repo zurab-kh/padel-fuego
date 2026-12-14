@@ -6,7 +6,7 @@ const movementSync=new MovementSync(),chemistry=new Chemistry();
 let club;
 import { beginService, steerService, servicePower } from './engine/service.js';
 import {readDefense,supportPosition} from './engine/defense.js';
-import {partnerLane,partnerShouldChase,yieldAtContact} from './engine/doubles.js';
+import {openingServer,partnerLane,partnerShouldChase,yieldAtContact} from './engine/doubles.js';
 import {clampHalf,isInside,DOOR_Z,routeTo,courtReach} from './engine/bounds.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
@@ -565,7 +565,7 @@ function basePos(s) {
   const bx = live ? clamp(ballPos(hostNow())[0], -4.5, 4.5) : 0;
   if(duo && live && G.slots[s].k==='bot'){
     const mixed=G.slots[s^1].k==='human';
-    const lane=mixed?partnerLane(s,t,players[s^1]):laneOf(s)*rs;
+    const lane=mixed?partnerLane(s,t,players[s^1],openingServer(G)):laneOf(s)*rs;
     const [x,z]=coverLane(lane,mixed?clamp(bx,-2,2):bx,depth,players[s].mesh?.style||variantStyle(s));
     return [x,ts*z];
   }
@@ -578,7 +578,7 @@ let defense=null;
 function defenseFor(now,retry=false){
   if(retry || defense?.traj!==traj || now>=defense.reviewAt){
     const reread=retry || defense?.traj===traj;
-    const read=readDefense(traj,players,isBotSlot,traj.shot.sv?serveReceiver():-1,now,G.rally,reread);
+    const read=readDefense(traj,players,isBotSlot,traj.shot.sv?serveReceiver():-1,now,G.rally,reread,openingServer(G));
     defense={traj,...read};
   }
   return defense;
@@ -588,7 +588,7 @@ function defendPro(s,dt,now,mem){
   const t=slotTeam(s),p=players[s],read=defenseFor(now),ic=read.ic;
   const mine=ic?.slot===s;
   const [x,z]=mine?[ic.x,ic.z]:supportPosition(s,t,players,isBotSlot,ic,
-    traj.shot.kind==='lob',p.mesh?.style||variantStyle(s));
+    traj.shot.kind==='lob',p.mesh?.style||variantStyle(s),openingServer(G));
   if(now-traj.t0<pro.react)driveVelocity(p,0,0,dt);
   else moveToward(p,x,!mine&&traj.call?.slot===s&&traj.call.code==='glass'?teamSign(t)*8:z,speedOf(s),dt,pro.response);
   if(!mine)return;
@@ -640,7 +640,7 @@ function designated(t, now) {
       const human=bot^1;
       if(partnerCall?.traj!==traj || partnerCall.bot!==bot){
         const ic=getIC(bot,now,speedOf(bot),DIFF[G.diff].react);
-        const chase=partnerShouldChase(traj,t,bot,players[bot],players[human],ic,now);
+        const chase=partnerShouldChase(traj,t,bot,players[bot],players[human],ic,now,openingServer(G));
         partnerCall={traj,bot,slot:chase?bot:human};
       }
       return partnerCall.slot;
