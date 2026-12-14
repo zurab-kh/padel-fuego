@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { C, computeTraj, makeShot } from '../public/js/physics.js';
+import { C, computeTraj, makeShot, netH, hittableIdx, intercept } from '../public/js/physics.js';
+import { courtSettings, normalizeRules } from '../public/js/engine/conditions.js';
+import { driveManual, movement } from '../public/js/engine/stride.js';
+import { Sound } from '../public/js/audio.js';
 import { assistAim, fenceContact, glassE } from '../public/js/engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection, advanceBallDelay } from '../public/js/engine/snapshots.js';
 import { makeMotion, advanceMotion, motionMasks } from '../public/js/engine/dynamics.js';
@@ -87,6 +90,104 @@ test('mesh and post scatter never create translational energy',()=>{
 test('a seeded swing also reproduces its subsequent fence response',()=>{
   const shot=()=>makeShot({kind:'drive',p:[0,1,7],team:0,rnd:()=>0.4});
   assert.deepEqual(shot(),shot());
+});
+
+test('integer fence scatter has stable mesh and post vectors after wire roundtrip',()=>{
+  for(const [z,type,expected] of [[-3.6,'mesh',4.93016],[-3.9,'post',4.895324]]){
+    const shot={p:[4,.25,z],v:[9,-3,-1],sd:8111,team:0,t0:0};
+    const tr=computeTraj(shot);
+    assert.equal(tr.events[1].type,type);
+    const k=3*(Math.floor(tr.events[1].t/C.DT)+5);
+    assert.ok(Math.abs(tr.P[k]-expected)<1e-5);
+    const wire=JSON.parse(JSON.stringify({...shot,t0:1771200000}));
+    assert.deepEqual(computeTraj(wire).P,tr.P);
+    assert.notEqual(computeTraj({...shot,sd:82}).P[k],tr.P[k]);
+    const preview=computeTraj(wire,true);
+    assert.deepEqual(preview.outcome,tr.outcome);
+    assert.deepEqual(preview.events,tr.events.slice(0,preview.events.length));
+  }
+});
+
+test('conditions are immutable, ignore overrides and keep classic matches unchanged',()=>{
+  const raw={surface:'__proto__',mod:'constructor',netScale:0,pace:30};
+  assert.deepEqual(normalizeRules(raw),{surface:'club',mod:'normal'});
+  assert.ok(Object.isFrozen(courtSettings(raw)));
+  const options={p:[0,1.3,5],team:0,kind:'drive',power:.64,rnd:()=>.5};
+  const normal=makeShot(options), safe=makeShot({...options,rules:raw});
+  assert.deepEqual(normal.v,safe.v);
+  assert.deepEqual(computeTraj(normal).P,computeTraj(safe).P);
+  const bounce=[],start=[];
+  for(const surface of ['beach','forest','club','roof','neon']){
+    const tr=computeTraj({p:[0,1,-2],v:[0,0,0],team:0,t0:0,rules:{surface}});
+    const k=3*(Math.ceil(tr.events[0].t/C.DT)+20);
+    bounce.push(tr.P[k+1]);
+    const p={vx:0,vz:0,grip:courtSettings({surface}).grip};
+    driveManual(p,movement.speed,0,1/60);
+    start.push(p.vx);
+    for(let i=0;i<60;i++)driveManual(p,movement.speed,0,1/60);
+    assert.ok(Math.abs(p.vx-movement.speed)<.001);
+  }
+  assert.ok(bounce.every((h,i)=>!i || h>bounce[i-1]));
+  const [sand,forest,club,roof,neon]=start;
+  assert.ok(sand<roof && roof<club && club<neon && neon<forest);
+});
+
+test('arcade conditions affect live trajectories, AI planning and the legal return window',()=>{
+  const shot={p:[.3,1.15,5],team:0,kind:'drive',aim:.2,power:.65,rnd:()=>.5,q:'perfect'};
+  const flight=mod=>computeTraj({...makeShot({...shot,rules:{mod}}),t0:0});
+  const normal=flight('normal'),turbo=flight('turbo'),wind=flight('wind'),two=flight('double');
+  assert.ok(turbo.events[0].t<normal.events[0].t*.94);
+  assert.ok(wind.events[0].p[0]>normal.events[0].p[0]+.03);
+  assert.equal(normal.outcome.reason,'doble');
+  assert.equal(two.outcome.reason,'triple');
+  const at=two.events.filter(e=>e.type==='floor')[1].t;
+  const ic=intercept(two,1,[1.5,-1.7],6.1,at,.025,2,true);
+  assert.ok(ic && ic.b===2 && hittableIdx(two,ic.i,1));
+  assert.ok(!hittableIdx(normal,ic.i,1));
+  const low={mod:'low'},under={p:[0,1.3,4],v:[0,-.4,-14],team:0,t0:0};
+  assert.equal(netH(0,low),.8*netH(0));
+  assert.equal(computeTraj(under).events[0].type,'net');
+  assert.equal(computeTraj({...under,rules:low}).events[0].type,'floor');
+});
+
+test('placed serves stay on target, including crosswind and low net on both sides',()=>{
+  for(const team of [0,1])for(const mod of ['normal','turbo','wind','low','double'])
+    for(const depth of [.38,4,6.8])for(const stype of ['flat','slice','kick']){
+      const sign=1-2*team;
+      const input={p:[2.81*sign,.85,7.25*sign],serverX:2.3*sign,team,kind:'serve',
+        stype,power:.83,wide:2.75,depth,rnd:()=>.5,rules:{surface:'beach',mod}};
+      const shot=makeShot(input);
+      input.rules.mod='invalid';
+      assert.equal(shot.rules.mod,mod);
+      const tr=computeTraj(shot);
+      assert.equal(tr.events[0].type,'floor');
+      const [x,,z]=tr.events[0].p;
+      assert.ok(Math.hypot(x+sign*2.75,z+sign*depth)<.01);
+      assert.deepEqual(computeTraj(shot,true).outcome,tr.outcome);
+    }
+});
+
+test('sweet spot cue is gated by contact, timing, audio state and retrigger delay',()=>{
+  const s=new Sound(),starts=[],stops=[],peaks=[];
+  const param={setValueAtTime(){},linearRampToValueAtTime:v=>peaks.push(v),exponentialRampToValueAtTime(){}};
+  const clean={x:0,y:.001,impulse:.6};
+  s.sweetSpot(clean,'perfect'); // before the first unlock
+  s.master={};
+  s.ctx={state:'suspended',currentTime:1,
+    createOscillator:()=>({frequency:param,connect:n=>n,start:t=>starts.push(t),stop:t=>stops.push(t)}),
+    createGain:()=>({gain:param,connect:n=>assert.equal(n,s.master)})};
+  s.sweetSpot(clean,'perfect');
+  s.ctx.state='running';s.enabled=false;s.sweetSpot(clean,'perfect');
+  s.enabled=true;s.sweetSpot(clean,'good');
+  s.sweetSpot({...clean,x:.03},'perfect');
+  s.sweetSpot({...clean,impulse:NaN},'perfect');
+  assert.equal(starts.length,0);
+  s.sweetSpot(clean,'perfect');s.sweetSpot(clean,'perfect');
+  assert.deepEqual(starts,[1,1]);
+  assert.ok(stops.every(t=>t>1 && t<1.08));
+  s.ctx.currentTime=1.2;
+  s.sweetSpot({...clean,impulse:2},'perfect');
+  assert.ok(peaks[2]>peaks[0] && peaks[2]<.2);
 });
 
 test('aim assistance preserves central input and monotonically softens extremes',()=>{

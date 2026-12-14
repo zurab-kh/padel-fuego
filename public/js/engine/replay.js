@@ -2,20 +2,80 @@
 // audio or scoring while watching. Playback uses a different broadcast camera.
 const N=256, STEP=1/30;
 export class Replay {
-  constructor(){this.frames=[];this.reset();}
-  reset(){this.count=0;this.next=0;this.last=-Infinity;this.rid=-1;this.playing=false;this.tracks=[];this.first=null;}
+  constructor(){this.frames=[];this.spare=[];this.reset();}
+  reset(){
+    this.playing=false;this.selected=false;this.bestInfo=null;
+    this.tracks=[];this.models=[];this.layout=null;
+    this.startRally(-1);
+  }
+  startRally(rid){
+    this.count=0;this.next=0;this.last=-Infinity;this.rid=rid;
+    this.hits=0;this.highlights=0;this.lastShot=-Infinity;this.started=null;
+  }
+  bind(players){
+    let unchanged=players.length===this.models.length;
+    for(let i=0;unchanged && i<players.length;i++){
+      const m=players[i].mesh,old=this.models[i];
+      unchanged=m?.g===old.g && m?.body===old.body && m?.model===old.model;
+    }
+    if(unchanged)return this.tracks.length>0;
+    // rebuildKeep may replace the whole squad after a reconnect. Rebind
+    // equivalent rigs, but never apply one hero's bone order to another.
+    const models=[],tracks=[],layout=[];
+    for(const p of players){
+      const m=p.mesh;
+      if(!m?.g || !m.body){this.reset();return false;}
+      models.push({g:m.g,body:m.body,model:m.model});
+      tracks.push(m.g,m.body);
+      const names=[];
+      m.model?.traverse(o=>{if(o.isBone){tracks.push(o);names.push(o.name);}});
+      layout.push([m.hero??p.choice,names]);
+    }
+    const key=JSON.stringify(layout);
+    if(key!==this.layout)this.reset();
+    this.models=models;this.tracks=tracks;this.layout=key;
+    this.width=tracks.length*7+3;
+    return tracks.length>0;
+  }
+  saveCandidate(){
+    if(this.count<3)return;
+    const duration=this.last-this.started;
+    const old=this.bestInfo;
+    if(old && (this.hits<old.hits || (this.hits===old.hits &&
+       (this.highlights<old.highlights || (this.highlights===old.highlights && duration<=old.duration)))))return;
+    this.bestInfo={rid:this.rid,hits:this.hits,highlights:this.highlights,duration,
+      seconds:this.last-this.at(0).t,count:this.count,next:this.next,last:this.last};
+    // Exchange ownership of two fixed rings only when a rally wins.
+    // The following rally can overwrite the former best without a copy.
+    const tmp=this.spare;this.spare=this.frames;this.frames=tmp;
+  }
+  selectBest(players){
+    if(players && !this.bind(players))return false;
+    if(this.selected)return true;
+    this.saveCandidate();
+    if(!this.bestInfo)return false;
+    const tmp=this.spare;this.spare=this.frames;this.frames=tmp;
+    const {rid,count,next,last}=this.bestInfo;
+    this.rid=rid;this.count=count;this.next=next;this.last=last;
+    this.selected=true;
+    return true;
+  }
   at(i){return this.frames[(this.next-this.count+i+N)%N];}
   capture(t,rid,players,ball,shot){
-    if(t-this.last<STEP-0.001 && this.rid===rid)return;
-    if(this.rid!==rid || this.first!==players[0]?.mesh) {
-      this.reset();this.first=players[0]?.mesh;this.rid=rid;
-      for(const p of players){
-        const m=p.mesh;
-        this.tracks.push(m.g,m.body);
-        m.model?.traverse(o=>{if(o.isBone)this.tracks.push(o)});
-      }
-      this.width=this.tracks.length*7+3;
+    if(this.selected)this.reset();
+    if(!this.bind(players))return;
+    if(this.rid!==rid){this.saveCandidate();this.startRally(rid);}
+    // The predicted shot and its authoritative echo share the sequence.
+    // Count before sampling so render rate cannot change the score.
+    const seq=shot.s??shot.t0??0;
+    if(seq>this.lastShot){
+      this.lastShot=seq;this.hits++;
+      if(shot.fx || shot.kind==='por3')this.highlights+=3;
+      else if(shot.kind==='smash' || shot.kind==='bajada')this.highlights+=2;
+      else if(shot.kind==='volley')this.highlights++;
     }
+    if(t-this.last<STEP-0.001)return;
+    if(this.started===null)this.started=t;
     const f=this.frames[this.next]??(this.frames[this.next]={});
     if(f.data?.length!==this.width)f.data=new Float32Array(this.width);
     f.data.set(ball,0);f.t=t;f.contact=Number.isFinite(shot.t0) && Math.abs(t-shot.t0)<0.14;f.kind=shot.kind;f.fx=shot.fx;f.tp=shot.tp;
@@ -34,6 +94,7 @@ export class Replay {
     this.q=this.tracks[0].quaternion.clone();this.playing=true;this.angle=0;
     this.ball=[0,0,0];this.cursor=0;this.time=this.at(0).t;
     scene.setTiming(null);scene.setPower(null);scene.setAim(null);scene.setLanding(null);scene.setServeBox(null);scene.setBall(this.ball,false);
+    scene.setStamina?.(null);scene.setWallHint?.(null);
     return true;
   }
   advance(dt,scene,team){

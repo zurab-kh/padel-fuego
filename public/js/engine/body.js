@@ -289,7 +289,7 @@ export function createBodyController(assets,rtClip,updateSwoosh){
       if (sw && sw.p < 1 && !sw.over) cr = lowK(sw.h) * (sw.p < 0.5 ? 1 : 1 - (sw.p - 0.5) / 0.5);
       else if (prep && prep.w > 0 && !prep.over) cr = lowK(prep.h) * prep.w;
       if (prep && prep.kind === 'serve') cr = Math.max(cr, 0.35 * prep.w);
-      cr = Math.max(cr,pm.splitBend,.10*smooth(.5,3,sp)*(1-swing.weight));
+      cr = Math.max(cr,.88*(st.dive||0),pm.splitBend,.10*smooth(.5,3,sp)*(1-swing.weight));
       if(sw?.over && pm.takeoff>0){
         // Brace just before touchdown. Absorb the descent, then extend.
         const land=sw.t-Math.sqrt(2*pm.takeoff/9.81);

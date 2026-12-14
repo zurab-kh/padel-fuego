@@ -1,4 +1,5 @@
 import { createScene } from '../public/js/scene.js';
+import { Replay } from '../public/js/engine/replay.js';
 import { readFileSync } from 'node:fs';
 import { createDrawList, BONES, STRIDE, packVertices, encodeRigidPose } from '../public/js/engine/native/draw-list.js';
 import { resources } from '../public/js/engine/native/resources.js';
@@ -6,6 +7,47 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 const bytes = (url) => new Uint8Array(readFileSync('public/' + url)).buffer;
 const noop = () => {};
+const replayRig=()=>({position:new Vector3(),quaternion:new Quaternion()});
+const replayPlayer=hero=>({mesh:{hero,g:replayRig(),body:replayRig()}});
+
+test('match highlight keeps the strongest rally in two recycled pose rings and ignores shot echoes',()=>{
+  const replay=new Replay(),players=[replayPlayer(0),replayPlayer(2)],rings=new Set();
+  for(let rid=1;rid<=12;rid++){
+    const n=rid===2 || rid===6?360:24;
+    for(let i=0;i<n;i++){
+      const t=rid*20+i/30,s=Math.floor(i/30)+1;
+      replay.capture(t,rid,players,[rid,i,3],{s,kind:rid===6?'smash':'drive'});
+      replay.capture(t+.002,rid,players,[rid,i,3],{s,kind:'drive'});
+      rings.add(replay.frames);
+    }
+  }
+  assert.equal(rings.size,2);
+  assert.equal(replay.selectBest(players),true);
+  assert.equal(replay.bestInfo.hits,12);
+  assert.equal(replay.bestInfo.rid,6);
+  assert.equal(replay.count,256);
+  assert.deepEqual([...replay.at(0).data.subarray(0,3)],[6,104,3]);
+  assert.deepEqual([...replay.at(255).data.subarray(0,3)],[6,359,3]);
+  assert.equal(replay.selectBest(),true);
+  replay.reset();
+  assert.equal(replay.selectBest(),false);
+  assert.equal(replay.bestInfo,null);
+});
+
+test('replay binds rebuilt players in every slot and rejects incompatible poses',()=>{
+  const replay=new Replay(),players=[replayPlayer(0),replayPlayer(3)];
+  for(let i=0;i<5;i++)replay.capture(i/30,1,players,[i,0,0],{s:i});
+  players[1]=replayPlayer(3);
+  assert.ok(replay.selectBest(players));
+  assert.equal(replay.tracks[2],players[1].mesh.g);
+  players[1]=replayPlayer(4);
+  assert.equal(replay.selectBest(players),false);
+  assert.equal(replay.count,0);
+  assert.equal(replay.bestInfo,null);
+  for(let i=0;i<4;i++)replay.capture(2+i/30,2,players,[i,0,0],{s:i});
+  assert.equal(replay.selectBest(),true);
+  assert.equal(replay.bestInfo.hits,4);
+});
 function setup() {
   const ctx = new Proxy(
     {
@@ -41,6 +83,157 @@ function setup() {
     }
   };
 }
+test('court presets preserve the real net height, disable dormant mesh uploads and clear rally hints',()=>{
+  setup();
+  const game=createScene({style:{}},{display:{render:noop,resize:noop,dispose:noop}});
+  const meshes=new Map();
+  let wave;
+  game.scene.traverse(o=>{
+    if(o.name)meshes.set(o.name,o);
+    if(o.material?.userData?.wave)wave=o.material.userData.wave;
+  });
+  const tape=meshes.get('Net tape').geometry.attributes.position;
+  const marker=meshes.get('Wall intercept'),meter=meshes.get('Stamina');
+  const power=meshes.get('Shot power'),track=meshes.get('Power track');
+  for(const [id,surface] of ['club','neon','beach','roof','forest'].entries()){
+    const rules={surface,mod:id%2?'normal':'low'};
+    game.setConditions(rules);
+    assert.equal(game.scene.userData.lightShift,0);
+    for(let n=0;n<60;n++)game.advanceLight(1,.1);
+    assert.ok(game.scene.userData.lightShift>.97 && game.scene.userData.lightShift<1);
+    assert.equal(game.scene.userData.surface,id);
+    assert.equal(game.scene.userData.lowNet,id%2===0);
+    const n=tape.count/2;
+    for(let i=n;i<tape.count;i++){
+      assert.ok(Math.abs(tape.getY(i)-netH(tape.getX(i),rules))<1e-6);
+    }
+    assert.equal(marker.visible,false);
+    assert.equal(meter.visible,false);
+    assert.ok(!power.visible && !track.visible);
+    game.setPower({x:1,z:5},.9,id%2);
+    assert.ok(power.visible && track.visible);
+    assert.equal(power.rotation.z,id%2?Math.PI:0);
+    assert.equal(track.rotation.z,power.rotation.z);
+    assert.equal(power.position.x,1);
+    game.setStamina({x:2,z:5},.6);
+    const pos=meter.geometry.attributes.position,first=pos.version;
+    game.setStamina({x:3,z:4},.6);
+    assert.equal(pos.version,first);
+    assert.equal(meter.position.x,3);
+    assert.equal(meter.visible,true);
+    game.setStamina({x:2,z:5},.3);
+    assert.ok(pos.version>first);
+    const p=[-5,1.3,4],normal=[1,0,0];
+    game.setWallHint({p,n:normal});
+    assert.ok(marker.visible && marker.position.x>-5);
+    game.ripple(p,normal);
+    assert.ok(wave[3]>.3);
+    const before=tape.version;
+    game.setBall([0,1.04,-.2],true);
+    game.setBall([0,1.04,.2],true);
+    for(let i=0;i<30;i++)game.render(1/60);
+    assert.equal(wave[3],0);
+    assert.equal(tape.version,before);
+    game.netHit(0,.69,9,12);game.render(1/60);
+    assert.ok(tape.version>before);
+  }
+  game.setConditions(null);
+  assert.equal(game.scene.userData.surface,0);
+  assert.equal(game.scene.userData.lowNet,false);
+  game.scene.traverse(o=>{
+    if(o.name==='Forest perimeter' || o.name==='Roof skyline')assert.equal(o.visible,false);
+  });
+  game.dispose();
+});
+
+test('back glass and net framing mirror across teams without moving the rendered ball',()=>{
+  setup();window.innerHeight=380;
+  const game=createScene({style:{}},{display:{render:noop,resize:noop,dispose:noop}});
+  let ball;
+  game.scene.traverse(o=>{if(o.name==='Match ball')ball=o;});
+  for(const side of [1,-1]){
+    game.setView(side>0?0:1);game.setFollow(0,side*3,0);
+    const frame=(z,kind)=>{
+      for(let i=0;i<90;i++){
+        game.setBall([0,1.6,z*side],true,'normal',0,kind);
+        game.render(1/60);
+      }
+      assert.equal(ball.parent.position.z,z*side);
+      return game.camera.position.z*side;
+    };
+    const depth=frame(-9,'drive'),fov=game.camera.fov;
+    assert.ok(ball.scale.x>1 && ball.scale.x<=1.48);
+    assert.ok(frame(9.8,'lob')>depth+.9);
+    assert.ok(game.camera.fov>fov+1);
+    frame(-.8,'volley');
+    assert.ok(game.camera.fov<fov-1);
+    game.setServeBox(1,-side,0xffeeee);
+    assert.ok(Math.abs(frame(9.8,'lob')-depth)<.06);
+    game.setServeBox(null);
+  }
+  game.dispose();
+});
+
+test('overgrips share resources and the free leg opens toward glass on both sides',async()=>{
+  setup();
+  const game=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await game.loadAssets();
+  const a=game.makePlayer(0,'',true,1),b=game.makePlayer(1,'',false,2);
+  game.setWrap(a,'stock');assert.equal(a.overgrip,undefined);
+  for(const wrap of ['ice','coral','gold']){
+    game.setWrap(a,wrap);game.setWrap(b,wrap);
+    assert.equal(a.overgrip.geometry,b.overgrip.geometry);
+    assert.equal(a.overgrip.material,b.overgrip.material);
+    assert.equal(a.overgrip.parent,a.paddle);
+    assert.ok(a.overgrip.visible);
+  }
+  game.setWrap(a,'stock');assert.equal(a.overgrip.visible,false);
+  assert.equal(b.overgrip.visible,true);
+  for(const sign of [-1,1,0]){
+    const st={x:0,z:6,speed:0,yaw:0,mood:0,split:2,ball:[2,1.3,8],prep:{glassTurn:sign*.94,w:0}};
+    for(let i=0;i<40;i++)game.posePlayer(a,st,1/60);
+    for(const leg of a.stance.legs){
+      assert.ok(leg.sign===sign?leg.toeTurn>.15:leg.toeTurn<.01);
+      assert.ok(leg.goal.y>=leg.height-.003);
+    }
+  }
+  game.removePlayer(a);game.removePlayer(b);game.dispose();
+});
+
+test('shirt panels stay independent on duplicate avatars, including their glass reflections',async()=>{
+  setup();
+  const game=createScene({style:{}},{display:{resize:noop,dispose:noop}});
+  await game.loadAssets();
+  const players=[0,1].map(i=>game.makePlayer(1,'',false,2));
+  const gpu=resources({mesh:()=>({}),image:()=>({}),writeMesh:noop,freeImage:noop,freeMesh:noop,
+    upload(view,draws,n){
+      for(let j=0;j<n;j++){
+        const k=64*j;
+        if(draws[k+45]!==14)continue;
+        const dst=Math.abs(draws[k+51])>4?mirrors:models;
+        dst.push(draws[k+50]);
+      }
+    }});
+  const collect=createDrawList(gpu),models=[],mirrors=[];
+  game.camera.position.set(0,4,14);game.camera.lookAt(0,1,0);
+  for(let i=0;i<2;i++){
+    game.posePlayer(players[i],{x:.5-i,z:-6,speed:0,mood:0,split:2,ball:[0,1,0]},1/60);
+    game.setUniform(players[i],i?'ice':'coral');
+  }
+  try{
+    for(const level of ['high','mid','low']){
+      models.length=mirrors.length=0;
+      collect(game.scene,game.camera,level,0);
+      assert.deepEqual(models.sort(),[-1,-2]);
+      assert.deepEqual(mirrors.sort(),level==='high'?[-1,-2]:[]);
+    }
+    game.setUniform(players[0],'stock');game.setUniform(players[1],'invalid');
+    models.length=mirrors.length=0;
+    collect(game.scene,game.camera,'high',0);
+    assert.deepEqual(models,[0,0]);assert.deepEqual(mirrors,[0,0]);
+  }finally{players.forEach(p=>game.removePlayer(p));game.dispose();gpu.dispose();}
+});
+
 test('scene loads the complete roster and blends poses into independent GPU palettes', async () => {
   setup();
   const scene = createScene({ style: {} }, { display: { resize: noop, dispose: noop } });
@@ -242,7 +435,11 @@ test('each venue aligns its shadow map to its own light and reuses the loaded ga
       const packets=collect(scene.scene,scene.camera,'high',0);
       const club=packets.filter(p=>p.mat.userData.fuego===13);
       assert.equal(club.length,city===3?0:1);
+      const crowd=packets.filter(p=>p.mat.userData.fuego===5);
+      assert.equal(crowd.length,city===3?0:1);
       if(city===3)continue;
+      assert.equal(crowd[0].o.count,64);
+      assert.equal(crowd[0].o.geometry.attributes.position.count,4);
       if(gallery.has(city))assert.equal(club[0].geometry,gallery.get(city));
       gallery.set(city,club[0].geometry);
     }
@@ -411,7 +608,7 @@ test('late snapshots, a direction reversal and the transition back to ready keep
 });
 
 import {collideBlade} from '../public/js/engine/blade.js';
-import {C} from '../public/js/physics.js';
+import {C,netH} from '../public/js/physics.js';
 
 test('all 8 avatars have independent, weighted finger chains and finite bind matrices',async()=>{
   setup();

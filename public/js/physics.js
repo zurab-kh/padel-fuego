@@ -1,6 +1,7 @@
 import { collideBlade } from './engine/blade.js';
 import { strokes, strikeResponse } from './engine/strike.js';
 import { glassE, fenceContact, remainingTime } from './engine/contact.js';
+import { courtSettings, normalizeRules } from './engine/conditions.js';
 // PADEL FUEGO — deterministic ball physics + padel rules.
 // World: x = width (-5..5), y = up, z = length (-10..10). Net at z = 0.
 // Team 0 lives at z > 0, team 1 at z < 0.
@@ -14,16 +15,18 @@ export const C = {
   ALPHA: 0.6,  // moment of inertia I = α·m·R² (pressurised rubber shell)
   SPIN_TAU: 3.5, // spin half-life-ish: aerodynamic torque slowly bleeds spin (s)
   W_TOP: 137.5,  // rad/s per unit of shot "topspin" (≈1300 rpm)
-  MU_FLOOR: 0.5, MU_GLASS: 0.22,
+  MU_FLOOR: courtSettings().floorMu, MU_GLASS: 0.22,
 };
 // net: 0.88 m in the middle, 0.92 m at the posts (FIP)
-export const netH = (x) => C.NET_H + 0.04 * Math.min(1, (x / C.W) * (x / C.W));
+const netAt = (x, court) => court.netScale * (C.NET_H + 0.04 * Math.min(1, (x / C.W) * (x / C.W)));
+export const netH = (x, rules) => netAt(x, courtSettings(rules));
 
 // one free-flight step: gravity, quadratic drag, Magnus from the full spin vector; mutates s = {vx,vy,vz,wx,wy,wz}
-function aero(s, dt) {
+function aero(s, dt, windX) {
   const sp = Math.hypot(s.vx, s.vy, s.vz), d = C.KD * sp * dt, k = C.KS * dt;
   const ax = k * (s.wy * s.vz - s.wz * s.vy), ay = k * (s.wz * s.vx - s.wx * s.vz), az = k * (s.wx * s.vy - s.wy * s.vx);
   s.vx += ax - s.vx * d; s.vy += ay - s.vy * d - C.G * dt; s.vz += az - s.vz * d;
+  if (windX) s.vx += windX * dt;
   const f = 1 - dt / C.SPIN_TAU; s.wx *= f; s.wy *= f; s.wz *= f;
 }
 
@@ -68,9 +71,13 @@ export const teamSign = (t) => (t === 0 ? 1 : -1);      // +z for team 0
 export const rightSign = (t) => (t === 0 ? 1 : -1);     // player's right in world x
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-function hr(a, b) {
-  const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
-  return x - Math.floor(x);
+// Integer avalanche on the transmitted shot seed, the fence contact
+// ordinal and the channel. Independent of clock, RAF and Math.sin.
+function hr(seed, hit, channel) {
+  let x = seed ^ Math.imul(hit,0x9e3779b9) ^ Math.imul(channel,0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 16),0x7feb352d);
+  x = Math.imul(x ^ (x >>> 15),0x846ca68b);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 }
 
 // Court enclosure, the panoramic court of today's clubs and pro tour: back walls 3 m glass + 1 m mesh; each side
@@ -94,9 +101,10 @@ const nearPost = (u) => Math.abs(u - Math.round(u / COURT.postEvery) * COURT.pos
 
 /**
  * Simulate a shot from its start until MAX_T, with padel rules.
- * shot: { t0, p:[x,y,z], v:[vx,vy,vz], tp (topspin units), sp (launch lateral accel, m/s²), team, kind, fx, sv (serve), bx (serve box x sign) }
+ * shot: { t0, p:[x,y,z], v:[vx,vy,vz], tp (topspin units), sp (launch lateral accel, m/s²), team, kind, fx, sv (serve), bx (serve box x sign), sd (scatter seed), rules? }
  */
 export function computeTraj(shot, preview=false) {
+  const court = courtSettings(shot.rules);
   const DT = C.DT, n = Math.ceil(C.MAX_T / DT);
   const P = preview?null:new Float32Array((n + 1) * 3);
   const W = preview?null:new Float32Array((n + 1) * 3);   // spin vector per step (rad/s) — drives the ball's visual rotation
@@ -122,8 +130,9 @@ export function computeTraj(shot, preview=false) {
     if (letAt >= 0 && reason !== 'malla') { outcome = { t: i * DT, winner: -1, reason: 'let', fault: false }; return; }
     outcome = { t: i * DT, winner, reason, fault: !!shot.sv && winner === recv };
   };
-  const seed = (shot.sd || 1) % 100000;
-  const rr = (i, k) => hr(seed * 0.0137 + i * 0.371, k * 1.731 + seed * 0.0029);
+  const seed = shot.sd || 1;
+  let fenceHits = 0;
+  const rr = (i, k) => hr(seed, i, k);
   let stuck = false, netTouched = false;
   const wallHit = (i, kind, side, px, py, pz, nx, nz, speed) => {
     events.push({ t: i * DT, type: kind, p: [px, py, pz], n: [nx, 0, nz], speed });
@@ -136,8 +145,16 @@ export function computeTraj(shot, preview=false) {
   };
   // Welded mesh swallows pace and scatters the ball; posts and frames kick it hard and wild.
   // Deterministic per shot (seeded), so every client sees the same bounce.
-  const fenceBounce = (i,vn,vt,vy,hard) => fenceContact(i,vn,vt,vy,hard,rr);
-  const scrambleSpin = (i) => { const k = 0.1 + 0.3 * rr(i, 7); st.wx = st.wx * k + (rr(i, 8) - 0.5) * 120; st.wy = st.wy * k + (rr(i, 9) - 0.5) * 120; st.wz *= k; };
+  const fenceBounce = (vn,vt,vy,hard) => {
+    const hit = ++fenceHits;
+    const velocity = fenceContact(hit,vn,vt,vy,hard,rr);
+    const k = 0.1 + 0.3 * rr(hit, 7);
+    st.wx = st.wx * k + (rr(hit, 8) - 0.5) * 120;
+    st.wy = st.wy * k + (rr(hit, 9) - 0.5) * 120;
+    st.wz *= k;
+    if (!hard && rr(hit,6)<.04) stuck=true;
+    return velocity;
+  };
 
   for (let i = 0; i <= n; i++) {
     // A live service warning only needs the outcome, never the replay buffers.
@@ -151,7 +168,7 @@ export function computeTraj(shot, preview=false) {
 
     if (stuck) continue;
     const rolling = y <= C.R + 1e-4 && st.vy === 0;
-    if (!rolling) aero(st, DT);
+    if (!rolling) aero(st, DT, court.windX);
     else {
       // rolling on the turf: sand and fibres slow it, the spin locks to the roll
       st.vx *= 0.993; st.vz *= 0.993;
@@ -173,7 +190,7 @@ export function computeTraj(shot, preview=false) {
     // Net (0.88 m centre, 0.92 m at the posts)
     if (!exited && (z > 0) !== (nz > 0) && Math.abs(nx) < C.W) {
       const f = z / (z - nz);
-      const xc=x+(nx-x)*f, yc=y+(ny-y)*f, nh=netH(xc);
+      const xc=x+(nx-x)*f, yc=y+(ny-y)*f, nh=netAt(xc,court);
       const crossTime=(i+f)*DT;
       if (yc <= nh) {
         const inV = st.vz, inS = Math.hypot(st.vx, st.vy, st.vz);
@@ -200,7 +217,7 @@ export function computeTraj(shot, preview=false) {
       // Judge the service box at contact and spend only the rest of the step on the rebound.
       const rest = Math.min(DT, (C.R - ny) / imp);
       nx -= st.vx * rest; nz -= st.vz * rest; ny = C.R;
-      let e = clamp(0.84 - 0.011 * imp, 0.5, 0.84), mu = C.MU_FLOOR;
+      let e = clamp(0.84 - 0.011 * imp, 0.5, 0.84) + court.floorDelta, mu = court.floorMu;
       if (floorCount === 0 && shot.kind === 'drop') { e = Math.min(e, 0.6); mu = 0.6; }   // soft touch: the sand eats it
       if (floorCount === 0 && shot.fx === 'por3' && !exited && sideOf(nz) === recv) {
         st.vy = 13.2; st.vx = (nx >= 0 ? 1 : -1) * 7.8; st.vz *= 0.3;
@@ -221,10 +238,13 @@ export function computeTraj(shot, preview=false) {
             if (!inBox) setOutcome(i, recv, 'saque');
             else if (netTouched && !outcome) letAt = i;
           }
-          if (bounces >= 2) setOutcome(i, team, 'doble');
+          // A let is still decided at the second service bounce. In
+          // double-bounce play a second playable hop remains live.
+          if (bounces >= court.bounceLimit || (letAt >= 0 && bounces >= 2))
+            setOutcome(i, team, bounces===3 ? 'triple' : 'doble');
         } else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
       }
-      if (st.vy === 0 && !outcome && bounces === 1) setOutcome(i, team, 'doble');
+      if (st.vy === 0 && !outcome && bounces >= 1) setOutcome(i, team, 'doble');
       nx += st.vx * rest; ny += st.vy * rest; nz += st.vz * rest;
       floorCount++;
     } else if (ny <= C.R + 1e-4 && st.vy === 0) {
@@ -243,7 +263,7 @@ export function computeTraj(shot, preview=false) {
         const remaining = remainingTime(nz, C.L - C.R, st.vz, DT);
         nz = Math.sign(nz) * (C.L - C.R);
         if (glass) impact(st, 0, 0, -Math.sign(nz), glassE(Math.abs(st.vz)), C.MU_GLASS);
-        else { [st.vz, st.vx, st.vy] = fenceBounce(i, st.vz, st.vx, st.vy, hard); scrambleSpin(i); if (!hard && rr(i, 6) < 0.04) stuck = true; }
+        else [st.vz, st.vx, st.vy] = fenceBounce(st.vz, st.vx, st.vy, hard);
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, 0, -Math.sign(nz), sp0);
         if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
         nz += st.vz * remaining;
@@ -257,7 +277,7 @@ export function computeTraj(shot, preview=false) {
         const remaining = remainingTime(nx, C.W - C.R, st.vx, DT);
         nx = Math.sign(nx) * (C.W - C.R);
         if (glass) impact(st, -Math.sign(nx), 0, 0, glassE(Math.abs(st.vx)), C.MU_GLASS);
-        else { [st.vx, st.vz, st.vy] = fenceBounce(i, st.vx, st.vz, st.vy, hard); scrambleSpin(i); if (!hard && rr(i, 6) < 0.04) stuck = true; }
+        else [st.vx, st.vz, st.vy] = fenceBounce(st.vx, st.vz, st.vy, hard);
         wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, -Math.sign(nx), 0, sp0);
         if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
         nx += st.vx * remaining;
@@ -309,23 +329,23 @@ export function hittableIdx(traj, i, team) {
   const y = traj.P[i * 3 + 1], z = traj.P[i * 3 + 2];
   if (sideOf(z) !== team) return false;
   const b = traj.B[i];
-  if (b > 1) return false;
+  if (b > 1 && (b > 2 || traj.shot.rules?.mod !== 'double')) return false;
   if (traj.shot.sv && b < 1) return false;
   // below ~20 cm a ball cannot be played (a slice or a bandeja that dies off the glass wins the point)
   return y >= 0.2 && y <= 2.95 && Math.abs(z) < C.L;
 }
 
 // Free flight until the ball comes down to the floor: landing point, time, height over the net.
-function fly(p, v, top, side) {
+function fly(p, v, top, side, court) {
   const w = launchSpin(v, top, side);
   const st = { vx: v[0], vy: v[1], vz: v[2], wx: w[0], wy: w[1], wz: w[2] };
   let x = p[0], y = p[1], z = p[2], t = 0, netY = null, fenceY = null, fenceZ = 0;
   const startOut = Math.abs(p[0]) > C.W;
   for (let k = 0; k < 1500; k++) {
-    aero(st, C.DT);
+    aero(st, C.DT, court.windX);
     if (startOut && fenceY === null && Math.abs(x + st.vx * C.DT) <= C.W) { fenceY = y; fenceZ = z; }
     const nz = z + st.vz * C.DT;
-    if ((z > 0) !== (nz > 0) && netY === null) netY = y - (netH(x) - C.NET_H);   // clearance relative to the local net height
+    if ((z > 0) !== (nz > 0) && netY === null) netY = y - (netAt(x,court) - C.NET_H);   // clearance relative to the local net height
     x += st.vx * C.DT; y += st.vy * C.DT; z = nz; t += C.DT;
     if (y <= C.R && st.vy < 0) break;
   }
@@ -342,11 +362,11 @@ export function serviceTarget(wide,depth,team,serverX){
 // Solve against the same 240 Hz aerodynamic integrator as computeTraj.
 // For a short serve, spend more time in flight rather than skimming the
 // tape. Shooting to a fixed arrival time also avoids frame-rounded bounces.
-function placedArc(p,tx,tz,T,side,top,paceOffset,clear=.235,maxTime=Infinity){
+function placedArc(p,tx,tz,T,side,top,paceOffset,court,clear=.235,maxTime=Infinity){
   // A low pickup can be physically impossible. Budget the airtime, so
   // a ball against the net can still hit it instead of launching skyward.
   const fraction=Math.abs(p[2]/(tz-p[2]));
-  const margin=Math.max(0,C.NET_H+.095+clear-(p[1]*(1-fraction)+C.R*fraction));
+  const margin=Math.max(0,C.NET_H*court.netScale+.095+clear-(p[1]*(1-fraction)+C.R*fraction));
   T=Math.max(T,Math.sqrt(2*margin/(C.G*Math.max(.0001,fraction*(1-fraction)))));
   const v=[0,0,0];
   // Find the fastest safe arc first. Applying power before the clearance
@@ -362,9 +382,9 @@ function placedArc(p,tx,tz,T,side,top,paceOffset,clear=.235,maxTime=Infinity){
       let x=p[0],y=p[1],z=p[2];
       clearance=-1;
       for(let k=0;k<n;k++){
-        aero(state,C.DT);
+        aero(state,C.DT,court.windX);
         const dz=state.vz*C.DT;
-        if(z*(z+dz)<=0 && dz!==0)clearance=y-state.vy*z/state.vz-netH(x+state.vx*C.DT);
+        if(z*(z+dz)<=0 && dz!==0)clearance=y-state.vy*z/state.vz-netAt(x+state.vx*C.DT,court);
         x+=state.vx*C.DT;y+=state.vy*C.DT;z+=dz;
       }
       const dx=tx-x,dy=C.R-y,dz=tz-z;
@@ -387,18 +407,19 @@ function placedArc(p,tx,tz,T,side,top,paceOffset,clear=.235,maxTime=Infinity){
 // Aim a shot at (tx, tz) with flight time ≈ T, honouring drag, the full Magnus force and net clearance.
 // Two unknowns are solved together: the launch elevation (for the flight time) and the horizontal
 // speed/heading (for the landing spot); the net clearance is a hard floor on the elevation.
-export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
+export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0, rules) {
+  const court = courtSettings(rules);
   const v = [(tx - p[0]) / T, (C.R - p[1]) / T + 0.5 * C.G * T, (tz - p[2]) / T];
   const crosses = (p[2] > 0) !== (tz > 0);
   // Don't iteratively add elevation to a full-speed punch from under
   // the tape. Resolve speed and elevation together at a fixed landing.
   if(crosses && Math.abs(p[2])<3.25 && (p[1]<1.32 || minClear>1)){
-    return placedArc(p,tx,tz,T,sp,top,0,Math.min(.2,minClear),minClear>1?2.45:1.55);
+    return placedArc(p,tx,tz,T,sp,top,0,court,Math.min(.2,minClear),minClear>1?2.45:1.55);
   }
   let vyMin = -1e9;
   for (let it = 0; it < 22; it++) {
     if(v[1]>14)break;
-    const r = fly(p, v, top, sp);
+    const r = fly(p, v, top, sp, court);
     if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) {
       v[1] += 0.2 + (C.NET_H + minClear - r.netY) * 1.4; vyMin = v[1]; continue;
     }
@@ -422,8 +443,8 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
   // final pass: whatever happened, keep the landing spot (the flight time is the soft goal)
   for (let it = 0; it < 6; it++) {
     // A blocked outside recovery must be allowed to miss the opening.
-    if(v[1]>14 || (tz-p[2])*v[2]<0) return placedArc(p,tx,tz,T,sp,top,0,.2,2.45);
-    const r = fly(p, v, top, sp);
+    if(v[1]>14 || (tz-p[2])*v[2]<0) return placedArc(p,tx,tz,T,sp,top,0,court,.2,2.45);
+    const r = fly(p, v, top, sp, court);
     if (crosses && r.netY !== null && r.netY < C.NET_H + minClear) { v[1] += 0.2 + (C.NET_H + minClear - r.netY) * 1.4; continue; }
     const d0 = Math.max(0.3, Math.hypot(r.x - p[0], r.z - p[2])), d1 = Math.hypot(tx - p[0], tz - p[2]);
     if (Math.abs(d1 - d0) < 0.03) break;
@@ -433,7 +454,7 @@ export function solve(p, tx, tz, T, sp = 0, minClear = 0.2, top = 0) {
     const a = Math.atan2(v[0], v[2]) + da;
     v[0] = Math.sin(a) * hs; v[2] = Math.cos(a) * hs;
   }
-  if(v[1]>14 || (tz-p[2])*v[2]<0) return placedArc(p,tx,tz,T,sp,top,0,.2,2.45);
+  if(v[1]>14 || (tz-p[2])*v[2]<0) return placedArc(p,tx,tz,T,sp,top,0,court,.2,2.45);
   return v;
 }
 
@@ -470,7 +491,8 @@ export function incomingTop(traj, t) {
  * degrees of launch angle (net / long), of direction (wide) and a few percent of pace. How large those errors are
  * comes from the timing, the contact height, the incoming pace and spin, the footwork and the racket.
  */
-export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', wide, depth:requestedDepth, inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0, impact = null, readSpin = 0 }) {
+export function makeShot({ rules, kind, p, team, aim = 0, power = 0.5, q = 'good', fx = '', spin = 0, rnd = Math.random, serverX = 0, stype = 'flat', wide, depth:requestedDepth, inSpd = 0, inTop = 0, run = 0, rk = null, dry = false, skill = 1, feet = 0, impact = null, readSpin = 0 }) {
+  const court = courtSettings(rules);
   const placed=kind==='serve' && Number.isFinite(wide) && Number.isFinite(requestedDepth);
   const rp = rk ? rk.pow || 0 : 0, rc = rk ? rk.ctl || 0 : 0, rsn = rk ? rk.spn || 0 : 0;   // racket: power, control, spin (-2..2)
   const ts = teamSign(team), rs = rightSign(team);
@@ -647,18 +669,25 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     T*=1+readSpin*clamp((1.12-by)*.32,0,.15);
   }
   const distance=Math.abs(p[2]);
+  // Turbo is a faster release on attacking strokes. Preserve the serve
+  // target and the airtime of a defensive lob or a soft drop.
+  if (!sv && !touch) T/=court.pace;
   const pickup=kind!=='serve' && distance<3.25 && by<1.32;
   if(pickup){
     // Give up depth and width as the available launch angle closes.
     // Use this same budget when comparing candidates before the hit.
-    const steep=clamp((1.15-by)/Math.max(.1,distance),0,1);
-    const depthLimit=(kind==='lob'?21:8)*distance/Math.max(.12,1.15-by);
+    const lift=1.15-C.NET_H*(1-court.netScale);
+    const steep=clamp((lift-by)/Math.max(.1,distance),0,1);
+    const depthLimit=(kind==='lob'?21:8)*distance/Math.max(.12,lift-by);
     tz=opp*Math.min(Math.abs(tz),Math.max(.85,depthLimit-distance),9.2-4*steep);
     tx=clamp(tx,-4.45+steep,4.45-steep);
     T=Math.max(T,Math.hypot(tx-p[0],tz-p[2])/(16-8*steep));
     T=Math.min(T,kind==='lob'?2.45:1.55);
     ctl=Math.min(ctl,.033);
   }
+  // The aim aid compensates most of a crosswind. Leave up to 65 cm
+  // drift on long balls; a placed serve stays exactly on the marker.
+  if (!sv && court.windX) tx+=clamp(.10*court.windX*T*T,-.65,.65);
   if (dry) return { kind, tx, tz, T, clear, pw, pressure, by };   // the plan only (tactics): where and how fast, no flight solved
   if(impact && !exact){
     const bite=impact.impulse*impact.oblique;
@@ -677,8 +706,8 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
     sp=clamp(sp,-.55,.55);
     tp=clamp(tp,-.7,.7);
   }
-  const v = placed ? placedArc(p,tx,tz,T,Math.round(sp*100)/100,Math.round(tp*100)/100,paceOffset)
-    : solve(p, tx, tz, T, sp, clear, tp);
+  const v = placed ? placedArc(p,tx,tz,T,Math.round(sp*100)/100,Math.round(tp*100)/100,paceOffset,court)
+    : solve(p, tx, tz, T, sp, clear, tp, rules);
   if(impact && !exact){
     // Retain assist for trajectory and clearance. Transfer the measured
     // normal impulse and a bounded tangential impulse into the launch.
@@ -713,7 +742,7 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
   const contact=impact?{centre:impact.centre,velocity:impact.velocity,side:impact.side,yaw:impact.yaw,
     tilt:impact.tilt,pitch:impact.pitch,x:impact.x,y:impact.y,
     impulse:impact.impulse,effort:impact.effort,timeBack:impact.timeBack}:undefined;
-  return { ...(contact?{contact}:{}), p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(rnd() * 99998) };
+  return { ...(rules?{rules:normalizeRules(rules)}:{}), ...(contact?{contact}:{}), p: p.map((a) => Math.round(a * 1000) / 1000), v: v.map((a) => Math.round(a * 1000) / 1000), sp: Math.round(sp * 100) / 100, tp: Math.round(tp * 100) / 100, team, kind, st: sv ? stype : '', fx, sv, bx, sd: 1 + Math.floor(rnd() * 99998) };
 }
 
 /**
@@ -723,6 +752,10 @@ export function makeShot({ kind, p, team, aim = 0, power = 0.5, q = 'good', fx =
 export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3, proRead = false) {
   if (!traj) return null;
   const rs = rightSign(team), ts = teamSign(team);
+  // The missing distance while accelerating from rest is approximately
+  // v²/(2a). Account only for the difference from the standard surface.
+  const grip=courtSettings(traj.shot.rules).grip;
+  const tractionDelay=Math.min(speed,6.25)/60*(1/grip-1);
   const i0 = idxAt(traj, now + reaction);
   let best = null, bestScore = -1e9;
   for (let i = i0; i <= traj.n; i += step) {
@@ -748,12 +781,14 @@ export function intercept(traj, team, from, speed, now, reaction = 0.1, step = 3
     const fromIn = Math.abs(from[0]) < C.W + 0.05, toIn = Math.abs(sx) < C.W + 0.05;
     let dist = Math.hypot(sx - from[0], sz - from[1]);
     if (fromIn !== toIn) { const dx = Math.sign(toIn ? from[0] : sx) * C.W, dz = ts * 0.66; dist = Math.hypot(dx - from[0], dz - from[1]) + Math.hypot(sx - dx, sz - dz); }
-    const spare=avail-dist/speed;
+    const spare=avail-dist/speed-tractionDelay*Math.min(1,dist);
     if (spare < (proRead?-.095:-.05)) continue;
     let score;
     if (by > 1.85) score = 0.75 - Math.abs(by - 2.3) * 0.5;            // overhead
     else score = 1 - Math.abs(by - 1.0) / 1.1;                          // groundstroke
     if (b === 1) score += 0.25;
+    // Take the second hop if the first was awkward or out of reach.
+    if (b === 2) score -= .13;
     if (b === 0 && Math.abs(bz) > 5) score -= 0.5;                      // deep volleys are awkward
     if (b === 0 && Math.abs(bz) < 4.6 && by > 0.6 && by < 1.85 && Math.abs(from[1]) < 5.5) score += 0.4;   // at the net: volley it, keep the net
     if(proRead){

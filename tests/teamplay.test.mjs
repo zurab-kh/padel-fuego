@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {cleanBuild,playerBuild,energyStep,moveScale,shoeGrip,shotQuality,formationPositions,
+  applyCall,pairShape,Chemistry,arcadeSkill} from '../public/js/engine/teamplay.js';
+import {voteResult} from '../public/js/engine/vote.js';
+import {settlePairs,pairStandings} from '../lib/pairs.mjs';
+import {Match} from '../lib/match.mjs';
+
+test('Equipment is validated per choice and cannot inject a numerical bonus',()=>{
+  const build=cleanBuild({role:'defense',shape:'diamond',foam:'soft',pow:200,shoes:'toString'});
+  assert.equal(build.shoes,'all');
+  assert.equal(build.pow,undefined);
+  assert.deepEqual(playerBuild({pow:1},build),{pow:1,swt:0,ctl:0,spn:0});
+  assert.equal(playerBuild({},cleanBuild({shape:'round',foam:'soft'})).swt,1.5);
+  assert.equal(playerBuild({},cleanBuild({shape:'diamond',foam:'hard'})).pow,1.5);
+  assert.equal(playerBuild({},cleanBuild({role:'spin'})).spn,.5);
+});
+test('Stamina tracks equivalent time at 30 and 120 fps, and recovers at rest',()=>{
+  const run=hz=>{let e=1;for(let i=0;i<hz*9;i++)e=energyStep(e,0,5.6,1/hz);return e};
+  assert.ok(Math.abs(run(30)-run(120))<1e-10);
+  assert.ok(energyStep(run(60),0,0,.1)>run(60));
+  assert.equal(energyStep(0,8,1,1),0);assert.equal(energyStep(1,0,0,.1),1);
+  assert.equal(moveScale(1),1);assert.equal(moveScale(0),.92);
+  for(const shoes of ['light','grip'])assert.ok((shoeGrip({shoes})-1)*(moveScale(1,{shoes})-1)<0);
+});
+test('Sweet spot, planted feet and a late, tired running hit have distinct quality',()=>{
+  assert.equal(shotQuality('perfect',{x:0,y:0},{energy:1},0),'perfect');
+  assert.equal(shotQuality('perfect',{x:0,y:0},{energy:1},.2),'good');
+  assert.equal(shotQuality('perfect',{x:.08,y:0},{energy:0,vz:6},.22),'stretch');
+  assert.equal(shotQuality('stretch',{x:0,y:0},{energy:1},0),'stretch');
+});
+test('Classic covers the other service lane, Australian keeps the partner on one side',()=>{
+  for (const i of [0,1,2,3]){
+    const get=(form,point)=>formationPositions(4,i,[point,0],Array.from({length:4},()=>({build:{form}})));
+    const a=get('australian',0),b=get('australian',1);
+    assert.ok(a.positions[i^1][0]*b.positions[i^1][0]>0);
+    for(const n of [0,1]){
+      const {positions,receiver}=get('classic',n);
+      assert.ok(positions[i][0]*positions[i^1][0]<0);
+      assert.equal(receiver,get('australian',n).receiver);
+    }
+  }
+});
+test('Votes resolve each column separately, skip empty seats, use seat order for ties',()=>{
+  assert.deepEqual(voteResult([null,null],3),{city:3,mod:'normal',surface:'club',count:0});
+  const a={city:1,mod:'low',surface:'neon'},b={city:2,mod:'wind',surface:'roof'};
+  assert.deepEqual(voteResult([b,null,a],0),{...b,count:2});
+  assert.deepEqual(voteResult([a,b,{...b,mod:'low'}],2),{...b,mod:'low',count:3});
+  assert.deepEqual(voteResult([{surface:'!bad',mod:0,city:-1}],2),{surface:'club',mod:'normal',city:0,count:1});
+});
+test('Only a mixed pair can hand off. Never intercept a designated service return',()=>{
+  const g={phase:'rally',traj:{},shot:{sv:1,team:1},slots:[{k:'human'},{k:'bot'},0,0]};
+  assert.equal(applyCall(g,0,'mine',0),false);
+  g.shot.sv=0;assert.equal(applyCall(g,0,'mine',1),true);
+  assert.deepEqual(g.traj.call,{code:'mine',slot:1});
+  g.slots[1]=[1,'friend'];assert.equal(applyCall(g,0,'yours',2),false);
+  g.slots[1]=[0];g.shot.team=0;assert.equal(applyCall(g,0,'mine',2),false);
+});
+test('Chemistry counts a shared exchange once, never across rallies or during warmup',()=>{
+  const g={mode:'2v2',rid:1,phase:'rally',shot:{s:1,by:0,p:[-1,1,2]}};
+  const players=[{x:-2,z:5,vz:2},{x:2,z:5,vz:3}];
+  const c=new Chemistry();c.tick(g,players,0,.1);
+  g.shot={...g.shot,s:3,by:1};for(let i=0;i<5;i++)c.tick(g,players,0,.1);
+  assert.equal(c.shared,1);assert.equal(c.result(),100);
+  g.rid++;g.shot={...g.shot,s:4,by:0};c.tick(g,players,0,.1);assert.equal(c.shared,1);
+  const old=c.meter;g.warmup=true;c.tick(g,players,0,.1);assert.equal(old,c.meter);
+  assert.equal(pairShape(players[0],{x:-2,z:9,vz:-4}).quality,0);
+});
+test('Arcade spin requires fire and does not change a serve',()=>{
+  const build={role:'spin'};
+  assert.deepEqual(arcadeSkill(build,'fire',-.4,'drive'),{fx:'',spin:-5});
+  assert.equal(arcadeSkill(build,'',1,'drive').spin,1);
+  assert.equal(arcadeSkill(build,'fire',1,'serve').spin,1);
+});
+test('Defensive burst costs a full charge and expires, competitive matches reject it',()=>{
+  for(const ranked of [true,false]){
+    const g=new Match({id:'m',ranked,slots:['a','b','c','d'].map(x=>[1,x,x,0,0,0,false,{role:'defense'}]),now:10});
+    g.phase='rally';g.shot={team:1};g.seq=4;g.charge[0]=1;
+    const run=(s,t)=>g.input(0,{rid:g.rid,ts:t,dive:s},t);
+    run(3,10);assert.equal(g.charge[0],1);
+    run(4,10.05);assert.equal(g.charge[0],Number(ranked));
+    run(4,10.14);
+    if(!ranked)assert.ok(Math.abs(g.players[0].diveUntil-10.35)<1e-8);
+    else assert.equal(g.players[0].diveUntil,undefined);
+  }
+});
+test('Duo rating follows both identities across seat changes and ignores repeat settlement',()=>{
+  const m=new Map(),store={get:(k,id)=>k==='user'?{name:id}:m.get(id),put:(k,id,data)=>m.set(id,data),all:()=>[...m.values()]};
+  const g={id:'f',ranked:true,size:2,entries:['A','B','C','D'].map(uid=>({uid})),winner:0};
+  settlePairs(store,g);settlePairs(store,g);
+  const read=id=>pairStandings(store,{id})[0];
+  assert.deepEqual(read('B'),{partner:'A',rating:1012,played:1,wins:1});
+  assert.equal(read('C').rating,988);
+  g.entries.reverse();g.id='g';settlePairs(store,g);assert.equal(m.size,2);assert.equal(read('B').played,2);
+  assert.equal(read('C').rating+read('B').rating,2000);
+  g.ranked=false;g.id='h';settlePairs(store,g);assert.equal(read('B').played,2);
+});

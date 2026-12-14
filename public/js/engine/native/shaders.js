@@ -34,6 +34,9 @@ const lighting = `
   vec3 n = normalize(norm);
   if (dot(n,eye)<0.0) { n = -n; }
   float mode = obj.flags.y;
+  float matchLight=4.0*fract(cam.arena.z);
+  float shortNet=step(7.5,cam.arena.w);
+  float courtType=cam.arena.w-shortNet*8.0;
   // Build a tangent frame from the actual deformed surface, including UV seams.
   if((mode==7.0 || (mode==14.0 && obj.flags.w>0.0) || (mode==12.0 && obj.flags.w>=0.0 && cam.arena.z>.5)) && cam.right.w>0.0){
     vec3 dp1=dFdx(world);
@@ -187,7 +190,22 @@ const lighting = `
   float q = cam.right.w;
   vec3 emission = obj.glow.rgb;
   if (obj.flags.w>0.5) { emission = emission * pixel.rgb; }
-  if(mode==13.0){
+  if(mode==3.0 && q<.5){
+    // Mobile low: a single Fresnel term and luminous edge preserve
+    // depth cues without the full light, reflection and haze passes.
+    float rim=smoothstep(.454,.499,abs(uv.x-.5));
+    float angle=1.0-abs(dot(eye,n));
+    float grazing=angle*angle*angle;
+    vec3 pane=mix(vec3(.026,.11,.21),vec3(.39,.61,.77),rim+grazing*.39);
+    return vec4(pane,.062+.19*grazing+.12*rim);
+  }
+  if(mode==15.0){
+    // A dark silhouette survives a bright sky; the luminous felt remains
+    // clear against the stands. The ball uses no full-screen outline pass.
+    float edge=smoothstep(.22,.54,abs(dot(eye,n)));
+    lit=mix(vec3(.006,.019,.042),base*(.74+.34*max(0.0,n.y)),edge);
+    emission=emission*edge;
+  } else if(mode==13.0){
     float gold=smoothstep(.42,.84,base.r);
     float evening=1.0-step(.5,abs(cam.arena.x-1.0));
     vec3 daylight=mix(vec3(.85,.74,.72),vec3(1.12,1.05,.94),step(1.5,cam.arena.x));
@@ -201,8 +219,13 @@ const lighting = `
     float dusk=smoothstep(15.0,23.0,world.y);
     vec3 zenith=mix(vec3(0.009,0.014,0.048),vec3(0.17,0.34,0.6),step(1.5,cam.arena.x));
     lit=mix(base,zenith,dusk);
+    vec3 lastLight=mix(vec3(.58,.65,.88),vec3(1.09,1.08,1.03),step(1.5,cam.arena.x));
+    lit=lit*mix(vec3(1.0),lastLight,matchLight);
   } else if (mode==5.0) {
-    float flash=pow(max(0.0,sin(cam.eye.w*3.1+floor(world.x*3.0)+floor(world.z*2.7))),48.0);
+    float flash=0.0;
+    if(q>0.0 && cam.arena.y>.01){
+      flash=pow(max(0.0,sin(cam.eye.w*3.1+floor(world.x*3.0)+floor(world.z*2.7))),48.0);
+    }
     lit=base*(1.08+cam.arena.y*0.64)+base*flash*cam.arena.y*4.8;
   } else if (mode == 4.0) {
     float edge = abs(dot(n,eye));
@@ -241,6 +264,10 @@ const lighting = `
       vec3 dye=mix(vec3(1.05,.85,.82),vec3(.98,.65,1.02),step(.5,cam.arena.x));
       if(cam.arena.x==2.0){dye=vec3(.92,.89,.49);}
       if(cam.arena.x<2.5){base=base*mix(dye,vec3(1.0),paint);}
+      if(courtType==1.0){base=mix(base,vec3(.039,.075,.32)*(.64+base.b),1.0-paint);}
+      if(courtType==2.0){base=mix(base,vec3(.036,.31,.32)*(.58+base.g),1.0-paint);}
+      if(courtType==3.0){base=mix(base,vec3(.068,.135,.21)*(.68+base.b),1.0-paint);}
+      if(courtType==4.0){base=mix(base,vec3(.038,.19,.092)*(.67+base.g),1.0-paint);}
       float line = smoothstep(0.13,0.75,base.r);
       emission = emission + vec3(0.57,0.81,0.92)*line;
       if (q>0.0) {
@@ -372,6 +399,14 @@ const lighting = `
         gloss = gloss+lamp*flux*pow(max(dot(refl,l),0.0),mix(125.0,8.0,rough))*(1.0-rough);
       }
     } else if(cam.arena.x==1.0) { radiance = radiance + vec3(.12,.15,.22); }
+    // Ease from low sun towards the court lamps in Miami, warm the
+    // pavilion and morning court, and raise the Dubai floodlight flux.
+    vec3 lateTint=mix(vec3(.71,.81,1.03),vec3(1.10,1.045,.95),step(1.5,cam.arena.x));
+    if(cam.arena.x==1.0){lateTint=vec3(1.08,1.11,1.16);}
+    radiance=radiance*mix(vec3(1.0),lateTint,matchLight);
+    if(cam.arena.x==0.0){
+      radiance=radiance+vec3(.09,.13,.22)*matchLight*max(0.0,n.y);
+    }
     if(q>0.0 && world.y<9.0){
       // Three layers at 0.65/3.65/6.65 m. Half-texel inset prevents
       // bilinear samples from leaking into adjacent layers.
@@ -389,6 +424,31 @@ const lighting = `
         }
       }
       radiance=(radiance+bounce*(1.26-0.66*n.y))*max(0.38,shade);
+    }
+    if(courtType>0.0){
+      // Coloured fill belongs to the architecture. Avoid tinting faces,
+      // kit and the service lines with the same saturation as the apron.
+      vec3 fill=vec3(1.0);
+      if(courtType==1.0){
+        fill=mix(vec3(1.2,.56,1.52),vec3(.41,1.11,1.39),smoothstep(-5.0,5.0,world.x));
+        if(mode==11.0 || mode==2.0){
+          float border=abs(abs(world.x)-5.0)+max(0.0,abs(world.z)-10.0);
+          emission=emission+fill*(1.0-smoothstep(0.0,.62,border))*.26;
+        }
+      }else if(courtType==2.0){
+        fill=vec3(1.23,1.08,.88);
+        if(mode==11.0){base=mix(base,vec3(.65,.44,.23),.74);rough=.96;}
+      }else if(courtType==3.0){
+        fill=vec3(.74,.87,1.21);
+      }else{
+        fill=vec3(.79,1.07,.88);
+        if(q>0.0 && (mode==2.0 || mode==11.0)){
+          vec2 sunPatch=world.xz*.84;
+          float leaves=sin(sunPatch.x+sin(sunPatch.y*2.15))+cos(sunPatch.y-sunPatch.x*1.25);
+          fill=fill*(.86+.21*smoothstep(-1.0,1.4,leaves));
+        }
+      }
+      radiance=radiance*mix(fill,vec3(1.0),obj.flags.x*.82);
     }
     vec3 env = mix(vec3(0.015,0.09,0.13),vec3(0.30,0.42,0.6),smoothstep(-0.15,0.38,refl.y));
     float band = abs(refl.y-0.13);
@@ -541,16 +601,24 @@ const lighting = `
       if(q>1.0 && world.z*refl.z< -0.01){
         float netRun=-world.z/refl.z;
         float netX=abs(world.x+refl.x*netRun);
-        float rail=abs(world.y+refl.y*netRun-0.88-0.008*netX);
+        float rail=abs(world.y+refl.y*netRun-(.88+.0016*netX*netX)*(1.0-.2*shortNet));
         env=env+led*(1.0-smoothstep(0.01,0.052,rail))*0.26*step(netX,5.0);
       }
       lit = env*(0.76+fres*0.46) + gloss + vec3(0.05,0.22,0.30)*rim;
       opacity = 0.058+0.30*fres+0.06*rim+0.11*min(1.0,length(gloss));
+      if(obj.cloth.w>0.0 && q>0.0){
+        float age=.36-obj.cloth.w;
+        float distWave=length(world-obj.cloth.xyz);
+        float waveFront=1.0-smoothstep(.04,.44,abs(distWave-age*5.8));
+        float amp=waveFront*obj.cloth.w*2.6;
+        lit=lit+vec3(.27,.78,1.0)*amp*(.67+.33*cos(distWave*39.0-age*137.0));
+        opacity=opacity+.21*amp;
+      }
     }
     if(obj.flags.x>0.5){lit=lit+vec3(.028,.030,.037)*fres+base*.08;}
     ${athleteLight}
   }
-  if(obj.surface.z==0.0 && abs(obj.surface.w)>4.0) {
+  if(obj.surface.z<=0.0 && abs(obj.surface.w)>4.0) {
     float plane=obj.surface.w;
     vec3 ray=world-cam.eye.xyz;
     float t=0.0;
@@ -690,7 +758,7 @@ const vertex = `
       wp=wp+vec4(axisN/max(0.0001,length(axisN))*(-color.y*compression*0.015),0.0);
     }
   }
-  if (obj.surface.z==0.0 && abs(obj.surface.w)>4.0) {
+  if (obj.surface.z<=0.0 && abs(obj.surface.w)>4.0) {
     if (abs(obj.surface.w)>8.0) {wp.z=2.0*obj.surface.w-wp.z;}
     else {wp.x=2.0*obj.surface.w-wp.x;}
   }
@@ -705,9 +773,9 @@ const vertex = `
     float wave = sin(wp.x*3.1+wp.z*1.7+cam.eye.w*5.2);
     float cheer = cam.arena.y*(0.6+0.4*wave);
     float sway=sin(wp.x+wp.z*1.4+cam.eye.w*2.5);
-    wp.z=wp.z+color.x*sway*(0.032+cheer*0.11);
-    wp.y=wp.y+color.x*(wave*0.024+cheer*0.34);
-    wp.x=wp.x+color.x*sin(cam.eye.w*3.0+wp.z)*0.043;
+    wp.z=wp.z+tex.y*sway*(0.032+cheer*0.11);
+    wp.y=wp.y+tex.y*(wave*0.024+cheer*0.34);
+    wp.x=wp.x+tex.y*sin(cam.eye.w*3.0+wp.z)*0.043;
   }
   if (obj.surface.z>0.0) {
     wp = wp + vec4(cam.right.xyz*(tex.x-0.5)*obj.surface.z + cam.up.xyz*(tex.y-0.5)*obj.surface.w,0.0);
@@ -722,6 +790,10 @@ const vertex = `
     if(color.z==0.0 && obj.flags.w>=0.0){paint.z=color.y;}
   }
   vec2 coords = tex*obj.uv.xy+obj.uv.zw;
+  if(obj.flags.y==5.0){
+    coords=instanceColor.xy+tex*vec2(.125,.25);
+    paint=vec4(vec3(instanceColor.z),1.0);
+  }
   if(obj.flags.y==14.0){coords=tex;}
   if(obj.flags.y==12.0){
     coords=tex;

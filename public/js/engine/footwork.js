@@ -117,6 +117,19 @@ export function plantLegs(pm,st,dt,yaw,jump){
   s.x=st.x;s.z=st.z;
   const air=smooth(jump/.13);
   const control=(1-(pm.celeW||0))*(1-smooth(Math.abs(st.mood||0)*2));
+  // Store the actual jump apex. A full overhead needs a soft catch on
+  // landing, a small split step already has its own recovery curve.
+  if(reset || preview){
+    s.apex=0;s.touch=0;s.catch=0;
+  }else if(jump>.006){
+    s.apex=Math.max(s.apex,jump);
+    s.touch=0;s.catch=0;
+  }else if(s.apex>0){
+    s.touch=smooth((s.apex-.045)/.16);
+    s.catch=0;s.apex=0;
+  }
+  s.catch=clamp(s.catch+dt/.22);
+  const settle=s.touch*smooth(s.catch/.30)*(1-smooth((s.catch-.30)/.70));
   const moving=preview?0:smooth((sp-.12)/1.2);
   s.run=reset?moving:s.run+(moving-s.run)*(1-Math.exp(-dt*20));
   const run=s.run*(1-air),stand=(1-run)*control;
@@ -137,6 +150,10 @@ export function plantLegs(pm,st,dt,yaw,jump){
   const impulse=preview?0:((pm.ax||0)*side-(pm.az||0)*forward);
   const load=Math.max(-1,Math.min(1,-impulse/14))*(1-smooth(jump/.025));
   s.load=(s.load||0)+(load-(s.load||0))*(1-Math.exp(-dt*15));
+  // Open the free hip toward the glass while the other shoe is taking
+  // weight. Rotate the knee with its toe, never twist a pinned shin.
+  const opening=preview?0:Math.min(1,Math.max(-1,st.prep?.glassTurn||0));
+  s.open=reset?0:(s.open||0)+(opening-(s.open||0))*(1-Math.exp(-dt*15));
   const pressure=pm.swingRig?.pressure||0;
   // A right-handed server stands side-on with the left foot ahead.
   // Ease back into the split step as the racket recovers.
@@ -243,7 +260,10 @@ export function plantLegs(pm,st,dt,yaw,jump){
       pivotLift=.043*Math.sin(Math.PI*l.progress);
       if(l.progress===1)s.pivot=null;
     }
-    l.yaw=l.heading+l.sign*(.145-.091*stride*(1-shuffle));
+    const outside=clamp(l.sign*s.open);
+    const turnToe=outside*(1-air)*(.21+.11*recovery);
+    l.toeTurn=(l.toeTurn||0)+(turnToe-(l.toeTurn||0))*(reset?1:1-Math.exp(-dt*19));
+    l.yaw=l.heading+l.sign*(.145-.091*stride*(1-shuffle)+l.toeTurn);
     footFrame.setFromAxisAngle(up,l.heading);
     goal.set(l.sign*width,l.height+.003,l.sign*(.044+.104*s.stagger)*(1-stride)-.024).applyQuaternion(footFrame);
     if(l.sign>0 && s.cutStep>.001){
@@ -275,7 +295,7 @@ export function plantLegs(pm,st,dt,yaw,jump){
   // Preserve the shallow load used to match the service/strike contact.
   // Past 73 mm deepen the squat one-for-one, then respect both knees.
   const loadBend=(pm.crouch+Math.abs(s.load)*.028)*(1-smooth(jump/.245))*(1-.82*extend);
-  const crouch=1.83*Math.min(.073,loadBend)+Math.max(0,loadBend-.073);
+  const crouch=1.83*Math.min(.073,loadBend)+Math.max(0,loadBend-.073)+.029*settle;
   let desired=Infinity,ceiling=Infinity,floor=-Infinity;
   for(const l of s.legs){
     l.upper.getWorldPosition(goal);
@@ -296,7 +316,7 @@ export function plantLegs(pm,st,dt,yaw,jump){
   hips.position.copy(hips.parent.worldToLocal(hip));hips.updateMatrixWorld(true);
   for(const l of s.legs){
     // Follow the toe line and bias the loaded knee toward the lead shoe.
-    const turn=l.sign*(.18+.32*smooth(distance/.45)*(l.sign===s.lead?1:0)*Math.abs(localX)/Math.max(.001,distance));
+    const turn=l.sign*(.18+l.toeTurn+.32*smooth(distance/.45)*(l.sign===s.lead?1:0)*Math.abs(localX)/Math.max(.001,distance));
     footFrame.setFromAxisAngle(up,l.heading);
     pole.set(turn+s.load*.082-pressure*.06,0,1).applyQuaternion(footFrame);
     solveLimb(l.upper,l.lower,l.foot,l.goal,pole,control);
@@ -307,9 +327,9 @@ export function plantLegs(pm,st,dt,yaw,jump){
     l.toe.quaternion.slerp(l.toeQ,control);
     l.foot.updateMatrixWorld(true);
     if(l.patch){
-      l.patch.position.set(0,0,0.058).applyQuaternion(heading).add(l.goal).sub(pm.g.position);
+      l.patch.position.set(0,0,0.058).applyQuaternion(footFrame).add(l.goal).sub(pm.g.position);
       l.patch.position.y=0.006;
-      l.patch.rotation.set(-Math.PI/2,yaw+l.sign*0.145,0,'YXZ');
+      l.patch.rotation.set(-Math.PI/2,l.yaw,0,'YXZ');
     }
   }
 }

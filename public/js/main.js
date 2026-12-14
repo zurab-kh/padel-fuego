@@ -1,3 +1,9 @@
+import {dive,canDive,cleanBuild,playerBuild,formationPositions,shotQuality,energyStep,moveScale,shoeGrip,arcadeSkill,applyCall,Chemistry} from './engine/teamplay.js';
+import {clubhouse,voteResult,describe} from './engine/club-ui.js';
+import {courtSettings,normalizeRules} from './engine/conditions.js';
+import {MovementSync} from './engine/reconcile.js';
+const movementSync=new MovementSync(),chemistry=new Chemistry();
+let club;
 import { beginService, steerService, servicePower } from './engine/service.js';
 import {readDefense,supportPosition} from './engine/defense.js';
 import {partnerLane,partnerShouldChase,yieldAtContact} from './engine/doubles.js';
@@ -5,8 +11,8 @@ import {clampHalf,isInside,DOOR_Z,routeTo,courtReach} from './engine/bounds.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
-import {startingPositions,point,division,shotRandom} from './engine/competition.js';
-import { mountTour,stops,validCity,tourOpponent } from './engine/tour.js';
+import {point,division,shotRandom} from './engine/competition.js';
+import { mountTour,stops,cities,validCity,tourOpponent } from './engine/tour.js';
 import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
 import { insertSnapshot, sampleRemote, ballCorrection, advanceBallDelay } from './engine/snapshots.js';
@@ -107,7 +113,7 @@ function shotKindFor(cls, over, nearNet, noBounce) {
   return cls === 'uphold' ? 'lob' : cls === 'down' ? 'slice' : cls === 'short' ? 'drop' : 'drive';
 }
 const REASONS = {
-  doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через выход!',
+  triple:'третий отскок', doble: 'двойной отскок', por3: 'POR 3 — мяч вылетел!', por4: 'мяч вылетел за корт', puerta: 'POR 4 — через выход!',
   propia: 'мяч в свою сетку', enganchada: 'мяч застрял в сетке', fuera: 'аут', net: 'не перелетел сетку', pared: 'в стекло соперника без отскока',
   vuelve: 'мяч вернулся через сетку', tiempo: 'розыгрыш', saque: 'подача мимо квадрата', malla: 'подача в сетку-рабицу',
 };
@@ -139,7 +145,7 @@ const myLevel = () => levelOf(prog.xp).level;
 const rkOpen = (r) => account.owner || r.lvl <= myLevel();
 if (!rkOpen(racketById(prog.racket))) prog.racket = 'start';
 const myRacket = () => racketById(prog.racket);
-const myRk = () => myRacket().st;
+const myRk=()=>G?.competitive?{}:playerBuild(myRacket().st,G?.slots?.[mySlot]?.build);
 function addXP(n) {
   const before = myLevel();
   prog.xp += Math.max(0, Math.round(n)); store.set('xp', prog.xp);
@@ -225,8 +231,8 @@ function newRally() {
   pendingLocal = null;
 }
 
-function servePositions(){return startingPositions(nSlots(),G.srv,G.score.p).positions;}
-function serveReceiver(){return startingPositions(nSlots(),G.srv,G.score.p).receiver;}
+function servePositions(){return formationPositions(nSlots(),G.srv,G.score.p,G.slots).positions;}
+function serveReceiver(){return formationPositions(nSlots(),G.srv,G.score.p,G.slots).receiver;}
 function serveHandPos(s) {
   const p = players[s], t = slotTeam(s);
   return [p.x + rightSign(t) * C.SERVE_X, 0.85, p.z - teamSign(t) * 0.35];
@@ -471,6 +477,7 @@ function processEvents(now) {
 }
 
 // ---------------------------------------------------------------- players runtime
+function safeWrap(i){return G.slots[i]?.build?.wrap || (i===mySlot?club.build.wrap:'stock')}
 function buildPlayers() {
   players.forEach((p) => scene.removePlayer(p.mesh));
   players = [];
@@ -509,7 +516,8 @@ function playersAway() {
 }
 
 function onNewRally() {
-  clearInput();
+  clearInput();movementSync.reset();club.close();
+  for(const p of players){p.energy=1;p.dive=null;}
   undoHit=null;
   ballDebt=0;ballCorr=null;partnerCall=null;defense=null;
   cmin.s=-1;
@@ -582,14 +590,14 @@ function defendPro(s,dt,now,mem){
   const [x,z]=mine?[ic.x,ic.z]:supportPosition(s,t,players,isBotSlot,ic,
     traj.shot.kind==='lob',p.mesh?.style||variantStyle(s));
   if(now-traj.t0<pro.react)driveVelocity(p,0,0,dt);
-  else moveToward(p,x,z,speedOf(s),dt,pro.response);
+  else moveToward(p,x,!mine&&traj.call?.slot===s&&traj.call.code==='glass'?teamSign(t)*8:z,speedOf(s),dt,pro.response);
   if(!mine)return;
   botPlanAhead(s,now);
   // Sample the planned instant even when a frame straddles the floor
   // or glass bounce. Never swing just because the ball came close.
   if(now<ic.t)return;
   const ci=contactInfo(s,ic.t);
-  if(ci && G.mode==='2v2' && !traj.shot.sv && !isBotSlot(s^1) &&
+  if(ci && traj.call?.code!=='yours' && G.mode==='2v2' && !traj.shot.sv && !isBotSlot(s^1) &&
      yieldAtContact(players[s^1],p,ci.ball)){
     read.ic=null;mem.plan=null;return;
   }
@@ -625,6 +633,7 @@ function designated(t, now) {
   if(G.diff===PRO && ballComing(t,now) && ss.some(isBotSlot)){
     return defenseFor(now).ic?.slot ?? ss.find(s=>!isBotSlot(s)) ?? -1;
   }
+  if(traj?.call && (traj.call.code==='mine'||traj.call.code==='yours') && ballComing(t,now))return traj.call.slot^(traj.call.code==='mine'?1:0);
   if(traj && G.phase==='rally' && traj.shot.team!==t && G.slots[ss[0]].k!==G.slots[ss[1]].k){
     const bot=ss.find(s=>G.slots[s].k==='bot');
     if(bot!=null){
@@ -731,7 +740,7 @@ function lastFenceT(now) {
 function botServe(s, now) {
   const team=slotTeam(s),serverX=players[s].x;
   const pick=chooseServe(team,serverX,G.diff,G.faults>0);
-  const sh=makeShot({...pick,p:serveHandPos(s),team,serverX,stype:pick.st});
+  const sh=makeShot({rules:G.rules,...pick,p:serveHandPos(s),team,serverX,stype:pick.st});
   sh.t0 = r3(now-(sh.contact?.timeBack||0)); sh.s = G.seq + 1; sh.by = s;
   acceptHit(sh);
 }
@@ -741,6 +750,7 @@ function botThink(s, dt, now) {
   const mem = botMem[s] || (botMem[s] = { prevD: 1e9, aimJit: Math.random() - 0.5 });
   if(G.diff===PRO && ballComing(t,now))return defendPro(s,dt,now,mem);
   let target = basePos(s);
+  if(traj?.call?.slot===s && traj.call.code==='net' && traj.shot.team===t)target[1]=teamSign(t)*3.25;
   if (G.phase === 'serve') target = [p.x, p.z];
   else if (ballComing(t, now) && now - traj.t0 <= d.react) target = [p.x, p.z];   // split-step: read the ball before the first step
   else if (ballComing(t, now)) {
@@ -767,7 +777,7 @@ function botThink(s, dt, now) {
     botPlanAhead(s, now);
     const ci = contactInfo(s, now);
     if (ci && ci.d < 1.15 && (mem.whiff!==traj.shot.s || ci.bounces>mem.missedBounce)) {
-      if(G.mode==='2v2' && !traj.shot.sv && G.slots[s^1].k==='human' &&
+      if(traj.call?.code!=='yours' && G.mode==='2v2' && !traj.shot.sv && G.slots[s^1].k==='human' &&
           yieldAtContact(players[s^1],p,ci.ball)){
         mem.prevD=1e9;return;
       }
@@ -796,7 +806,7 @@ function botThink(s, dt, now) {
 function botChoice(s, ball, bounces, overhead, glass) {
   const t = slotTeam(s), d = DIFF[G.diff];
   const opps = teamSlots(1 - t).map((o) => players[o]);
-  return chooseShot({ ball, team: t, vz:players[s].vz, rally:G.rally, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+  return chooseShot({rules:G.rules, ball, team: t, vz:players[s].vz, rally:G.rally, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
 }
 // a bot decides its shot as it sets up (~0.6 s before contact), like a player does: the take-back then already
 // belongs to that stroke (a cortado high, a lob low and open, a bandeja side-on) instead of changing at contact
@@ -819,6 +829,7 @@ function botHit(s, ci, now) {
   const c = pl && pl.s === traj.shot.s && pl.overhead === ci.overhead && pl.bounces === ci.bounces &&
     !(Math.abs(ci.ball[2])<1.65 && ci.ball[1]<1.1) ? pl.c : botChoice(s, ci.ball, ci.bounces, ci.overhead, ci.glass);
   const expert=G.diff===PRO,form=proForm(G.rally);
+  if(traj.call?.slot===s && traj.call.code==='lob' && !ci.overhead && Math.abs(ci.ball[2])>1.65)Object.assign(c,{kind:'lob',power:.6,aim:c.aim*.48,feet:0,fx:''});
   if(expert)attackPlan(c,ci.ball,G.rally,false,Math.random);
   let aim = clamp(c.aim + (Math.random() - 0.5) * d.err * 0.6, -1, 1);
   // a quick ball leaves no time to set up: the shorter the time since the opponent's hit, the likelier a stretch
@@ -837,7 +848,7 @@ function botHit(s, ci, now) {
     }
     return false;
   }
-  const sh = makeShot({impact,kind,p:ci.ball,team:t,aim,power,q,
+  const sh = makeShot({rules:G.rules,impact,kind,p:ci.ball,team:t,aim,power,q,
     fx:kind===c.kind?c.fx||'':'',feet:kind===c.kind?c.feet||0:0,
     spin:kind==='vibora'?0:(Math.random()-.5)*(expert ? .65 : 3),inSpd:ci.inSpd,inTop:ci.inTop,
     run:ci.run,skill:expert?form.skill:BOT_SKILL[G.diff],readSpin:expert&&q!=='stretch'?form.spinRead:0});
@@ -848,6 +859,16 @@ function botHit(s, ci, now) {
 // ---------------------------------------------------------------- local player
 const joy = { id: null, ox: 0, oy: 0, vx: 0, vy: 0, active: false };
 const keys = {};
+
+function launchDive(){
+  const p=players[mySlot],now=hostNow();
+  if(!p||!inGame||paused||replay.playing||!G || !canDive(G,mySlot,myTeam(),fuego)||!ballComing(myTeam(),now))return;
+  const ic=getIC(mySlot,now,dive.speed,.015);
+  if(!ic || ic.t-now>1.3){showChip('Жди мяч на своей половине');return}
+  if(Net.arena&&!Net.room.arena('input',{id:Net.arena,rid:G.rid,ts:r3(now),dive:G.seq}))return;
+  p.dive={until:now+dive.seconds,x:ic.x,z:ic.z,seq:G.seq};
+  fuego=0;showChip('РЫВОК');buzz(20);
+}
 
 function updateMe(dt, now) {
   if (mySlot < 0 || !players[mySlot]) return;
@@ -868,8 +889,12 @@ function updateMe(dt, now) {
   const mag = Math.hypot(jx, jy);
   const serving = G.phase === 'serve' && G.srv === mySlot;
   if (serving) driveVelocity(p,0,0,dt,22);
-  else if (mag > 0) {
-    const m = Math.min(1, mag);
+  else if(p.dive && p.dive.seq===G.seq && p.dive.until>now && G.phase==='rally'){
+    const [x,z]=routeTo(p,p.dive.x,p.dive.z),dx=x-p.x,dz=z-p.z;
+    const gain=Math.min(18,dive.speed/Math.max(.001,Math.hypot(dx,dz)));
+    driveManual(p,dx*gain,dz*gain,dt);
+  } else if (mag > 0) {
+    const m = Math.min(1, mag)*moveScale(p.energy,G.slots[mySlot].build);
     const wx = (jx / mag) * m * rs * movement.speed, wz = (jy / mag) * m * ts * movement.speed;
     const plant = swipe && G.phase==='rally' && traj && p.plant?.shot===traj.shot
       ? plantScale(p, wx, wz, p.plant, now) : 1;
@@ -886,6 +911,8 @@ function updateMe(dt, now) {
   const ox = p.x, oz = p.z;
   p.x += p.stepX; p.z += p.stepZ; clampHalf(p, t, ox, oz);
 
+  if(Net.arena && G.phase==='rally')movementSync.step(p,t,dt);
+  if(G.phase==='rally')p.energy=energyStep(p.energy,p.vx,p.vz,dt);
   // closest pass of the incoming ball (for early / late timing)
   if (G.phase === 'rally' && traj) {
     if (cmin.s !== traj.shot.s) { cmin.s = traj.shot.s; cmin.d = 1e9; cmin.t = 0; }
@@ -907,7 +934,7 @@ function updateMe(dt, now) {
       if (ci && ci.d < reach) {
         if (ci.d < 0.33 || ci.d > lastD + 0.004) {
           const swt = myRk().swt || 0;   // racket sweet spot widens the PERFECT and good windows
-          const q = ci.d < 0.42 + 0.035 * swt && age < 0.38 ? 'perfect' : ci.d < 0.85 + 0.04 * swt ? 'good' : 'stretch';
+          let q = ci.d < 0.42 + 0.035 * swt && age < 0.38 ? 'perfect' : ci.d < 0.85 + 0.04 * swt ? 'good' : 'stretch';
           const g = gesture(swipe);
           const sel = selectShot(g, ci);
           if (swipeClass(g) !== 'tap') sel.aim = assistAim(sel.aim,sel.power);
@@ -931,8 +958,13 @@ function updateMe(dt, now) {
             }else lastD=ci.d;
             return;
           }
-          const sh = makeShot({ impact,rnd:Net.arena?shotRandom(G.seed+G.seq):Math.random,kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: sel.fx || '', spin: sel.spin || 0, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, feet: sel.feet || 0, rk: myRk() });
-          if(Net.arena)sh.intent={kind:sel.kind,aim:sel.aim,power:sel.power,spin:sel.spin,fx:sel.fx,feet:sel.feet};
+          const timing=Math.min(1,Math.max(0,age-.32,now-cmin.t));
+          q=shotQuality(q,impact,p,timing);
+          const spin=Net.arena?clamp(sel.spin||0,-1,1):sel.spin||0;
+          const skill=arcadeSkill(G.slots[mySlot].build,sel.fx||'',spin,sel.kind);
+          sound.sweetSpot(impact,q);
+          const sh = makeShot({ rules:G.rules,impact,rnd:Net.arena?shotRandom(G.seed+G.seq):Math.random,kind: sel.kind, p: ci.ball, team: t, aim: sel.aim, power: sel.power, q, fx: skill.fx, spin: skill.spin, inSpd: ci.inSpd, inTop: ci.inTop, run: ci.run, feet: sel.feet || 0, rk: myRk() });
+          if(Net.arena)sh.intent={timing,kind:sel.kind,aim:sel.aim,power:sel.power,spin:sel.spin,fx:sel.fx,feet:sel.feet};
           if (sel.fx) fuego = 0;
           if (q === 'perfect') {
             // a run of PERFECT hits heats up: each one in a row fills FUEGO a quarter more (up to ×2)
@@ -947,6 +979,7 @@ function updateMe(dt, now) {
             feedback(early ? (bends ? 'РАНО · В КРОСС' : 'РАНО') : late ? (bends ? 'ПОЗДНО · ПО ЛИНИИ' : 'ПОЗДНО') : q === 'stretch' ? 'ДАЛЕКО' : onRun ? 'НА БЕГУ' : lowBall ? 'НИЗКИЙ МЯЧ' : attackBall ? 'АТАКА' : ci.run < 0.6 ? 'В СТОЙКЕ' : 'ХОРОШО', q === 'good' && !early && !late && !lowBall && !onRun ? 'ok' : 'bad');
           }
           if (sel.fx === 'por3') stats.por3try++;
+          if(G.competitive)fuego=0;
           fireShot(sh, now); swipe = null; lastD = 1e9;
         } else lastD = ci.d;
       } else if (age > (ballComing(t, now) ? 1.25 : 0.5) && !(ballComing(t, now) && lastTiming && lastTiming.dt > -0.05 && age < 2.2)) {
@@ -1007,13 +1040,13 @@ function autoAim(t) {
 function selectShot(g, ci) {
   const t = myTeam();
   const spin = clamp((g.curve || 0) * 6, -7, 7);
-  const full = fuego >= 1;
+  const full = !G.competitive && fuego >= 1;
   const nearNet = Math.abs(ci.ball[2]) < 5, noBounce = ci.bounces === 0;
   const cls = swipeClass(g);
   if (cls === 'tap') {
     // automatic: the safest smart shot for this ball and these opponents (no flat-out power)
     const opps = teamSlots(1 - t).map((o) => players[o]);
-    const c = chooseShot({ ball: ci.ball, team: t, bounces: ci.bounces, overhead: ci.overhead, glass: ci.glass, opps, skill: 2, fuego: false, maxPower: 0.6 });
+    const c = chooseShot({rules:G.rules, ball: ci.ball, team: t, bounces: ci.bounces, overhead: ci.overhead, glass: ci.glass, opps, skill: 2, fuego: false, maxPower: 0.6 });
     return { kind: c.kind, aim: c.aim, power: c.power, feet: c.feet || 0 };
   }
   if (ci.overhead) {
@@ -1054,6 +1087,8 @@ function timingInfo(now) {
 
 // ---------------------------------------------------------------- per-frame
 function updatePlayers(dt, now, poseDt) {
+  const grip=courtSettings(G.rules).grip;
+  for(let i=0;i<players.length;i++)players[i].grip=grip*shoeGrip(G.slots[i].build);
   // interpolation delay follows the measured network jitter: tight on good links, more cushion on bad ones
   if (online) Net.delay += (clamp(0.07 + Net.jit * 2.5 + (Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.08, 0.3) - Net.delay) * damp(0.8, dt);
   updateMe(dt, now);
@@ -1106,7 +1141,12 @@ function updatePlayers(dt, now, poseDt) {
     let mood = 0;
     if (G.phase === 'point' && moodTeam >= 0 && now < moodUntil) mood = (t === moodTeam ? 0.8 : -0.65) * clamp((moodUntil - now) / 0.4, 0, 1) * clamp((now + 1.2 - moodUntil) / 0.18, 0, 1);
     const rk = racketOfSlot(i); if (p.mesh && p.mesh.rkId !== rk.id) scene.setRacket(p.mesh, rk);
+    const uniform=G.slots[i]?.build?.uniform || (i===mySlot?club.build.uniform:'stock');
+    if(p.uniform!==uniform){scene.setUniform(p.mesh,uniform);p.uniform=uniform;}
+    const wrap=safeWrap(i);
+    if(p.wrap!==wrap||p.wrapRk!==rk.id){scene.setWrap(p.mesh,wrap);p.wrap=wrap;p.wrapRk=rk.id;}
     const st = { x: p.x, z: p.z, yaw: p.yaw, speed: p.speed, vx:p.vx, vz:p.vz, mvx: -p.vx * rs, mvz: -p.vz * ts, swing: sw, prep: sw ? null : prepFor(i, now), split, mood, ball: [ball[0], ball[1], ball[2]] };
+    if(p.dive && p.dive.until>now)st.dive=Math.sin(Math.PI*clamp((p.dive.until-now)/dive.seconds,0,1));
     const prep=st.prep;
     if(i===mySlot && !prep?.cp)p.plant=null;
     if(prep?.cp && prep.dt<.29){
@@ -1130,6 +1170,12 @@ function updatePlayers(dt, now, poseDt) {
       const side=Math.sign((p.x-mate.x)*ts);
       st.yaw=side*(mood>0?1.18:0.46)*Math.abs(mood);
       st.salute=Math.max(0,mood)*(i%2?0.83:1);
+      if(mood>0 && p.celebrating>now){
+        const beat=Math.abs(Math.sin((p.celebrating-now)*8));
+        if(p.cheer==='clap')st.salute*=.35+.65*beat;
+        if(p.cheer==='fire')st.yaw+=side*.35*beat;
+        if(p.cheer==='vamos')st.salute=Math.sqrt(st.salute);
+      }
     }
     if (poseDt) scene.posePlayer(p.mesh, st, poseDt);   // posed once per frame, not once per sub-step
   }
@@ -1324,7 +1370,7 @@ function serviceGesture(sw){
 }
 
 function playerServe(g,rnd){
-  return makeShot({kind:'serve',p:serveHandPos(mySlot),team:myTeam(),aim:g.aim,power:g.power,
+  return makeShot({rules:G.rules,kind:'serve',p:serveHandPos(mySlot),team:myTeam(),aim:g.aim,power:g.power,
     wide:g.wide,depth:g.depth,serverX:players[mySlot].x,stype:serveType(swipeClass(g)),rk:myRk(),rnd});
 }
 
@@ -1496,7 +1542,7 @@ async function createRoomNow() {
     gr.leave().catch(() => {}); gr = null;
   }
   if (!gr) { setStatus('online', 'Не удалось создать комнату — попробуй ещё раз', true); return; }
-  Net.game = gr; Net.code = code; isHost = true; online = true; Net.peerC = {}; Net.peerU = {}; Net.seenHit = {};
+  club.clearVote();Net.game = gr; Net.code = code; isHost = true; online = true; Net.peerC = {}; Net.peerU = {}; Net.seenHit = {};
   G = newMatchState(S.mode, S.len, PRO);
   G.slots[0] = { k: 'human', peer: Net.myPeer || 'host', n: myName() };
   mySlot = 0;
@@ -1517,7 +1563,7 @@ async function joinRoomNow(code) {
   setStatus('online', 'Подключаюсь к ' + code + '…');
   let gr;
   try { gr = await Net.room.join('pf-' + code.toLowerCase()); } catch (e) { setStatus('online', 'Не удалось подключиться — попробуй ещё раз', true); return; }
-  Net.game = gr; Net.code = code; isHost = false; online = true; Net.hostPeer = null; G = null; mySlot = -1;
+  club.clearVote();Net.game = gr; Net.code = code; isHost = false; online = true; Net.hostPeer = null; G = null; mySlot = -1;
   fuego = 0; stats = null; lastRid = -1; lastMsgId = -1; Net.peerC = {}; Net.peerU = {}; Net.seenHit = {};   // nothing carries over from the last match
   clock.samples = []; Net.wantSeat = -1; Net.myHit = null;
   Net.unsub = gr.onPeers(onGamePeers, () => leaveOnline('Связь с комнатой потеряна'));
@@ -1728,19 +1774,23 @@ function processClientHits() {
 
 // the line-up (names, rackets, heroes) rarely changes: it rides along only when it does, and once a second for
 // anyone who just (re)joined; the 20 Hz frames carry just the live state
+function voteStatus(){
+  if(!isHost)return G.vote||{...normalizeRules(),city:G.city,count:0};
+  return voteResult(G.slots.map((s,i)=>i===mySlot?club.vote:s.k==='human'?Net.peerC[s.peer]?.vote:null),G.city);
+}
 let serial = 0;
 function packHost(now) {
   const b = players.map((p, i) => (G.slots[i].k === 'human' && G.slots[i].peer !== Net.myPeer ? 0 : [r2(p.x), r2(p.z)]));
   const sh = G.shot;
   const st = {
     tr: G.tour ? [G.tour.id, G.tour.r, G.tour.m] : 0,
-    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '', s.tu || '', i === mySlot ? prog.hero : heroOk(s.h) ? s.h : -1,i===mySlot?prog.cap:!!s.cap]),
+    sl: G.slots.map((s, i) => [s.k === 'human' ? 1 : 0, s.peer, s.n, i === mySlot ? prog.racket : s.r || '', s.tu || '', i === mySlot ? prog.hero : heroOk(s.h) ? s.h : -1,i===mySlot?prog.cap:!!s.cap,s.k==='human'?(i===mySlot?club.build:cleanBuild(Net.peerC[s.peer]?.build)):null]),
   };
   // Each presence can replace a pending frame or be the first after reconnect.
   const h = {
-    ...st, frame: ++serial, v: 1, city:G.city, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff, pts: G.pts || 0,
+    ...st, vote: G.phase==='lobby'?voteStatus():undefined,frame: ++serial, v: 1, city:G.city, code: Net.code, now: r3(now), mode: G.mode, len: G.len, diff: G.diff, pts: G.pts || 0,
     ph: G.phase, sc: [G.score.p[0], G.score.p[1], G.score.g[0], G.score.g[1], G.score.tb ? 1 : 0], srv: G.srv, f: G.faults, seq: G.seq, rid: G.rid, pa: r3(G.phaseAt),
-    shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, st: sh.st, sd: sh.sd, by: sh.by, kind: sh.kind, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
+    shot: sh ? { s: sh.s, t0: sh.t0, p: sh.p, v: sh.v, sp: sh.sp, tp: sh.tp, st: sh.st, sd: sh.sd, by: sh.by, kind: sh.kind, rules:sh.rules, fx: sh.fx, sv: sh.sv, bx: sh.bx } : null,
     m: G.msg, w: G.winner, b,
   };
   return h;
@@ -1764,12 +1814,15 @@ function serverFrame(m,peer){
   if(Number.isSafeInteger(h.frame) && h.frame<=Net.lastFrame)return;
   Net.viewers=m.viewers||0;
   Net.tour=m.tour||null;
-  Net.captain=!m.spectator && !m.tour && !m.ranked && h.sl.find(s=>s[0])?.[1]===peer;
+  Net.captain=!m.spectator && !m.tour && !m.ranked && (h.captain ?? h.sl.find(s=>s[0])?.[1])===peer;
   Net.delta=m.changes?.[h.sl.findIndex(s=>s[1]===peer)];
   applyHost(h);
+  G.rev=h.rev||0;
   if(G && mySlot>=0){
+    if(h.ph==='rally')movementSync.receive(h.ack?.[mySlot],players[mySlot],myTeam());
+    if(fin(h.energy?.[mySlot]) && players[mySlot])players[mySlot].energy=h.energy[mySlot];
     G.seed=h.seed;
-    if(!pendingLocal && fin(h.charge?.[mySlot]))fuego=clamp(h.charge[mySlot],0,1);
+    if(!pendingLocal && !(players[mySlot]?.dive?.until>hostNow()) && fin(h.charge?.[mySlot]))fuego=clamp(h.charge[mySlot],0,1);
     if(G.phase==='over')$('rematchBtn').classList.toggle('hidden',!Net.captain);
   }
 }
@@ -1789,9 +1842,12 @@ function applyHost(h) {
   const mode = h.mode === '2v2' ? '2v2' : '1v1';
   if (!G || G.mode !== mode) G = newMatchState(mode, 4, 1);
   G.city=validCity(h.city);
+  G.warmup=!!h.warmup;G.competitive=!!h.competitive;
+  G.rules=G.competitive?null:normalizeRules(h.rules);
+  G.vote=h.vote?{...normalizeRules(h.vote),city:validCity(h.vote.city),count:clamp(h.vote.count|0,0,4)}:null;
   G.len = clamp(h.len | 0, 1, 9); G.diff = clamp(h.diff | 0, 0, 2); G.pts = clamp(h.pts | 0, 0, 64);
   if(Net.arena)G.tour=Net.tour;
-  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '', tu: typeof s[4] === 'string' ? s[4] : '', cap:s[6]===true, h: heroOk(s[5]) ? s[5] : -1 }));
+  if (Array.isArray(h.sl) && h.sl.length === nSlots()) G.slots = h.sl.map((s) => ({ k: s[0] ? 'human' : 'bot', peer: String(s[1] || ''), n: cleanName(s[2], 'Бот'), r: typeof s[3] === 'string' ? racketById(s[3]).id : '', tu: typeof s[4] === 'string' ? s[4] : '', cap:s[6]===true,build:!G.competitive&&s[7]?cleanBuild(s[7]):null, h: heroOk(s[5]) ? s[5] : -1 }));
   if(Net.arena && pendingLocal && localNow()-pendingLocal.at>0.48 && h.seq<pendingLocal.s){
     pendingLocal=null;Net.myHit=null;G.shot=null;traj=null;feedback('НЕ ЗАСЧИТАН','bad');
   }
@@ -1843,7 +1899,8 @@ function applyHost(h) {
         const mine = pendingLocal && sh.s === pendingLocal.s && sh.by === pendingLocal.by;
         const shot = { ...sh, team: slotTeam(sh.by) };
         G.shot = shot;
-        if (!mine) setTraj(shot, true); else if (!traj || traj.t0 !== shot.t0) setTraj(shot, false);
+        const replaced=Net.arena && cur && cur.s===sh.s && cur.by!==sh.by && h.rev>G.rev;
+        if (!mine) setTraj(shot, !replaced); else if (!traj || traj.t0 !== shot.t0) setTraj(shot, false);
         pendingLocal = null;
       }
     }
@@ -1876,9 +1933,14 @@ function sendClient(force) {
   const c = { cap:prog.cap, n: myName(), w: Net.wantSeat ?? -1, ts: r3(hostNow()), r: prog.racket, h: prog.hero };
   if (p) { c.x = r2(p.x); c.z = r2(p.z); }
   if(Net.arena){
-    if(p)Net.room.arena('input',{id:Net.arena,rid:G.rid,ts:c.ts,x:c.x,z:c.z,hit:force?Net.myHit?.intent:undefined});
+    if(p){
+      const hit=force?Net.myHit?.intent:undefined;
+      const sent=Net.room.arena('input',{id:Net.arena,rid:G.rid,ts:c.ts,x:c.x,z:c.z,hit:hit?{...hit,prevRev:G.rev||0}:undefined});
+      if(sent)movementSync.sent(c.ts,p);
+    }
     return;
   }
+  if(G?.phase==='lobby'){c.build=club.build;c.vote=club.vote;}
   if (Net.myHit && G && Net.myHit.s > G.seq - 1) {
     const h = Net.myHit;
     c.hit = { s: h.s, t0: h.t0, p: h.p, v: h.v, sp: h.sp, tp: h.tp, st: h.st, sd: h.sd, kind: h.kind, fx: h.fx, sv: h.sv, bx: h.bx };
@@ -1901,6 +1963,8 @@ function show(id) {
   if(Net.starting && !Net.arena && !Net.tour && id!=='online'){
     Net.starting=false;Net.room?.arena('leave');
   }
+  if(id!=='lobby' && id!=='setup')club?.close();
+  if(id==='menu')scene?.setConditions(null);
   if(id!=='preview' && studio?.active)studio.close();
   if(id==='profile'){
     const record=store.get('history',{});
@@ -1918,7 +1982,7 @@ function show(id) {
   const game = id === null || id === 'pause' || (id === 'settings' && inGame);
   $('hud').classList.toggle('hidden', !inGame);
   $('touch').classList.toggle('hidden', !inGame || id !== null || Net.spectator);
-  $('meter').classList.toggle('hidden',!!Net.spectator);
+  $('meter').classList.toggle('hidden',!!Net.spectator || !!G?.competitive);
   setPlaying(inGame && (id === null || id === 'pause'));
   sound.setMode(inGame && (id === null || id === 'pause' || id === 'settings') ? 'game' : 'menu');
   if (id === 'settings') $('adminLink').classList.toggle('hidden', !account.owner || !account.hasServer);   // the owner's back office
@@ -1979,10 +2043,19 @@ function onMsg(m) {
   if (m.k === 'practice') { toast(m.a, m.b, m.w === myTeam() ? 'fuego' : 'cyan'); return; }
   if (m.w >= 0 && stats && G.shot && G.shot.by === mySlot) { if (m.w === myTeam()) stats.winners++; else stats.errors++; }
   if (m.w >= 0) {
+    if(mine && G.mode==='2v2' && !G.warmup && chemistry.meter>=.99){
+      club.celebrate('Кураж · '+({clap:'Браво!',fire:'Огонь!',vamos:'Vamos!'})[club.build.cheer]);
+      for(const i of [mySlot,mySlot^1]){
+        const p=players[i];if(!p)continue;
+        p.celebrating=hostNow()+1.2;p.cheer=club.build.cheer;
+        scene.sparks([p.x,1.8,p.z],{fire:0xff6935,clap:0x50e7fc,vamos:0xffad39}[p.cheer],12,3,.8,false);
+      }
+      chemistry.meter=0;
+    }
     if (m.w === myTeam()) buzz([20, 40, 20]);
     moodTeam = m.w; moodUntil = hostNow() + 1.2;
     if (stats) { if (mine) stats.won++; }
-    if (mine) fuego = Math.min(1, fuego + 0.12 * (1 + 0.12 * (myRk().fue || 0)));
+    if (mine && !G.competitive) fuego = Math.min(1, fuego + 0.12 * (1 + 0.12 * (myRk().fue || 0)));
     const style = mySlot < 0 ? (m.w === 0 ? 'fuego' : 'cyan') : mine ? 'fuego' : 'cyan';
     let big = m.a;
     if (m.k === 'point' && mySlot >= 0) big = mine ? 'ОЧКО!' : 'МИНУС';
@@ -1998,20 +2071,41 @@ function onMsg(m) {
 const txtCache = new Map();
 let lastFz = '';
 function setText(id, v) { v = String(v); if (txtCache.get(id) === v) return; txtCache.set(id, v); $(id).textContent = v; }
+// Preserve both partners on narrow scoreboards. Rebuild the text only
+// when a seat changes, even when the network replaces the slot array.
+function scoreNames(t,first,second=''){
+  const id='tn'+t,node=$(id);
+  if(!second){
+    if(node.classList.contains('partners')){node.classList.remove('partners','long');node.removeAttribute('title')}
+    setText(id,first||TEAM_NAMES[t]);return;
+  }
+  if(node.classList.contains('partners') && node.dataset.a===first && node.dataset.b===second)return;
+  node.dataset.a=first;node.dataset.b=second;
+  node.classList.add('partners');node.classList.toggle('long',first.length+second.length>14);
+  node.title=first+' / '+second;
+  const name=v=>{
+    const span=document.createElement('span'),chars=Array.from(v);
+    span.textContent=chars.length>11?chars.slice(0,7).join('')+'…'+chars.slice(-2).join(''):v;
+    return span;
+  };
+  node.replaceChildren(name(first),' / ',name(second));
+  txtCache.delete(id);
+}
 function hud(now) {
   const sc = G.score;
+  club.tick(G,mySlot,mySlot>=0&&G.slots[mySlot^1]?.k==='bot',S.lefty,chemistry,Net.captain);
   if (G.practice) {
-    setText('tn0', 'Отбито'); setText('g0', ''); setText('p0', stats ? stats.hits : 0);
-    setText('tn1', 'PERFECT'); setText('g1', ''); setText('p1', stats ? stats.perfect : 0);
+    scoreNames(0, 'Отбито'); setText('g0', ''); setText('p0', stats ? stats.hits : 0);
+    scoreNames(1, 'PERFECT'); setText('g1', ''); setText('p1', stats ? stats.perfect : 0);
     $('oro').classList.add('hidden');
   } else for (const t of [0, 1]) {
-    const names = teamSlots(t).map((s) => G.slots[s].n).join(' / ');
-    setText('tn' + t, names || TEAM_NAMES[t]);
+    if(G.mode==='2v2')scoreNames(t,G.slots[t*2].n||TEAM_NAMES[t],G.slots[t*2+1].n);
+    else scoreNames(t,G.slots[t].n);
     setText('g' + t, G.pts ? '' : sc.g[t]);
     setText('p' + t, G.pts || sc.tb ? sc.p[t] : PTS[sc.p[t]] || '0');
     $('sv' + t).classList.toggle('on', slotTeam(G.srv) === t);
   }
-  const badge = G.pts ? (G.practice ? '' : 'ДО ' + G.pts + ' · ОСТАЛОСЬ ' + Math.max(0, G.pts - sc.p[0] - sc.p[1])) : sc.tb ? 'ТАЙ-БРЕЙК' : sc.p[0] === 3 && sc.p[1] === 3 ? 'PUNTO DE ORO' : '';
+  const badge = G.warmup?'РАЗМИНКА':G.pts ? (G.practice ? '' : 'ДО ' + G.pts + ' · ОСТАЛОСЬ ' + Math.max(0, G.pts - sc.p[0] - sc.p[1])) : sc.tb ? 'ТАЙ-БРЕЙК' : sc.p[0] === 3 && sc.p[1] === 3 ? 'PUNTO DE ORO' : '';
   if (badge) setText('oro', badge);
   $('oro').classList.toggle('hidden', !badge);
   const fz = fuego.toFixed(2);
@@ -2021,7 +2115,9 @@ function hud(now) {
     $('meter').style.setProperty('--fz', fz);
   }
   $('meter').classList.toggle('full', fuego >= 1);
-  setText('meterLb', fuego >= 1 ? 'FUEGO ГОТОВ' : 'FUEGO');
+  const ready=mySlot>=0 && !!canDive(G,mySlot,myTeam(),fuego);
+  $('meter').classList.toggle('dive',ready);
+  setText('meterLb',ready?'РЫВОК':fuego>=1?'FUEGO ГОТОВ':'FUEGO');
   setText('netstat', online ? (Net.arena && localNow()-Net.hostSeenAt>1.5?'Восстанавливаем связь':(Net.spectator?'Зритель · ':'')+Net.code+(Net.viewers?' · Зрителей '+Net.viewers:'')) + (Net.room && Net.room.rtt && Net.room.rtt() ? ' · ' + Math.round(Net.room.rtt()) + ' мс' : '') : '');
   // hint
   if(Net.spectator)setHint('',false);
@@ -2042,12 +2138,34 @@ function hud(now) {
 }
 
 let lastLobbyRender = '';
+let warmTimer;
+function scheduleWarmup(ballot,humans){
+  clearInterval(warmTimer);
+  if(!online || G.phase!=='lobby' || G.mode!=='2v2' || G.tour || ballot.count!==4 || humans!==4)return;
+  const room=G,deadline=performance.now()+6000;
+  const countdown=()=>{
+    if(!online || G!==room || G.phase!=='lobby' || Net.hostStale || voteStatus().count!==4){
+      clearInterval(warmTimer);return;
+    }
+    const seconds=Math.ceil((deadline-performance.now())/1000);
+    if(seconds>0){
+      setStatus('lobby',describe(ballot)+' · Разминка через '+seconds+' с');
+    }else{
+      clearInterval(warmTimer);
+      if(isHost){G.len=S.len;hostStart(true)}
+      else setStatus('lobby','Выходим на разминку…');
+    }
+  };
+  warmTimer=setInterval(countdown,240);countdown();
+}
 function renderLobby() {
   if (!G) return;
-  const key = JSON.stringify([G.slots, mySlot, isHost, G.len, Net.code, G.mode, !!G.tour, !!Net.hostStale]);
+  const ballot=voteStatus();
+  const key = JSON.stringify([ballot,G.slots, mySlot, isHost, G.len, Net.code, G.mode, !!G.tour, !!Net.hostStale]);
   if (key === lastLobbyRender) return;
   lastLobbyRender = key;
   const T = G.tour;
+  club.lobby(isHost,!!T);
   $('lobbyCode').textContent = T ? 'ТУРНИР' : Net.code || '----';
   // the court: team 1 on the far half, team 2 on the near half, the same in portrait and landscape
   const court = $('teams'); court.textContent = '';
@@ -2095,9 +2213,11 @@ function renderLobby() {
   $('startBtn').classList.toggle('hidden', !isHost);
   $('shareBtn').classList.toggle('hidden', !Net.code);
   $('lobbyLen').classList.toggle('hidden', !isHost);
-  if (!isHost && Net.hostStale) setStatus('lobby', HOST_AWAY, true);
+  if(ballot.count && !Net.hostStale)setStatus('lobby',cities[ballot.city].name+' · '+describe(ballot)+' · '+ballot.count+'/'+humans);
+  else if (!isHost && Net.hostStale) setStatus('lobby', HOST_AWAY, true);
   else if(isHost)setStatus('lobby',humans<nSlots()?'Свободные места займут боты «Про»':'Все игроки на месте');
   else setStatus('lobby',mySlot>=0?'Ты в составе. До '+G.len+' геймов':'Выбери место');
+  scheduleWarmup(ballot,humans);
 }
 
 // The host's phone runs the room: while its game is in the background (a phone puts the page to sleep) nothing in
@@ -2161,7 +2281,8 @@ let swipeHelpT = 0;
 function enterGame() {
   if(studio?.active)studio.close();
   scene.setVenue(G.city);
-  replay.reset();
+  scene.setConditions(G.rules||null);
+  replay.reset();chemistry.reset();
   inGame = true; paused = false; frameClock.resetSimulation(performance.now());
   if (!stats) stats = newStats(); perfStreak = 0;
   buildPlayers();
@@ -2211,24 +2332,27 @@ function startOffline(stage) {
   online = false; isHost = true; Net.code = '';
   const fixture=stops[stage];
   G = fixture?newMatchState(fixture.mode,2,fixture.diff):newMatchState(S.mode, S.len, S.diff);
+  G.rules=fixture?null:club.rules;
   if(fixture){G.stage=stage;G.pts=fixture.pts;G.city=fixture.city;
     const opponent=G.slots[teamSlots(1)[0]];
     opponent.h=tourOpponent(stage,prog.hero);
     opponent.n=HEROES[opponent.h].n;
   }
-  G.slots[0] = { k: 'human', peer: 'me', n: myName() };
+  G.slots[0] = { k: 'human', peer: 'me', n: myName(),build:fixture?null:club.build };
   mySlot = 0; fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
   startMatch();
   enterGame();
   matchIntro(); coachStart();
 }
 
-function hostStart() {
+function hostStart(warmup=false) {
   if (!isHost || !G) return;
   if(online)G.diff=PRO;
   if(online && !G.tour){
-    const {sl,len,city,diff}=packHost(hostNow());
-    if(!Net.room.arena('start',{room:Net.game.name,sl,len,city,diff}))setStatus('lobby','Нет связи с сервером',true);
+    clearInterval(warmTimer);
+    if(G.phase!=='lobby')return;
+    const {sl,len,diff,vote}=packHost(hostNow());
+    if(!Net.room.arena('start',{room:Net.game.name,sl,len,city:vote.city,diff,vote:club.vote,rules:normalizeRules(vote),warmup:warmup===true}))setStatus('lobby','Нет связи с сервером',true);
     return;
   }
   fuego = 0; stats = null; lastRid = -1; lastMsgId = -1;
@@ -2559,6 +2683,11 @@ function awardMatchXP() {
 }
 
 function showResults() {
+  replay.selectBest(players);
+  if(replay.bestInfo){
+    const hits=replay.bestInfo.hits;
+    $('watchReplay').firstElementChild.textContent='Лучший момент · '+hits+' '+plural(hits,'удар','удара','ударов');
+  }else $('watchReplay').firstElementChild.textContent='Повтор розыгрыша';
   const w = G.winner, mine = mySlot >= 0 && w === myTeam(), draw = w === 2;
   awardMatchXP();
   $('resTitle').textContent = draw ? 'НИЧЬЯ' : mySlot < 0 ? 'ПОБЕДА: ' + TEAM_NAMES[w] : mine ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ';
@@ -2581,6 +2710,11 @@ function showResults() {
   const rows = [['Выиграно очков', st0.won], ['Виннеры', st0.winners], ['Ошибки', st0.errors], ['PERFECT-удары', st0.perfect],
     ['Самый быстрый удар', (st0.maxKmh || 0) + ' км/ч'], ['Самая быстрая подача', (st0.serveKmh || 0) + ' км/ч'], ['Эйсы', st0.aces || 0],
     ['Лучший розыгрыш', st0.maxRally + ' ' + plural(st0.maxRally, 'удар', 'удара', 'ударов')], ['Бахады', st0.bajadas || 0], ['Серия PERFECT', st0.bestStreak || 0], ['Любимый удар', fav ? SHOT_RU[fav[0]] || fav[0] : '—'], ['POR 3', st0.por3]];
+  if(G.mode==='2v2' && mySlot>=0 && chemistry.seconds>0){
+    rows.unshift(['Игра в линии',chemistry.result()+'%'],['Обмены в паре',chemistry.shared],
+      ['Синхронный бег',chemistry.sync.toFixed(1)+' с'],['Кураж',Math.round(100*chemistry.high)+'%']);
+    store.set('lastPair',{line:chemistry.result(),swaps:chemistry.shared});
+  }
   for (const [k, v] of rows) { const r = document.createElement('div'); r.className = 'stat'; const s1 = document.createElement('span'); s1.textContent = k; const s2 = document.createElement('span'); s2.textContent = v; r.append(s1, s2); st.appendChild(r); }
   $('rematchBtn').classList.toggle('hidden', (online && !isHost) || !!G.tour);
   $('toTourBtn').classList.toggle('hidden', !G.tour);
@@ -2605,7 +2739,7 @@ function phaseWatch() {
   if (G.phase !== lastPhase) {
     const prev = lastPhase; lastPhase = G.phase;
     if (G.phase === 'over') { inGame = true; showResults(); }
-    else if (prev === 'over' && G.phase !== 'lobby') { stats = newStats(); perfStreak = 0; fuego = 0; xpDoneFor = null; paused = false; frameClock.resetSimulation(performance.now()); show(null); }
+    else if (prev === 'over' && G.phase !== 'lobby') { replay.reset();chemistry.reset();stats = newStats(); perfStreak = 0; fuego = 0; xpDoneFor = null; paused = false; frameClock.resetSimulation(performance.now()); show(null); }
   }
   if (G.shot && stats) {
     if (G.shot.s !== stats.lastS) {
@@ -2882,7 +3016,21 @@ function frame(f) {
     updateBallDebt(realDt);
     processEvents(now - ballDebt);
     renderBall(now);
-    if(!G.practice && G.phase==='rally' && G.shot)replay.capture(now,G.rid,players,drawnBall.b,G.shot);
+    chemistry.tick(G,players,mySlot,realDt);
+    const runner=G.phase==='rally' && mySlot>=0?players[mySlot]:null;
+    scene.setStamina(runner,runner?.energy??1);
+    const gameProgress=G.pts?(G.score.p[0]+G.score.p[1])/G.pts:(G.score.g[0]+G.score.g[1])/Math.max(1,G.len);
+    scene.advanceLight(gameProgress,realDt);
+    let nextWall=null;
+    if(runner && ballComing(myTeam(),now)){
+      const elapsed=now-ballDebt-traj.t0;
+      for(const ev of traj.events){
+        if(ev.t>elapsed+1)break;
+        if(ev.type==='glass' && ev.t>=elapsed && sideOf(ev.p[2])===myTeam() && ev.t<traj.outcome.t){nextWall=ev;break}
+      }
+    }
+    scene.setWallHint(nextWall);
+    if(!G.practice && !G.warmup && G.phase==='rally' && G.shot)replay.capture(now,G.rid,players,drawnBall.b,G.shot);
     coachTick(now);
     phaseWatch();
     hud(now);
@@ -2908,9 +3056,39 @@ async function boot() {
     console.error('Fuego startup', e);
     $('updTitle').textContent = 'WebGL недоступен в этом браузере. Открой игру в Chrome или Safari.'; return;
   }
+  club=clubhouse({store,
+    read:(all=true)=>({city:tourUI?.city??0,sound:S.sound,playing:inGame&&!paused&&!replay.playing,
+      rackets:all?RACKETS.filter(rkOpen).map(r=>({id:r.id,name:r.name,active:r.id===prog.racket})):null}),
+    save:id=>{
+      if(id && rkOpen(racketById(id))){prog.racket=id;store.set('racket',id);renderRkChip()}
+      if(G?.phase==='lobby' && online){
+        if(!isHost)sendClient(true);
+        else{renderLobby();sendHost(hostNow(),true)}
+      }
+    },
+    send:code=>{
+      if(!inGame||paused||replay.playing||mySlot<0||G?.mode!=='2v2'||!['serve','rally'].includes(G.phase))return false;
+      const bot=G.slots[mySlot^1].k==='bot';
+      if(bot && G.phase!=='rally')return 'Сигнал боту доступен в розыгрыше';
+      if(bot && ['mine','yours'].includes(code) && (!traj||traj.shot.sv||traj.shot.team===myTeam()))return 'После приёма подачи';
+      if(Net.arena && !Net.room.arena('call',{id:Net.arena,rid:G.rid,code}))return false;
+      if(bot && traj){
+        applyCall({...G,traj},mySlot,code,hostNow());
+        if(code==='mine'||code==='yours'){
+          defense=null;partnerCall=null;
+          const mem=botMem[mySlot^1];if(mem)mem.plan=null;
+        }
+      }
+      buzz(8);return true;
+    },
+    begin:()=>{if(Net.captain && G?.warmup)Net.room.arena('begin',{id:Net.arena})},
+    startWarmup:()=>{if(isHost && G?.phase==='lobby'){G.len=S.len;hostStart(true)}}
+  });
   setupNameGate();
   initTours({ show, play: playTourMatch, alert: alertLike });
-  const chooseFormat = v => { S.mode = v; store.set('mode', v); quickMode(v); roomMode(v); };
+  const showDuo=v=>$('duoRow').hidden=v!=='2v2';
+  showDuo(S.mode);
+  const chooseFormat = (v) => { showDuo(v);S.mode = v; store.set('mode', v); quickMode(v); roomMode(v); };
   const quickMode = seg('modeSeg', S.mode, chooseFormat);
   const roomMode = seg('modeOnline', S.mode, chooseFormat);
   seg('diffSeg', S.diff, (v) => { S.diff = +v; store.set('diff', +v); });
@@ -2929,7 +3107,11 @@ async function boot() {
   $('sndBtn').addEventListener('click', () => { S.sound = !S.sound; store.set('sound', S.sound); sound.setEnabled(S.sound); sndLbl(); });
   document.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
 
-  league=leagueUI({account,net:Net,show,expired:()=>leaveOnline("Матч завершён"),play:serverFrame,loadout:()=>({hero:prog.hero,cap:prog.cap,r:prog.racket,city:tourUI.city,mode:S.mode})});
+  league=leagueUI({account,lastPair:()=>store.get('lastPair',null),net:Net,show,call:m=>{
+    if(inGame && !paused && mySlot>=0 && m.id===Net.arena && m.rid===G?.rid && m.from===(mySlot^1) && G.mode==='2v2'){
+      club.receive(m.code,G.slots[m.from].n);buzz(10);
+    }
+  },expired:()=>leaveOnline("Матч завершён"),play:serverFrame,loadout:()=>({hero:prog.hero,cap:prog.cap,r:prog.racket,city:tourUI.city,mode:S.mode})});
   tourUI=mountTour({store,show,play:startOffline});
   studio=createStudio({scene,city:()=>tourUI.city,heroes:HEROES,rackets:()=>RACKETS.filter(rkOpen),prog,store,refresh:renderRkChip});
   $('previewOpen').onclick=()=>{show('preview');studio.open(1)};
@@ -3014,6 +3196,8 @@ async function boot() {
   $('startBtn').addEventListener('click', () => { if (G) G.len = S.len; hostStart(); });
   $('pauseBtn').addEventListener('click', togglePause);
   $('resumeBtn').addEventListener('click', togglePause);
+  $('meter').addEventListener('pointerdown',e=>{if($('meter').classList.contains('dive')){e.preventDefault();e.stopPropagation();launchDive()}});
+  window.addEventListener('keydown',e=>{if(!e.repeat && e.key==='Shift' && $('meter').classList.contains('dive'))launchDive()});
   $('quitBtn').addEventListener('click', () => { if (Net.tour) { leaveTour(); return; } const wasOnline = online; if (online) leaveOnline(); exitToMenu(); if (wasOnline) show('online'); });
   $('toTourBtn').addEventListener('click', () => leaveTour());
   $('rematchBtn').addEventListener('click', () => {

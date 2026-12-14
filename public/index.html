@@ -535,6 +535,7 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
 (function () { var d = document.documentElement; try { if (document.fonts && document.fonts.load) document.fonts.load('400 1em "Bebas Neue"', 'PADEL FUEGO'); d.dataset.lay = innerWidth > innerHeight * 1.12 ? 'land' : 'port'; if (localStorage.getItem('pf_whatsnew') === '1') d.classList.add('pf-carry'); } catch (e) {} })();
 </script>
 <link rel="stylesheet" href="tour.css">
+<link rel="stylesheet" href="pairs.css">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -714,7 +715,7 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
     <div class="head"><button id="profileBack" class="iconbtn glass" aria-label="Назад"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">МОЙ ПРОФИЛЬ</div><div id="localName" class="sub"></div></div></div>
     <div class="lbl">На этом устройстве</div><div id="personal"></div>
     <div class="lbl">Мировая лига</div>
-    <div class="leagueCard"><strong id="leagueRank">Серебро · 1000</strong><div id="leagueStats"></div></div>
+    <div class="leagueCard"><strong id="leagueRank">Серебро · 1000</strong><div id="leagueStats"></div><div id="duoStats"></div></div>
     <div class="lbl">Рейтинг игроков</div>
     <ol id="ladder"></ol><p id="emptyLadder" class="note">Заверши матч в лиге, чтобы попасть в рейтинг.</p>
   </div>
@@ -728,6 +729,8 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
     <div class="leagueCard">
       <div><small id="leagueNote">Лига · 11 очков за матч</small><button id="viewRank">Рейтинг ↗</button></div>
       <p class="note">Выход во время матча считается поражением. При обрыве связи есть 15 секунд на возврат.</p>
+      <div id="duoRow"><input id="duoKey" maxlength="6" placeholder="Код пары · необязательно" aria-label="Общий код пары для лиги" autocomplete="off" spellcheck="false"><button id="newDuo">Создать код</button></div>
+      <button id="drill" hidden><span>Тренировка · коснись в зелёной зоне</span><i></i></button>
       <button class="btn btn-primary" id="findMatch" aria-pressed="false"><span>Найти соперника</span></button>
     </div>
     <div class="lbl">С друзьями</div>
@@ -809,7 +812,7 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
     <div class="lbl">Название</div>
     <input class="name-input" id="tcName" maxlength="40" placeholder="Вечерний американо" autocomplete="off" aria-label="Название турнира">
     <div class="lbl">Формат</div>
-    <div class="seg" id="tcFmt"><button data-v="americano" class="on">Американо</button><button data-v="mexicano">Мексикано</button></div>
+    <div class="seg small" id="tcFmt"><button data-v="americano" class="on">Американо</button><button data-v="mexicano">Мексикано</button><button data-v="cup">Кубок</button></div>
     <div class="note" id="tcFmtNote"></div>
     <div class="lbl">Матч до суммы очков</div>
     <div class="seg small" id="tcPts"><button data-v="11">11</button><button data-v="15">15</button><button data-v="21" class="on">21</button><button data-v="25">25</button><button data-v="31">31</button></div>

@@ -72,6 +72,21 @@ export const athleteSurface=`
     vec3 panel=mix(base,vec3(.009,.021,.042),sidePanel*.73);
     panel=panel*(.52+.36*smoothstep(.54,.91,height))*(1.0-.17*shadowBand);
     panel=panel+(.14*stripe+.033*band)*closeRange;
+    if(obj.surface.z < -.5){
+      // Ice and coral leave the original team colour on the shoulders,
+      // sleeves and lower back. The two cuts follow the bind-pose torso.
+      vec3 ink=mix(vec3(.048,.83,1.0),vec3(1.0,.078,.041),step(1.5,-obj.surface.z));
+      float chest=1.0-smoothstep(.175,.205,side);
+      float v=abs(height-.709-.36*side);
+      float slash=1.0-smoothstep(.028,.033,v);
+      float keyline=1.0-smoothstep(.044,.051,v);
+      float ribPanel=sidePanel*smoothstep(.58,.65,height)*(1.0-smoothstep(.79,.86,height));
+      float pattern=max(chest*slash,ribPanel);
+      float textile=.66+.32*max(pigment.r,max(pigment.g,pigment.b));
+      panel=mix(panel,vec3(.008,.015,.037),keyline*chest*.89);
+      panel=mix(panel,ink*textile,pattern*.95);
+      panel=panel+vec3(.31)*chest*(1.0-smoothstep(.001,.004,abs(v-.022)));
+    }
     float markY=(height-.871)*1.48;
     float markX=lateral-.089-markY*.32;
     float dash=min(abs(markX),min(abs(markX-.011),abs(markX+.011)));

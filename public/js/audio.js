@@ -59,6 +59,33 @@ export class Sound {
     if (m) m.g.gain.setTargetAtTime(mv, t, 0.4);
     if (c) c.g.gain.setTargetAtTime(cv, t, 0.6);
   }
+  // Two very short inharmonic modes of the racket face. No samples to
+  // load, no new audio context or recurring timer, and no server echo.
+  sweetSpot(impact, quality) {
+    const ctx = this.ctx;
+    if (!ctx || !this.enabled || ctx.state !== 'running' || quality !== 'perfect' || !impact) return;
+    const miss = Math.hypot(impact.x, impact.y);
+    if (!(miss < .022) || !Number.isFinite(impact.impulse) || impact.impulse <= 0) return;
+    const t = ctx.currentTime;
+    if (t < this.sweetUntil) return;
+    this.sweetUntil = t + .095;
+    const force = Math.min(1, impact.impulse / 2.25);
+    const peak = (.074 + .10 * force) * (1 - .5 * (miss / .022) ** 2);
+    const tone = (hz, volume, duration) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz * (1.14 + .14 * force), t);
+      osc.frequency.exponentialRampToValueAtTime(hz, t + duration * .36);
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(volume, t + .0016);
+      gain.gain.exponentialRampToValueAtTime(.0001, t + duration);
+      osc.connect(gain).connect(this.master);
+      osc.start(t);
+      osc.stop(t + duration + .002);
+    };
+    tone(768, peak, .068);
+    tone(2130, peak * (.35 + .26 * force), .034);
+  }
   // A short two-note cue above the crowd, rising on a win.
   score(won) {
     const ctx = this.ctx;

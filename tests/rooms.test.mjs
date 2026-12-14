@@ -10,7 +10,8 @@ import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WS from 'ws';
 import { createRoomClient } from '../public/js/netroom.js';
-import { computeTraj, makeShot } from '../public/js/physics.js';
+import { computeTraj, makeShot, posAt } from '../public/js/physics.js';
+import { Match } from '../lib/match.mjs';
 
 async function until(fn, label, timeout=6000) {
   const end=Date.now()+timeout;
@@ -20,7 +21,33 @@ async function until(fn, label, timeout=6000) {
   }
 }
 
-test('isolated HTTP release and WebSocket room under two-way latency', {timeout:30000}, async t=>{
+test('a late doubles correction cannot refund the other team’s active dive',()=>{
+  const slots=[0,1,2,3].map(i=>[1,'p'+i,'P'+i,'start','',i,false,{role:'defense'}]);
+  const g=new Match({slots,room:'pf-dive',now:12,diff:2,seed:42});
+  g.shot={t0:12,kind:'drive',s:1,p:[0,1.35,5],v:[0,2.1,-13],team:0,by:0};
+  g.traj=computeTraj(g.shot);g.phase='rally';g.seq=g.rally=1;g.at=12;
+  for(const [i,t,x] of [[2,12.5,-.45],[3,12.54,.45]]){
+    const z=posAt(g.traj,t,[])[2]-.35;
+    Object.assign(g.players[i],{x,tx:x,z,tz:z});
+  }
+  g.charge[0]=1;
+  for(let i=1;i<=29;i++)g.tick(12+i*.02);
+  const hit=(slot,ts,now)=>g.input(slot,{rid:1,ts,hit:{s:2,t0:ts,kind:'drive',aim:.4,power:.8}},now,now-ts);
+  assert.ok(hit(3,12.54,12.58));
+  g.input(0,{rid:1,ts:12.59,dive:2,x:0,z:5},12.59);
+  assert.equal(g.charge[0],0);
+  assert.ok(hit(2,12.5,12.62));
+  assert.equal(g.shot.by,2);
+  assert.equal(g.charge[0],0);
+  g.tick(12.64);
+  const speed=()=>Math.hypot(g.players[0].vx,g.players[0].vz);
+  assert.ok(speed()>7);
+  g.seq++;
+  g.tick(12.66);
+  assert.ok(speed()<6.3);
+});
+
+test('isolated HTTP release and WebSocket room under two-way latency', {timeout:45000}, async t=>{
   const temp=mkdtempSync(join(tmpdir(),'fuego-'));
   const listener=createServer();
   listener.listen(0,'127.0.0.1');
@@ -77,7 +104,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'6.1.12');
+    assert.equal(release.label,'6.1.13');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
@@ -160,13 +187,14 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     await assert.rejects(clients[2].join('pf-match'),e=>e.code==='closed');
   });
 
-  const states=[],errors=[],users=[],group=[],connections=[];
+  const states=[],errors=[],users=[],group=[],connections=[],calls=[];
   for(let i=0;i<4;i++){
     const c=createRoomClient(socketUrl);
     group.push(c);clients.push(c);connections.push(sockets.at(-1));
     c.onArena((packet,peer)=>{
       if(packet.op==='state')states[i]={...packet,peer};
       if(packet.op==='error')errors.push(packet.reason);
+      if(packet.op==='call')calls.push({to:i,...packet});
     });
     users.push((await post('name',{name:'Racer'+i})).tok);
   }
@@ -176,10 +204,12 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     await until(()=>states[0]?.ranked&&states[1]?.ranked,'1v1 pair');
     const {id,h}=states[0];
     assert.equal(id,states[1].id);assert.equal(h.pts,11);
+    group[0].arena('call',{id,rid:h.rid,code:'mine'});
     group[2].arena('find',{mode:'1v1',token:users[0]});
     await until(()=>errors.length,'duplicate profile rejected');
     const first=states.findIndex(s=>s.peer===h.sl[0][1]);
     await until(()=>group[first].serverNow()>h.pa,'serve time');
+    assert.deepEqual(calls,[],'no teammate calls in singles');
     const ts=group[first].serverNow();
     const input={id,ts,rid:h.rid,hit:{s:1,t0:ts,kind:'serve',power:0.45,aim:0},sc:[20,20]};
     group[first].arena('input',input);group[first].arena('input',input);
@@ -202,6 +232,129 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     await until(()=>group.every((c,i)=>states[i]?.h.mode==='2v2'),'ranked 2v2');
     assert.equal(new Set(states.map(s=>s.id)).size,1);assert.equal(states[0].h.sl.length,4);
     group.forEach(c=>c.arena('leave'));await sleep(200);
+  });
+
+  await t.test('ranked duo codes reserve a team until both friends are present',async()=>{
+    const find=(i,duo)=>group[i].arena('find',{mode:'2v2',token:users[i],duo,build:{role:'spin'},rules:{mod:'turbo'}});
+    const previous=states[0].id, rejected=errors.length;
+    find(0,'wrong!');
+    await until(()=>errors.length>rejected,'invalid duo code');
+    find(0,'PF23AZ');find(1,'');find(2,'');find(3,'WAIT88');
+    await sleep(350);
+    assert.ok(states.every(s=>s.id===previous),'unpaired codes cannot become opponents or solos');
+    group[3].arena('cancel');
+    find(3,'pf23az');
+    await until(()=>states.every(s=>s.ranked && s.id!==previous),'duo vs solos');
+    const {h}=states[0];
+    const at=i=>h.sl.findIndex(s=>s[1]===states[i].peer);
+    assert.equal(at(0)^1,at(3));
+    assert.equal(at(1)^1,at(2));
+    assert.ok(h.competitive && !h.warmup && h.rules===null);
+    assert.ok(h.sl.every(s=>s.length<=7));
+    assert.ok(!JSON.stringify(h).toUpperCase().includes('PF23AZ'));
+    group.forEach(c=>c.arena('leave'));await sleep(250);
+    const board=await (await fetch(url+'/api/ladder',{headers:{'x-pf-tok':users[0]}})).json();
+    assert.ok(board.pairs.some(p=>p.partner==='Racer3' && p.played>=1));
+  });
+
+  await t.test('private tactical calls stay within each doubles pair over real sockets',async()=>{
+    const party=[];
+    for(const c of group)party.push(await c.join('pf-ping'));
+    await until(()=>party.every(r=>r.peers().length===4),'call room');
+    const rules={surface:'beach',mod:'low'};
+    group[0].arena('start',{room:'pf-ping',warmup:true,rules:{...rules,netScale:0},
+      sl:party.map((r,i)=>[1,me(r),'Pair'+i,'start','',i,false,{shape:'diamond',role:'forged'}])});
+    await until(()=>states.every(s=>s.h.code==='PING'),'call match');
+    const {id,h:{rid}}=states[0];
+    assert.ok(states.every(s=>s.h.warmup && !s.h.competitive));
+    assert.deepEqual(states[0].h.rules,rules);
+    assert.equal(states[0].h.sl[0][7].shape,'diamond');
+    assert.equal(states[0].h.sl[0][7].role,'balance');
+    group[1].arena('begin',{id});
+    const spectator=clients[1];
+    let watching=false,watchId;
+    const unsub=spectator.onArena(m=>{
+      if(m.id===id && m.spectator)watching=true;
+      if(m.spectator)watchId=m.id;
+      if(m.op==='call')calls.push({to:'spectator',...m});
+    });
+    spectator.arena('watch',{code:'PING'});
+    await until(()=>watching,'spectator joined doubles');
+    const call=(i,code,extra={})=>group[i].arena('call',{id,rid,code,...extra});
+    const expected=(from,code)=>({t:'arena',op:'call',id,rid,code,from,to:from^1});
+    spectator.arena('call',{id,rid,code:'mine',from:0});
+    call(0,'mine',{id:'another match'});
+    call(0,'lob',{rid:rid+1});
+    call(0,'custom text');
+    call(0,['mine']);
+    const codes=['mine','yours','net','glass'];
+    codes.forEach((code,i)=>{
+      call(i,code,{from:i^1,to:2,text:'discard'});
+      call(i,'lob',{ts:1e12});
+    });
+    await until(()=>calls.length>=4,'both pairs receive their calls');
+    await sleep(1250);
+    assert.deepEqual(calls.sort((a,b)=>a.from-b.from),codes.map((code,i)=>expected(i,code)));
+    await until(()=>group[0].serverNow()>states[0].h.pa,'ready to serve');
+    const ts=group[0].serverNow();
+    group[0].arena('input',{id,rid,ts,hit:{s:1,t0:ts,kind:'serve',power:.6,aim:0}});
+    await until(()=>states[0].h.ph==='rally','rally begins');
+    call(0,'lob');
+    await until(()=>calls.length>=5,'cooldown expired');
+    assert.deepEqual(calls[4],expected(0,'lob'));
+    await until(()=>states[0].h.ph==='point','point pause');
+    call(2,'glass');
+    await sleep(250);
+    assert.equal(calls.length,5,'pause rejects stale calls');
+    await until(()=>states.every(s=>s.h.rid>rid),'warm-up rotates servers');
+    assert.equal(states[0].id,id,'only the captain starts play');
+    assert.equal(states[0].h.srv,1);
+    assert.deepEqual(states[0].h.sc,[0,0,0,0,0]);
+    group[0].arena('begin',{id});
+    await until(()=>states.every(s=>s.id!==id && !s.h.warmup),'fresh scored match');
+    assert.ok(states.every(s=>s.h.rid===1 && s.h.seq===0 && s.h.srv===0));
+    assert.deepEqual(states[0].h.rules,rules);
+    assert.equal(states[0].h.sl[0][7].shape,'diamond');
+    await until(()=>watchId===states[0].id,'spectator sees new match');
+    unsub();spectator.arena('leave');
+    group.forEach(c=>c.arena('leave'));
+    await Promise.all(party.map(r=>r.leave()));
+    await sleep(200);
+  });
+
+  await t.test('moving the host keeps captaincy, guests own their votes and the first seat breaks a tie',async()=>{
+    const party=[];
+    for(const c of group)party.push(await c.join('pf-vote'));
+    const first={city:3,mod:'wind',surface:'forest'},second={city:1,mod:'low',surface:'beach'};
+    const host=me(party[0]),guest=me(party[1]);
+    await Promise.all(party.slice(1).map((r,i)=>r.presence({c:{
+      vote:i===2?second:first,build:{shoes:i===0?'light':'grip'},n:i===0?'Guest':null,h:6,cap:true
+    }},true)));
+    await until(()=>party[0].peers().filter(p=>p.presence.c?.vote).length===3,'votes have reached host');
+    const sl=[1,2,3,0].map(i=>[1,me(party[i]),'Player'+i,'start','',i,false,{shoes:'all'}]);
+    group[0].arena('start',{room:'pf-vote',sl,city:0,rules:second,vote:second,warmup:true});
+    await until(()=>states.every(s=>s.h.code==='VOTE'),'tied ballot');
+    const {id,h}=states[0];
+    assert.equal(h.captain,host);
+    assert.equal(h.city,first.city);
+    assert.deepEqual(h.rules,{mod:first.mod,surface:first.surface});
+    assert.equal(h.sl[0][7].shoes,'light');
+    assert.equal(h.sl[0][2],'Guest');
+    assert.equal(h.sl[0][5],6);
+    assert.equal(h.sl[0][6],true);
+    group[1].arena('begin',{id});
+    group[0].arena('begin',{id:'stale'});
+    group[0].arena('begin');
+    await sleep(250);
+    assert.ok(states.every(s=>s.h.warmup && s.id===id));
+    group[0].arena('begin',{id});
+    await until(()=>states.every(s=>!s.h.warmup && s.previousId===id),'only host begins');
+    assert.ok(states.every(s=>s.h.captain===host && s.h.city===3 && s.h.rules.mod==='wind'));
+    group[0].arena('leave');
+    await until(()=>states.slice(1).every(s=>s.h.captain===guest),'captaincy transfers on leave');
+    group.slice(1).forEach(c=>c.arena('leave'));
+    await Promise.all(party.map(r=>r.leave()));
+    await sleep(200);
   });
 
   await t.test('server binds tournament seats to accounts and blocks client score submission',async()=>{

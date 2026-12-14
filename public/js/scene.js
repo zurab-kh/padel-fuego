@@ -16,10 +16,12 @@ import { courtLight } from './engine/irradiance.js';
 import { addTurf, courtGlass } from './engine/surfaces.js';
 import { canvasTex } from './engine/textures.js';
 import { buildArena } from './engine/arena.js';
+import { courtFx, SURFACE_IDS } from './engine/court-fx.js';
+import { courtSettings } from './engine/conditions.js';
 import { FuegoGLB } from './engine/core/index.js';
 import { cloneRig } from './engine/core/index.js';
 import { mergeGeometries } from './engine/core/index.js';
-import { C, COURT, teamSign } from './physics.js';
+import { C, COURT, teamSign, netH as tapeAt } from './physics.js';
 import { paintFace, FACE } from './rackets.js';
 
 export const TEAM_COL = [0xff7a1a, 0x22d3ff];
@@ -46,6 +48,8 @@ export function createScene(canvas, opts = {}) {
   scene.fog = new Fuego.FogExp2(0x060a1c, 0.016);
   const camera = new Fuego.PerspectiveCamera(55, 1, 0.1, 300);
   const arena = buildArena(scene);
+  const fx=courtFx(scene);
+  let conditions=courtSettings(null);
 
   const glowTex = radialTex('rgba(255,255,255,1)', 'rgba(255,255,255,0)');
   const shadowTex = radialTex('rgba(0,0,0,0.7)', 'rgba(0,0,0,0)');
@@ -86,6 +90,7 @@ export function createScene(canvas, opts = {}) {
     backdrop.position.y=[20.9,19.5,17.8,20.9][city];
     backdrop.material.color.setScalar([.68,.92,.78,.8][city]);
     arena.venue(city);
+    fx.surface(SURFACE_IDS[conditions.surface],city);
     ground.material.color.setHex([0x301c27,0x070b1c,0x355868,0x33231b][city]);
   }
   function cheer(strength=1){scene.userData.cheer=strength;}
@@ -99,6 +104,9 @@ export function createScene(canvas, opts = {}) {
   const frameMat = new Fuego.MeshStandardMaterial({ color: 0x151b2e, roughness: 0.35, metalness: 0.85 });
   // ---- Enclosure built from the same layout the physics uses (FIP stepped variant) ----
   const glassMat2 = courtGlass();
+  // Shared between the merged side/back panes. A world-space impulse
+  // distorts only the reflected light near the actual contact.
+  const wave=glassMat2.userData.wave=new Float32Array(4);
   const glassEdge = new Fuego.MeshStandardMaterial({ color: 0x81dffa, roughness: 0.15, transparent: true, opacity: 0.7, emissive: 0x10496a, emissiveIntensity: 0.6 });
   const steelF = new Fuego.MeshStandardMaterial({ color: 0x1b2030, roughness: 0.45, metalness: 0.8 });
   // one 10 cm cell of welded wire (4 mm rods): alpha = metal, mip-mapping averages it into a light veil at range
@@ -222,9 +230,11 @@ export function createScene(canvas, opts = {}) {
   setVenue(0);
   // Net — a living cloth: 4.5 cm mesh of real strings, simulated as a damped 2D wave field
   const NX = 111, NY = 12;                  // columns / rows of knots
-  const netW = 10, netH = C.NET_H - 0.05;    // strings hang below the tape
+  const netW = 10;    // strings hang below the tape
+  let netH=C.NET_H-.05;
+  const heights=new Float32Array(NX);
   const nDisp = new Float32Array(NX * NY), nVel = new Float32Array(NX * NY);
-  const kx = (i) => -netW / 2 + (i / (NX - 1)) * netW, ky = (j) => 0.03 + (j / (NY - 1)) * (netH - 0.03);
+  const kx = (i) => -netW / 2 + (i / (NX - 1)) * netW, ky = (i,j) => 0.03 + (j / (NY - 1)) * (heights[i] - 0.03);
   // strings
   const segCount = (NX - 1) * NY + NX * (NY - 1);
   const linePos = new Float32Array(segCount * 6);
@@ -237,8 +247,9 @@ export function createScene(canvas, opts = {}) {
   fillTex.colorSpace = Fuego.NoColorSpace; fillTex.repeat.set(netW / 0.045, netH / 0.045);
   const netFill = new Fuego.Mesh(fillGeo, new Fuego.MeshStandardMaterial({ color: 0x10131d, alphaMap: fillTex, transparent: true, opacity: 0.85, roughness: 0.9, side: Fuego.DoubleSide, depthWrite: false }));
   netFill.frustumCulled = false; netFill.userData.dynamic = true; court.add(netFill);
-  const tape = new Fuego.Mesh(new Fuego.BoxGeometry(10.1, 0.06, 0.025), new Fuego.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.5 }));
-  tape.position.set(0, C.NET_H - 0.02, 0); tape.castShadow = true; tape.userData.dynamic = true; court.add(tape);
+  const tape = new Fuego.Mesh(new Fuego.PlaneGeometry(netW,.05,NX-1,1),
+    new Fuego.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.5, side:Fuego.DoubleSide }));
+  tape.name='Net tape';tape.castShadow=true;tape.userData.dynamic=true;court.add(tape);
   const cord = new Fuego.Mesh(new Fuego.BoxGeometry(10, 0.012, 0.012), new Fuego.MeshStandardMaterial({ color: 0x222633 }));
   cord.position.set(0, 0.03, 0); court.add(cord);
   for (const xs of [1, -1]) {
@@ -285,6 +296,26 @@ export function createScene(canvas, opts = {}) {
   mergeStatic(ends[1]); mergeStatic(ends[-1]);
 
   let tapeWob = 0, tapeVel = 0, netAwake = true;
+  // Match progress, not the local wall clock, drives the venue transition.
+  function advanceLight(progress,dt){
+    const from=scene.userData.lightShift||0;
+    const goal=Number.isFinite(progress)?Math.min(1,Math.max(0,progress)):0;
+    scene.userData.lightShift=from+(goal-from)*-Math.expm1(-Math.min(.1,Math.max(0,dt))*.65);
+  }
+  function setConditions(rules){
+    scene.userData.lightShift=0;
+    conditions=courtSettings(rules);
+    const surface=scene.userData.surface=SURFACE_IDS[conditions.surface];
+    scene.userData.lowNet=conditions.netScale<1;
+    fx.surface(surface,currentCity);
+    fx.setWallHint(null);fx.setStamina(null);fx.setPower(null);
+    wave.fill(0);
+    netH=tapeAt(0,conditions)-.05;
+    for(let i=0;i<NX;i++)heights[i]=tapeAt(kx(i),conditions)-.05;
+    fillTex.repeat.y=netH/.045;
+    nVel.fill(0);nDisp.fill(0);tapeWob=tapeVel=0;
+    netAwake=true;netUpdate(0);
+  }
   function netUpdate(dt) {
     if (!netAwake) return;   // a still net is not simulated or re-uploaded every frame
     const steps = Math.min(6, Math.ceil(dt / 0.006));
@@ -308,21 +339,27 @@ export function createScene(canvas, opts = {}) {
     const tz = (i) => tapeWob * Math.sin((i / (NX - 1)) * Math.PI);
     const z = (i, j) => nDisp[j * NX + i] + (j === NY - 1 ? tz(i) : tz(i) * (j / (NY - 1)));
     for (let j = 0; j < NY; j++) for (let i = 0; i < NX - 1; i++) {
-      linePos[o++] = kx(i); linePos[o++] = ky(j); linePos[o++] = z(i, j);
-      linePos[o++] = kx(i + 1); linePos[o++] = ky(j); linePos[o++] = z(i + 1, j);
+      linePos[o++] = kx(i); linePos[o++] = ky(i,j); linePos[o++] = z(i, j);
+      linePos[o++] = kx(i + 1); linePos[o++] = ky(i+1,j); linePos[o++] = z(i + 1, j);
     }
     for (let i = 0; i < NX; i++) for (let j = 0; j < NY - 1; j++) {
-      linePos[o++] = kx(i); linePos[o++] = ky(j); linePos[o++] = z(i, j);
-      linePos[o++] = kx(i); linePos[o++] = ky(j + 1); linePos[o++] = z(i, j + 1);
+      linePos[o++] = kx(i); linePos[o++] = ky(i,j); linePos[o++] = z(i, j);
+      linePos[o++] = kx(i); linePos[o++] = ky(i,j+1); linePos[o++] = z(i, j + 1);
     }
     lineGeo.attributes.position.needsUpdate = true;
     const fp = fillGeo.attributes.position;
     for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
       const vi = (NY - 1 - j) * NX + i; // plane rows go top → bottom
-      fp.setXYZ(vi, kx(i), ky(j), z(i, j));
+      fp.setXYZ(vi, kx(i), ky(i,j), z(i, j));
     }
     fp.needsUpdate = true;
-    tape.position.z = tapeWob * 0.9;
+    const edge=tape.geometry.attributes.position;
+    for(let i=0;i<NX;i++){
+      const offset=z(i,NY-1);
+      edge.setXYZ(i,kx(i),heights[i],offset);
+      edge.setXYZ(i+NX,kx(i),heights[i]+.05,offset);
+    }
+    edge.needsUpdate=true;
     let mx = Math.abs(tapeWob) + Math.abs(tapeVel);
     for (let k = 0; k < nDisp.length && mx < 1e-4; k++) mx = Math.max(mx, Math.abs(nDisp[k]), Math.abs(nVel[k]) * 0.1);
     if (mx < 1e-4) netAwake = false;
@@ -330,7 +367,7 @@ export function createScene(canvas, opts = {}) {
   // ball strikes the net at (x, y) moving with vz: bulge outward around the impact
   function netHit(x, y, vz, speed) {
     netAwake = true;
-    const ci = Math.round(((x + netW / 2) / netW) * (NX - 1)), cj = Math.round(((y - 0.03) / (netH - 0.03)) * (NY - 1));
+    const ci = Math.round(clamp01((x+netW/2)/netW)*(NX-1)),cj = Math.round(clamp01((y-.03)/(heights[ci]-.03))*(NY-1));
     const amp = Math.sign(vz || 1) * Math.min(12, 1.5 + speed * 0.6);
     for (let j = 0; j < NY; j++) for (let i = Math.max(1, ci - 14); i <= Math.min(NX - 2, ci + 14); i++) {
       const dx = (i - ci) * (netW / (NX - 1)), dy = (j - cj) * (netH / (NY - 1));
@@ -339,9 +376,7 @@ export function createScene(canvas, opts = {}) {
     }
     if (y > netH - 0.15) tapeVel += Math.sign(vz || 1) * Math.min(1.6, speed * 0.08);
   }
-  // ball skims the tape: a little tremble
-  function netGraze(x, vz) { netAwake = true; tapeVel += Math.sign(vz || 1) * 0.5; netHit(x, netH - 0.04, vz * 0.2, 1.5); }
-  netUpdate(0.016);
+  setConditions(null);
 
   // ---------- Players ----------
   const G_ = {
@@ -440,7 +475,7 @@ export function createScene(canvas, opts = {}) {
     const label = labelSprite(name, TEAM_CSS[team]); label.position.y = 2.12; g.add(label);
     g.userData.athlete=true;
     scene.add(g);
-    return { g, body, legs, chest, paddle, bones:{RightArm:armPivot,RightForeArm:elbow,RightHand:hand},swingRig:createSwing(paddle,hand), headG, ring, label, team, runPhase: Math.random() * 6 };
+    return { g, body, legs, chest, paddle, accent, bones:{RightArm:armPivot,RightForeArm:elbow,RightHand:hand},swingRig:createSwing(paddle,hand), headG, ring, label, team, runPhase: Math.random() * 6 };
   }
 
   // GPU objects made for this one player are freed (each match built new ones: name label, shadow, ring, swoosh,
@@ -694,6 +729,8 @@ export function createScene(canvas, opts = {}) {
   });
   const ball = new Fuego.Mesh(new Fuego.SphereGeometry(BALL_R, 28, 18), new Fuego.MeshStandardMaterial({ map: feltTex, roughness: 0.95, metalness: 0, envMapIntensity: 0.4 }));
   ball.castShadow = true;
+  ball.material.userData.fuego=15;
+  ball.name='Match ball';
   // ballG carries squash & stretch (its local Y is the deformation axis); the ball inside spins freely
   const ballG = new Fuego.Group(); ballG.add(ball); scene.add(ballG);
   let sqT = 1, sqAmp = 0; const sqAxis = new Fuego.Vector3(0, 1, 0), _sqTmp = new Fuego.Vector3(), _q = new Fuego.Quaternion();
@@ -724,7 +761,9 @@ export function createScene(canvas, opts = {}) {
   let lastBz = 0, lastBx = 0, lastBy = 0, lastBT = 0, ballSpeed = 0;
   const _spinAx = new Fuego.Vector3(), _up = new Fuego.Vector3(0, 1, 0), _vel = new Fuego.Vector3();
   function setBall(p, visible, mode, spin, kind = '', top = 0) {
-    if (visible && (lastBz > 0) !== (p[2] > 0) && Math.abs(p[2] - lastBz) < 3 && Math.abs(p[0]) < 5 && p[1] < C.NET_H + 0.16 && p[1] > C.NET_H - 0.02) netGraze(p[0], p[2] - lastBz);
+    // Only the simulation's net/tape event deforms the net. A close
+    // pass between render frames must never create a second impulse.
+    volley=visible && (kind==='volley' || kind==='chiquita');
     const now = performance.now() / 1000, dt = Math.max(1e-3, now - lastBT);
     _vel.set(p[0] - lastBx, p[1] - lastBy, p[2] - lastBz);
     const dist = _vel.length();
@@ -734,7 +773,11 @@ export function createScene(canvas, opts = {}) {
     } else ballSpeed += (Math.min(50, dist / dt) - ballSpeed) * damp(35, dt);
     lastBz = p[2]; lastBx = p[0]; lastBy = p[1]; lastBT = now;
     ball.visible = true; ballShadow.visible = visible;
-    ball.scale.setScalar(mode==='studio'?C.RS/BALL_R:1);
+    // At the far baseline maintain a legible silhouette on short
+    // landscape screens. Never change the collision radius or position.
+    const distance=Math.hypot(camera.position.x-p[0],camera.position.y-p[1],camera.position.z-p[2]);
+    const radius=distance*Math.tan(camera.fov*Math.PI/360)*5.8/Math.max(1,window.innerHeight);
+    ball.scale.setScalar(mode==='studio'?C.RS/BALL_R:Math.max(1,Math.min(1.48,radius/BALL_R)));
     if (!visible) { ballG.visible = false; return; }
     ballG.visible = true;
     ballG.position.set(p[0], p[1], p[2]);
@@ -857,6 +900,9 @@ export function createScene(canvas, opts = {}) {
   }
   let rNext = 0;
   function ripple(p, n, color = 0x7fe9ff, size = 1) {
+    if(color===0x7fe9ff && Math.abs(n[1])<.1 && !reducedMotion.matches){
+      wave.set(p);wave[3]=.36;
+    }
     const r = ripples[rNext]; rNext = (rNext + 1) % ripples.length;
     r.m.position.set(p[0] + n[0] * 0.03, p[1], p[2] + n[2] * 0.03);
     r.m.lookAt(p[0] + n[0], p[1] + n[1], p[2] + n[2]);
@@ -906,24 +952,7 @@ export function createScene(canvas, opts = {}) {
     const s = 0.75 + Math.sin(performance.now() / 120) * 0.12; landing.scale.set(s, s, s);
     landing.material.color.set(color || 0xffffff); landing.material.opacity = 0.4;
   }
-  // Two reusable planes at shoe level. The bar is hidden between gestures.
-  const powerMeter=new Fuego.Group(), meterPlane=new Fuego.PlaneGeometry(1,1);
-  const meterTrack=new Fuego.Mesh(meterPlane,new Fuego.MeshBasicMaterial({color:0x071429,depthWrite:false,transparent:true,opacity:0.87}));
-  const meterFill=new Fuego.Mesh(meterPlane,new Fuego.MeshBasicMaterial({color:0xffae33,depthWrite:false,transparent:true}));
-  meterTrack.scale.set(1.05,0.135,1); meterTrack.renderOrder=5;
-  meterFill.position.z=0.003; meterFill.renderOrder=6;
-  powerMeter.add(meterTrack,meterFill);powerMeter.visible=false;scene.add(powerMeter);
-  function setPower(player,power,team) {
-    powerMeter.visible=!!player && Number.isFinite(power);
-    if (!powerMeter.visible) return;
-    const sign=team===0?1:-1;
-    powerMeter.position.set(player.x,0.036,player.z+sign*0.68);
-    powerMeter.rotation.set(-Math.PI/2,0,team===0?0:Math.PI);
-    const length=0.03+0.95*clamp01(power);
-    meterFill.scale.set(length,0.078,1);
-    meterFill.position.x=(length-0.98)*0.5;
-    meterFill.material.color.setHex(power>0.85?0xff5322:power>0.55?0xffb427:0x75fff1);
-  }
+  const setPower=fx.setPower;
   function setTiming(p, r, gold) {
     if (!p) { timing.visible = false; return; }
     timing.visible = true; timing.position.set(p[0], 0.025, p[1]);
@@ -938,6 +967,7 @@ export function createScene(canvas, opts = {}) {
 
   // ---------- Camera (broadcast, follows own player) ----------
   let viewTeam = 0, shakeAmp = 0, punch = 0, follow = 0, followZ = 8, followB = 0;
+  let backRead=0,netRead=0,volley=false;
   const camPos = new Fuego.Vector3(), camLook = new Fuego.Vector3(), tmpV = new Fuego.Vector3();
   let camReady = false;
   // adaptive resolution: the render scale follows the measured frame rate
@@ -987,8 +1017,14 @@ export function createScene(canvas, opts = {}) {
       out.x += (follow * (portrait ? 0.78 : 0.5) - out.x) * outK;
       look.x += (follow * (portrait ? 0.9 : 0.62) - look.x) * outK;
     }
+    if(!svBox.visible){
+      out.y+=backRead*.86;
+      out.z+=s*backRead*(portrait?1.52:1.04);
+      look.z+=s*backRead*1.72;
+      look.x+=(followB-look.x)*backRead*.11;
+    }
   }
-  function setView(team) { viewTeam = team; camReady = false; const s = teamSign(team); ends[s].visible = false; ends[-s].visible = true; }
+  function setView(team) { viewTeam = team; camReady = false; netRead=backRead=0; const s = teamSign(team); ends[s].visible = false; ends[-s].visible = true; }
   function setFollow(x, z, bx = x) { follow = x; followZ = z; followB = bx; }
   window.addEventListener('resize', resize);
   // phones report the new size late after a rotation: re-measure a few times as it settles
@@ -1059,6 +1095,7 @@ export function createScene(canvas, opts = {}) {
     if (!dbgCam && budget.measure(realDt)) resize();   // the real frame time independent of hit-stop
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
+    if(wave[3]>0)wave[3]=Math.max(0,wave[3]-dt);
     fenceUpdate(Math.min(dt, 0.05));
     updateMarks(dt);
     for (const r of ripples) {
@@ -1068,6 +1105,14 @@ export function createScene(canvas, opts = {}) {
       const sc = (1 + r.t * 5) * r.size; r.m.scale.set(sc, sc, sc); r.m.material.opacity = (1 - r.t) * 0.4;
     }
     const cine = dbgCam ? (tmpV.copy(dbgCam[0]), camLook.copy(dbgCam[1]), true) : cinematic(dt, tmpV, camLook);
+    // Read a lob travelling behind the player and hold the wider framing
+    // briefly after the glass return. Serve and replay cameras own their shot.
+    const sign=teamSign(viewTeam),bz=sign*ballG.position.z;
+    const active=!cine && !svBox.visible && ballG.visible && !reducedMotion.matches;
+    const retreat=active?smooth(6.6,9.3,bz)*smooth(-.7,.95,bz-sign*followZ):0;
+    const close=active && volley?(1-smooth(2,5,Math.abs(bz)))*(1-smooth(3.2,6,Math.abs(followZ))):0;
+    backRead=lerp(backRead,retreat,damp(retreat>backRead?14:3.5,dt));
+    netRead=lerp(netRead,close,damp(close>netRead?10:4,dt));
     if (!cine) camTargets(tmpV, camLook);
     if (!camReady || cine) { camPos.copy(tmpV); lookS.copy(camLook); camReady = true; }
     else { camPos.lerp(tmpV, damp(3.5, dt)); lookS.lerp(camLook, damp(6, dt)); camLook.copy(lookS); }   // no jerk when the ball turns
@@ -1075,7 +1120,7 @@ export function createScene(canvas, opts = {}) {
     camera.position.copy(camPos);
     if (punch > 0.001) camera.position.lerp(camLook, punch * 0.1);
     if (shakeAmp > 0.002 && dt > 0) camera.position.add(_shk.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
-    const targetFov = cine || reducedMotion.matches ? 0 : 1.65 * clamp01((ballSpeed - 12) / 18);
+    const targetFov = cine || reducedMotion.matches ? 0 : 1.65 * clamp01((ballSpeed - 12) / 18)+1.85*backRead-1.6*netRead;
     speedFov = lerp(speedFov, targetFov, damp(targetFov > speedFov ? 8 : 4, dt));
     const displayFov=scene.userData.portraitFov || baseFov+speedFov;
     if (Math.abs(camera.fov - displayFov) > 0.005) {
@@ -1111,6 +1156,16 @@ export function createScene(canvas, opts = {}) {
     return t;
   }
   const rkGeo = new Fuego.PlaneGeometry(FACE.x1 - FACE.x0, FACE.y1 - FACE.y0).translate((FACE.x0 + FACE.x1) / 2, (FACE.y0 + FACE.y1) / 2, 0);
+  function setUniform(pm,id){
+    if(!pm)return;
+    const kit=id==='ice'?1:id==='coral'?2:0;
+    if(pm.uniform===kit)return;
+    pm.uniform=kit;
+    // Two players may share the same GLB, colour map and material.
+    // Keep this selection on the individual rig, including reflections.
+    pm.model?.traverse(o=>{if(o.isSkinnedMesh)o.userData.uniform=kit;});
+    pm.accent?.color.setHex(kit===1?0x5de9ff:kit===2?0xff613d:0xffffff);
+  }
   function setRacket(pm, r) {
     if (!pm || !pm.paddle || !r) return;
     pm.rkId = r.id;
@@ -1126,6 +1181,7 @@ export function createScene(canvas, opts = {}) {
     pm.rkDecals.mat.map = pm.rkDecals.mat.emissiveMap = racketTexture(r); pm.rkDecals.mat.needsUpdate = true;
   }
   function dispose() {
+    fx.dispose();
     clearTimeout(early); clearTimeout(late);
     window.removeEventListener('resize', resize);
     window.removeEventListener('orientationchange', settle);
@@ -1149,7 +1205,8 @@ export function createScene(canvas, opts = {}) {
     });
     resources.forEach(asset => asset.dispose());
   }
-  return { dispose, setVenue, cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setPortrait, setFollow, shake, zoomPunch, render, setQuality };
+  return { dispose, advanceLight, setVenue, setConditions, setUniform, setWrap:fx.setWrap, setStamina:fx.setStamina, setWallHint:fx.setWallHint,
+    cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setPortrait, setFollow, shake, zoomPunch, render, setQuality };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

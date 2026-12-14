@@ -18,7 +18,8 @@ export function readDefense(tr,players,isBot,receiver,now,rally,retry=false){
     if(!hit)continue;
     if(size===2 && !tr.shot.sv && !isBot(i^1)){
       const human=players[i^1];
-      if(!partnerShouldChase(tr,team,i,p,human,hit,now)){
+      if(tr.call?.slot===i && tr.call.code==='mine')continue;
+      if(!(tr.call?.slot===i && tr.call.code==='yours') && !partnerShouldChase(tr,team,i,p,human,hit,now)){
         // On a long diagonal the human might initially be closer but
         // stay at net. Reassess once on descent, only in the bot's lane.
         if(!retry && tr.shot.kind==='lob' && hit.bx*partnerLane(i,team,human)>.6 &&

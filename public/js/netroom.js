@@ -121,7 +121,7 @@ export function createRoomClient(url) {
       if (m.t === 'hello') { myPeer = m.peer; if (m.key) myKey = m.key; return; }
       if(m.t==='arena'){
         if(m.op==='state'){
-          m.restored=m.id===restoring;
+          m.restored=!!restoring && (m.id===restoring || m.previousId===restoring);
           if(m.restored && !m.spectator && !m.ranked && !m.tour && /^[A-Z0-9]{4}$/.test(m.h.code))
             restoredRoom='pf-'+m.h.code.toLowerCase();
           restoring='';

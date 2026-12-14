@@ -251,12 +251,18 @@ export function createDrawList(api) {
     draws[k+48]=m.roughness ?? 1; draws[k+49]=m.metalness ?? 0;
     draws[k+50]=o.isSprite ? axisLength(mat,0) : o.isPoints ? m.size*0.42 : 0;
     draws[k+51]=o.isSprite ? axisLength(mat,4) : draws[k+50];
+    // Sprite width is always positive. Its negative half is available
+    // for the shirt style, leaving the mirror plane in w untouched.
+    if(o.isSkinnedMesh && o.userData.uniform)draws[k+50]=-o.userData.uniform;
     draws[k+52]=o.receiveShadow ? 1 : 0;
     draws[k+53]=m.fog ? 1 : 0;
     draws[k+54]=m.polygonOffset ? -0.00006 : 0;
     draws[k+55]=m.vertexColors ? 1 : 0;
     if(o.userData.motion && !m.vertexColors) draws.set(o.userData.motion,k+56);
-    else draws.fill(0,k+56,k+64);
+    else {
+      draws.fill(0,k+56,k+64);
+      if(m.userData.wave)draws.set(m.userData.wave,k+56);
+    }
   }
   function collect(scene,cam,quality,time) {
     camera=cam;
@@ -277,7 +283,9 @@ export function createDrawList(api) {
     scene.traverseVisible(visit);
     view[44]=scene.userData.venue||0;
     view[45]=scene.userData.cheer||0;
-    view[46]=scene.userData.portrait?1:0;
+    // Portrait stays above .5. The fractional part carries a slow lighting transition.
+    view[46]=(scene.userData.portrait?1:0)+.25*(scene.userData.lightShift||0);
+    view[47]=(scene.userData.surface||0)+(scene.userData.lowNet?8:0);
     if(quality==='high')reflectPlayers();
     items.sort(order);
     api.upload(view,draws,items.length,bones,palettes);

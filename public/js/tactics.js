@@ -127,7 +127,7 @@ export function chooseShot(ctx) {
   const scored = [];
   for (const c of cand) {
     const power = Math.min(c.power, maxP);
-    const plan = makeShot({ kind: c.kind, p: ball, team, aim: c.aim, power, q: 'good', fx: c.fx || '', feet: c.feet || 0, dry: true });
+    const plan = makeShot({rules:ctx.rules, kind: c.kind, p: ball, team, aim: c.aim, power, q: 'good', fx: c.fx || '', feet: c.feet || 0, dry: true });
     const lx = plan.tx, lz = plan.tz, T = plan.T;
     let score = 0;
     // reach: the speed an opponent needs to get to the ball (bounce + a step past it) in time

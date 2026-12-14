@@ -96,8 +96,8 @@ export function buildArena(scene) {
   };
 }
 
-// A small atlas provides varied silhouettes for both banks of spectators.
-// Each spectator is two triangles. All rows use one geometry and material.
+// One quad shared by both galleries. The instance colour carries the
+// atlas tile origin and luminance. No per-spectator animation uploads.
 function crowd(seats, root, rand) {
   const atlas = canvasTex(1024, 512, g => {
     const shirts = ['#142137','#1e334f','#21304c','#152136','#152740','#56303a','#19405b'];
@@ -129,26 +129,18 @@ function crowd(seats, root, rand) {
       g.restore();
     }
   });
-  const pos=[], uv=[], indices=[],weights=[];
-  for (const [x,y,z] of seats) {
-    const side = Math.abs(z) < 15;
-    const dx = side ? 0 : 0.39, dz = side ? 0.39 : 0;
-    const low=y-0.31, high=low+0.89+rand()*0.22;
-    const i=pos.length/3, tile=Math.floor(rand()*32);
-    const u=(tile%8)/8, v=Math.floor(tile/8)/4;
-    weights.push(0,0,0,0,0,0,1,0,0,1,0,0);
-    pos.push(x-dx,low,z-dz,x+dx,low,z+dz,x+dx,high,z+dz,x-dx,high,z-dz);
-    uv.push(u,v,u+0.125,v,u+0.125,v+0.25,u,v+0.25);
-    indices.push(i,i+1,i+2,i,i+2,i+3);
-  }
-  const geo=new F.BufferGeometry();
-  geo.setAttribute('position',new F.Float32BufferAttribute(pos,3));
-  geo.setAttribute('color',new F.Float32BufferAttribute(weights,3));
-  geo.setAttribute('uv',new F.Float32BufferAttribute(uv,2));
-  geo.setIndex(indices);
-  const people=new F.Mesh(geo,new F.MeshBasicMaterial({
+  const people=new F.InstancedMesh(new F.PlaneGeometry(1,1),new F.MeshBasicMaterial({
     map:atlas, color:0xb5c4db, side:F.DoubleSide, alphaTest:0.42, alphaToCoverage:true
-  }));
+  }),seats.length);
+  const tmp=new F.Object3D(),tileData=new F.Color();
+  for(let i=0;i<seats.length;i++){
+    const [x,y,z]=seats[i],h=.89+rand()*.22,tile=Math.floor(rand()*32);
+    tmp.position.set(x,y-.31+h*.5,z);
+    tmp.scale.set(.78,h,1);tmp.rotation.y=Math.abs(z)<15?Math.PI/2:0;
+    tmp.updateMatrix();
+    people.setMatrixAt(i,tmp.matrix);
+    people.setColorAt(i,tileData.setRGB((tile%8)/8,Math.floor(tile/8)/4,.83+(tile%5)*.09));
+  }
   people.material.userData.fuego=5;
   root.add(people);
   return people;

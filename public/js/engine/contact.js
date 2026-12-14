@@ -1,5 +1,5 @@
 // Local wall coordinates. The normal points in the direction of travel.
-// Keep randomness indexed by shot and step so peers predict the same return.
+// Index randomness by shot and fence contact so peers predict the same return.
 export const glassE = speed => Math.max(0.36, Math.min(0.64, 0.68-0.014*speed));
 
 export function fenceContact(i, vn, vt, vy, hard, rr) {

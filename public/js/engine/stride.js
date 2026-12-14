@@ -56,11 +56,13 @@ export function driveVelocity(p, wx, wz, dt, response = movement.response, profi
   const startX = p.vx, startZ = p.vz;
   const idle = wx === 0 && wz === 0;
   const rate = idle ? Math.max(response, profile.friction) : response;
-  const blend = -Math.expm1(-rate * h);
+  // Traction changes the first step, turn and braking, never top speed.
+  const grip = Number.isFinite(p.grip) ? Math.min(1.25,Math.max(.75,p.grip)) : 1;
+  const blend = -Math.expm1(-rate * grip * h);
   for (let i=0; i<count; i++) {
     const dx = wx - p.vx, dz = wz - p.vz;
     const braking = p.vx * dx + p.vz * dz < 0;
-    const limit = braking ? profile.braking : profile.acceleration;
+    const limit = (braking ? profile.braking : profile.acceleration)*grip;
     const k = Math.min(blend, limit * h / Math.max(Math.hypot(dx,dz), 1e-8));
     p.stepX += (p.vx + .5 * dx * k) * h;
     p.stepZ += (p.vz + .5 * dz * k) * h;
