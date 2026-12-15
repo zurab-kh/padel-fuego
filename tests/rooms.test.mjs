@@ -104,7 +104,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'6.1.14');
+    assert.equal(release.label,'6.1.15');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
@@ -368,8 +368,15 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     await until(()=>errors.length>before,'non participant refused');
     group[2].arena('tournament',{...match,token:users[2]});
     await until(()=>states[2].tour?.id===id,'server tournament launched');
-    group[3].arena('tournament',{...match,token:users[3]});
+    const beforeJoin=states[2].h.sl;
+    const occupied=beforeJoin.find(s=>s[2]==='Racer0')[5];
+    group[3].arena('tournament',{...match,token:users[3],hero:occupied});
     await until(()=>states[3].id===states[2].id && states[2].h.sl.filter(s=>s[0]).length===2,'second seat joined');
+    const afterJoin=states[2].h.sl;
+    assert.equal(afterJoin.find(s=>s[2]==='Racer3')[5],occupied);
+    assert.equal(new Set(afterJoin.map(s=>s[5])).size,4);
+    assert.equal(afterJoin.find(s=>s[2]==='Racer1')[5],beforeJoin.find(s=>s[2]==='Racer1')[5]);
+    assert.deepEqual(states[3].h.sl,afterJoin);
     assert.equal(states[2].h.pts,11);
     for(const action of ['live','result']){
       const res=await fetch(url+'/api/'+path+action,{method:'POST',headers:{'Content-Type':'application/json'},

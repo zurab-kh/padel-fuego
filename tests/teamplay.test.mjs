@@ -9,6 +9,51 @@ import {openingServer,partnerLane} from '../public/js/engine/doubles.js';
 import {supportPosition} from '../public/js/engine/defense.js';
 import {variantStyle} from '../public/js/engine/stride.js';
 
+const male=[0,3,5,6],female=[1,2,4,7];
+function castMatch(names,user=5){
+  return new Match({now:1,slots:[[1,'a','Зураб','','',user],...names.map(n=>[0,'',n,'','',0])]});
+}
+test('Raul uses Jorge unless taken, then a different male model, never Marta',()=>{
+  for(let user=0;user<8;user++)for(const name of ['Рауль','Бот Рауль','Бот Рауль 22','Raul','Raúl']){
+    const g=castMatch([name,'Кармен','Пепа'],user);
+    const ids=g.snapshot(1).sl.map(s=>s[5]);
+    assert.equal(ids[0],user);
+    assert.ok(male.includes(ids[1]),name+' with hero '+user);
+    if(user!==6)assert.equal(ids[1],6);
+    assert.ok(female.includes(ids[2])&&female.includes(ids[3]));
+    assert.equal(new Set(ids).size,4);
+    g.newRally(6);
+    assert.deepEqual(g.snapshot(6).sl.map(s=>s[5]),ids);
+  }
+});
+test('Every named tournament bot gets a compatible hero in singles and when three same-group skins are taken',()=>{
+  for(const [names,group] of [
+    [['Пако','Хави','Начо','Рауль','Хорхе','Диего','Тео','Нико'],male],
+    [['Лола','Кармен','София','Пепа','Лусия','Марта','Ирене','Сара'],female]
+  ]){
+    for(const n of names){
+      const singles=castMatch([n],0);
+      assert.ok(group.includes(singles.slots[1][5]),n);
+      for(const free of group)for(let pos=0;pos<4;pos++){
+        const seats=group.filter(i=>i!==free).map(i=>[1,'p'+i,'Игрок','','',i]);
+        seats.splice(pos,0,[0,'','Бот '+n+' 17','','',pos]);
+        const g=new Match({now:0,tour:{id:'cup'},slots:seats});
+        assert.equal(g.slots[pos][5],free,n);
+        assert.equal(new Set(g.slots.map(s=>s[5])).size,4);
+      }
+    }
+  }
+});
+test('A human named Raul keeps their chosen hero and same-group bot lineups stay distinct',()=>{
+  for(const [names,group] of [[['Рауль','Начо','Пако'],male],[['Лола','Пепа','Кармен'],female]]){
+    const g=castMatch(names,group[0]);
+    assert.deepEqual(g.slots.map(s=>s[5]).sort(),group);
+  }
+  const g=new Match({now:1,slots:[[1,'a','Рауль','','',2],[0,'','Лола','','',2]]});
+  assert.equal(g.slots[0][5],2);
+  assert.ok(female.includes(g.slots[1][5])&&g.slots[1][5]!==2);
+});
+
 test('Equipment is validated per choice and cannot inject a numerical bonus',()=>{
   const build=cleanBuild({role:'defense',shape:'diamond',foam:'soft',pow:200,shoes:'toString'});
   assert.equal(build.shoes,'all');

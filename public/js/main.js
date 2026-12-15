@@ -1,3 +1,4 @@
+import {HEROES,lineupHeroes} from './engine/lineup.js';
 import {dive,canDive,cleanBuild,playerBuild,formationPositions,shotQuality,energyStep,moveScale,shoeGrip,arcadeSkill,applyCall,Chemistry} from './engine/teamplay.js';
 import {clubhouse,voteResult,describe} from './engine/club-ui.js';
 import {courtSettings,normalizeRules} from './engine/conditions.js';
@@ -131,11 +132,6 @@ let pauseAccum = 0, pauseStart = 0;
 let players = [];          // per slot runtime
 // ---- rackets & progression (saved on this device) ----
 import {glassTurn as turnAtGlass} from './engine/performance.js';
-// the playable heroes (looks only: same speed and reach for everyone)
-const HEROES = [
-  { n: 'Пабло', d: 'Мадрид' }, { n: 'Лусия', d: 'Севилья' }, { n: 'Марта', d: 'Барселона' }, { n: 'Диего', d: 'Буэнос-Айрес' },
-  { n: 'Ана', d: 'Валенсия' }, { n: 'Самуэль', d: 'Малага' }, { n: 'Хорхе', d: 'Бильбао' }, { n: 'Ирене', d: 'Пальма' },
-];
 const heroOk = (h) => Number.isInteger(h) && h >= 0 && h < HEROES.length;
 const savedHero = store.get('hero', 0);
 if (!heroOk(savedHero)) store.set('hero', 0);
@@ -159,22 +155,15 @@ function racketOfSlot(i) {
   if (s && s.k === 'human' && s.r) return racketById(s.r);
   return RACKETS[(i * 3 + 1) % RACKETS.length];
 }
-// which hero each player is: mine, a remote player's own choice, bots take heroes nobody else is playing
-function heroOfSlot(i) {
-  if (i === mySlot) return prog.hero;
-  const s = G && G.slots[i];
-  if (s && (s.k === 'human' || G.stage != null || Net.arena) && heroOk(s.h)) return s.h;
-  const used = new Set();
-  for (let k = 0; k < nSlots(); k++) {
-    if (k === mySlot) used.add(prog.hero);
-    else { const o = G.slots[k]; if (o && (o.k === 'human' || G.stage != null || Net.arena) && heroOk(o.h)) used.add(o.h); }
-  }
-  const t = slotTeam(i), pref = t === 0 ? [0, 2][teamSlots(0).indexOf(i)] : [3, 1][teamSlots(1).indexOf(i)];
-  // bots ahead of this one claim theirs first, so every bot gets a different hero
-  for (let k = 0; k < i; k++) if (k !== mySlot && !(G.slots[k] && G.slots[k].k === 'human' && heroOk(G.slots[k].h))) used.add(heroOfSlot(k));
-  for (let n = 0; n < HEROES.length; n++) { const h = ((pref ?? i) + n * 5) % HEROES.length; if (!used.has(h)) return h; }
-  return (pref ?? i) % HEROES.length;
+function matchHeroes(){
+  const fallback=G.mode==='1v1'?[0,3]:[0,2,3,1];
+  return lineupHeroes(G.slots.map((s,i)=>{
+    const mine=i===mySlot;
+    const fixed=mine || (heroOk(s.h) && (s.k==='human' || G.stage!=null || !!Net.arena));
+    return {name:s.n,hero:mine?prog.hero:fixed?s.h:fallback[i],fixed};
+  }));
 }
+
 let pendingLocal = null;   // client-predicted shot awaiting host
 let pendingServe = null;   // my serve: swipe taken, racket winding up (drop, bounce, strike)
 const SERVE_WINDUP = 0.6, BOT_SERVE_AT = 1.15;
@@ -481,14 +470,14 @@ function safeWrap(i){return G.slots[i]?.build?.wrap || (i===mySlot?club.build.wr
 function buildPlayers() {
   players.forEach((p) => scene.removePlayer(p.mesh));
   players = [];
-  const pos = servePositions();
+  const pos = servePositions(),heroes=matchHeroes();
   for (let i = 0; i < nSlots(); i++) {
     const s = G.slots[i];
     const t = slotTeam(i);
     const label = s.k === 'bot' && !/^бот /i.test(s.n) ? s.n + (online?' · бот Про':' · бот') : s.n;
-    const hero = heroOfSlot(i);
+    const hero = heroes[i];
     const cap=i===mySlot?prog.cap:!!s.cap;
-    players.push({ x: pos[i][0], z: pos[i][1], tx: pos[i][0], tz: pos[i][1], vx: 0, vz: 0, speed: 0, yaw: 0, swing: null, prep: null, lastSide: 1, role:s.k, peer:s.peer, name:s.n, choice:s.h, local:i===mySlot, cap, mesh: scene.makePlayer(t, label, i === mySlot, hero,cap) });
+    players.push({ x: pos[i][0], z: pos[i][1], tx: pos[i][0], tz: pos[i][1], vx: 0, vz: 0, speed: 0, yaw: 0, swing: null, prep: null, lastSide: 1, role:s.k, peer:s.peer, name:s.n, choice:s.h, hero, local:i===mySlot, cap, mesh: scene.makePlayer(t, label, i === mySlot, hero,cap) });
   }
 }
 
@@ -806,7 +795,7 @@ function botThink(s, dt, now) {
 function botChoice(s, ball, bounces, overhead, glass) {
   const t = slotTeam(s), d = DIFF[G.diff];
   const opps = teamSlots(1 - t).map((o) => players[o]);
-  return chooseShot({rules:G.rules, ball, team: t, vz:players[s].vz, rally:G.rally, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(heroOfSlot(s)),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
+  return chooseShot({rules:G.rules, ball, team: t, vz:players[s].vz, rally:G.rally, bounces, overhead, glass, opps, style:players[s].mesh?.style||variantStyle(players[s].hero),skill: G.diff, fuego: G.diff === 2 && overhead && Math.random() < 0.15, maxPower: 0.55 + 0.45 * d.power });
 }
 // a bot decides its shot as it sets up (~0.6 s before contact), like a player does: the take-back then already
 // belongs to that stroke (a cortado high, a lob low and open, a bandeja side-on) instead of changing at contact
