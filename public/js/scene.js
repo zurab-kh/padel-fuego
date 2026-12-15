@@ -8,6 +8,7 @@ import { variantStyle, rosterHero } from './engine/stride.js';
 import { accessory, dress } from './engine/roster.js';
 import { makeMotion } from './engine/dynamics.js';
 import { openDisplay } from './engine/native/display.js';
+import { frameWidth, windRibbons, CourtFrame } from './engine/court-read.js';
 import { FrameBudget } from './engine/budget.js';
 import { createTrail } from './engine/trail.js';
 // PADEL FUEGO — Fuego scene: arena, court, players, ball, effects, broadcast camera.
@@ -44,6 +45,7 @@ export function createScene(canvas, opts = {}) {
   let quality = opts.quality || 'high';
   if(!display) throw Error("Fuego requires WebGPU or WebGL2");
   const scene = new Fuego.Scene();
+  const wind=windRibbons(scene);
   scene.background = new Fuego.Color(0x03050d);
   scene.fog = new Fuego.FogExp2(0x060a1c, 0.016);
   const camera = new Fuego.PerspectiveCamera(55, 1, 0.1, 300);
@@ -776,8 +778,8 @@ export function createScene(canvas, opts = {}) {
     // At the far baseline maintain a legible silhouette on short
     // landscape screens. Never change the collision radius or position.
     const distance=Math.hypot(camera.position.x-p[0],camera.position.y-p[1],camera.position.z-p[2]);
-    const radius=distance*Math.tan(camera.fov*Math.PI/360)*5.8/Math.max(1,window.innerHeight);
-    ball.scale.setScalar(mode==='studio'?C.RS/BALL_R:Math.max(1,Math.min(1.48,radius/BALL_R)));
+    const radius=distance*Math.tan(camera.fov*Math.PI/360)*(markers==='sharp'?8.1:5.8)/Math.max(1,window.innerHeight);
+    ball.scale.setScalar(mode==='studio'?C.RS/BALL_R:Math.max(1,Math.min(markers==='sharp'?1.84:1.48,radius/BALL_R)));
     if (!visible) { ballG.visible = false; return; }
     ballG.visible = true;
     ballG.position.set(p[0], p[1], p[2]);
@@ -913,6 +915,15 @@ export function createScene(canvas, opts = {}) {
     m.rotation.x = -Math.PI / 2; m.visible = false; scene.add(m); return m;
   };
   const landing = flatRing(0xffffff);
+  const diamond=flatRing(0xffffff);
+  diamond.geometry.dispose();
+  diamond.geometry=new Fuego.RingGeometry(.34,.48,4);
+  diamond.material.blending=Fuego.NormalBlending;
+  const edge=flatRing(0x07172b);
+  edge.geometry.dispose();
+  edge.geometry=new Fuego.RingGeometry(.305,.508,4);
+  edge.material.blending=Fuego.NormalBlending;edge.material.opacity=.93;
+  edge.renderOrder=2;diamond.renderOrder=3;
   const aimRing = flatRing(0xffffff);
   const spreadDisc = new Fuego.Mesh(new Fuego.CircleGeometry(1, 48), new Fuego.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false }));
   spreadDisc.rotation.x = -Math.PI / 2; spreadDisc.visible = false; scene.add(spreadDisc);
@@ -946,11 +957,18 @@ export function createScene(canvas, opts = {}) {
     svBox.material.opacity = 0.2 + 0.07 * pulse;
     svEdge.material.color.setHex(color); svEdge.material.opacity = 0.65 + 0.25 * pulse;
   }
-  function setLanding(p, color) {
-    if (!p) { landing.visible = false; return; }
-    landing.visible = true; landing.position.set(p[0], 0.02, p[2]);
-    const s = 0.75 + Math.sin(performance.now() / 120) * 0.12; landing.scale.set(s, s, s);
-    landing.material.color.set(color || 0xffffff); landing.material.opacity = 0.4;
+  function setLanding(p, color, seconds=1) {
+    const sharp=markers==='sharp',shown=!!p && markers!=='off';
+    diamond.visible=edge.visible=shown && sharp;landing.visible=shown && !sharp;
+    if(!shown)return;
+    const ring=sharp?diamond:landing;
+    const close=1-clamp01(seconds/.68);
+    const size=(sharp?1.12:.96)-close*.34;
+    ring.position.set(p[0],.022,p[2]);
+    ring.scale.setScalar(size);
+    ring.material.color.set(sharp?0xffffff:color||0xffffff);
+    ring.material.opacity=sharp?1:.48+close*.34;
+    if(sharp){edge.position.copy(ring.position);edge.scale.copy(ring.scale)}
   }
   const setPower=fx.setPower;
   function setTiming(p, r, gold) {
@@ -967,7 +985,19 @@ export function createScene(canvas, opts = {}) {
 
   // ---------- Camera (broadcast, follows own player) ----------
   let viewTeam = 0, shakeAmp = 0, punch = 0, follow = 0, followZ = 8, followB = 0;
-  let backRead=0,netRead=0,volley=false;
+  let backRead=0,netRead=0,volley=false,mate=null,widthRead=0;
+  let markers='standard',intensity=1,wallRead=null;
+  const framing=new CourtFrame();
+  function setBroadcast(strength,mode){
+    intensity=[0,.5,1].includes(strength)?strength:1;
+    markers=mode==='sharp'||mode==='off'?mode:'standard';
+    if(!intensity)shakeAmp=punch=netRead=backRead=speedFov=0;
+    setLanding(null);fx.setWallHint(null);
+  }
+  function setWallHint(e,dt){
+    wallRead=e?.p??null;
+    fx.setWallHint(markers==='off'?null:e,markers==='sharp',dt);
+  }
   const camPos = new Fuego.Vector3(), camLook = new Fuego.Vector3(), tmpV = new Fuego.Vector3();
   let camReady = false;
   // adaptive resolution: the render scale follows the measured frame rate
@@ -1022,10 +1052,20 @@ export function createScene(canvas, opts = {}) {
       out.z+=s*backRead*(portrait?1.52:1.04);
       look.z+=s*backRead*1.72;
       look.x+=(followB-look.x)*backRead*.11;
+      if(widthRead>.01){
+        const back=Math.max(0,widthRead);
+        const mid=(follow+(mate?.x??follow))*.5;
+        const spread=clamp01(back*.45);
+        out.z+=s*back;
+        out.y+=back*.34;
+        out.x+=(mid-out.x)*spread;
+        look.x+=(mid-look.x)*spread*.76;
+        look.y+=back*.24;
+      }
     }
   }
-  function setView(team) { viewTeam = team; camReady = false; netRead=backRead=0; const s = teamSign(team); ends[s].visible = false; ends[-s].visible = true; }
-  function setFollow(x, z, bx = x) { follow = x; followZ = z; followB = bx; }
+  function setView(team) { viewTeam = team; camReady = false; framing.reset();wallRead=null;mate=null;widthRead=netRead=backRead=0; const s = teamSign(team); ends[s].visible = false; ends[-s].visible = true; }
+  function setFollow(x,z,bx=x,other=null) { mate=other;follow = x; followZ = z; followB = bx; }
   window.addEventListener('resize', resize);
   // phones report the new size late after a rotation: re-measure a few times as it settles
   let early, late;
@@ -1039,8 +1079,8 @@ export function createScene(canvas, opts = {}) {
   if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
   applyQuality();
 
-  function shake(a) { if (reducedMotion.matches) return; shakeAmp = Math.max(shakeAmp, a); }
-  function zoomPunch(a) { if (reducedMotion.matches) return; punch = Math.max(punch, a); }
+  function shake(a) { if (reducedMotion.matches) return; shakeAmp = Math.max(shakeAmp, a*intensity); }
+  function zoomPunch(a) { if (reducedMotion.matches) return; punch = Math.max(punch, a*intensity); }
   function setQuality(q) { if (q !== quality) { quality = q; budget.reset(); applyQuality(); } }
 
   // cinematic camera: match intro fly-over
@@ -1092,7 +1132,7 @@ export function createScene(canvas, opts = {}) {
 
   const lookS = new Fuego.Vector3();
   function render(dt, realDt = dt) {
-    if (!dbgCam && budget.measure(realDt)) resize();   // the real frame time independent of hit-stop
+    if (!dbgCam && budget.measure(realDt,quality==='high')) resize();   // the real frame time independent of hit-stop
     updateParticles(dt);
     netUpdate(Math.min(dt, 0.05));
     if(wave[3]>0)wave[3]=Math.max(0,wave[3]-dt);
@@ -1109,8 +1149,11 @@ export function createScene(canvas, opts = {}) {
     // briefly after the glass return. Serve and replay cameras own their shot.
     const sign=teamSign(viewTeam),bz=sign*ballG.position.z;
     const active=!cine && !svBox.visible && ballG.visible && !reducedMotion.matches;
-    const retreat=active?smooth(6.6,9.3,bz)*smooth(-.7,.95,bz-sign*followZ):0;
-    const close=active && volley?(1-smooth(2,5,Math.abs(bz)))*(1-smooth(3.2,6,Math.abs(followZ))):0;
+    const targetWidth=!cine && !svBox.visible && ballG.visible && mate ?
+      frameWidth(follow,mate,ballG.position,sign,camera.aspect):0;
+    widthRead=lerp(widthRead,targetWidth,damp(targetWidth>widthRead?10:2.6,dt));
+    const retreat=active?intensity*smooth(6.6,9.3,bz)*smooth(-.7,.95,bz-sign*followZ):0;
+    const close=active && volley?intensity*(1-smooth(2,5,Math.abs(bz)))*(1-smooth(3.2,6,Math.abs(followZ))):0;
     backRead=lerp(backRead,retreat,damp(retreat>backRead?14:3.5,dt));
     netRead=lerp(netRead,close,damp(close>netRead?10:4,dt));
     if (!cine) camTargets(tmpV, camLook);
@@ -1120,7 +1163,7 @@ export function createScene(canvas, opts = {}) {
     camera.position.copy(camPos);
     if (punch > 0.001) camera.position.lerp(camLook, punch * 0.1);
     if (shakeAmp > 0.002 && dt > 0) camera.position.add(_shk.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp * 0.5));
-    const targetFov = cine || reducedMotion.matches ? 0 : 1.65 * clamp01((ballSpeed - 12) / 18)+1.85*backRead-1.6*netRead;
+    const targetFov = cine || reducedMotion.matches ? 0 : intensity*1.65 * clamp01((ballSpeed - 12) / 18)+1.85*backRead-1.6*netRead;
     speedFov = lerp(speedFov, targetFov, damp(targetFov > speedFov ? 8 : 4, dt));
     const displayFov=scene.userData.portraitFov || baseFov+speedFov;
     if (Math.abs(camera.fov - displayFov) > 0.005) {
@@ -1128,8 +1171,13 @@ export function createScene(canvas, opts = {}) {
       camera.updateProjectionMatrix();
     }
     camera.lookAt(camLook);
+    if(!cine && !svBox.visible && ballG.visible && !scene.userData.portrait && camera.aspect<1)
+      framing.fit(camera,dt,follow,followZ,ballG.position,wallRead,mate);
+    else framing.reset();
     scene.userData.cheer=Math.max(0,(scene.userData.cheer||0)-dt*0.83);
     visualTime += dt;
+    wind(conditions.windX,visualTime,reducedMotion.matches,sign);
+    scene.userData.leanGlass=budget.lean && !dbgCam && !scene.userData.portrait;
     arena.view(camera.position.z);
     display.render(scene,camera,visualTime);
   }
@@ -1205,8 +1253,8 @@ export function createScene(canvas, opts = {}) {
     });
     resources.forEach(asset => asset.dispose());
   }
-  return { dispose, advanceLight, setVenue, setConditions, setUniform, setWrap:fx.setWrap, setStamina:fx.setStamina, setWallHint:fx.setWallHint,
-    cheer, quality: () => quality, metrics: display.metrics, setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setPortrait, setFollow, shake, zoomPunch, render, setQuality };
+  return { dispose, advanceLight, setVenue, setConditions, setUniform, setWrap:fx.setWrap, setStamina:fx.setStamina, setWallHint, setBroadcast,
+    cheer, quality: () => quality, metrics:()=>({...display.metrics(),fps:budget.fps,p50:budget.p50,p95:budget.p95,p99:budget.p99,leanGlass:!!scene.userData.leanGlass}), setRacket, leftPalm, setServeBox, CAMW, resize, scene, camera, debugCam, knob, prewarm, skipIntro, loadAssets, netHit, fenceHit, setAim, ballImpact, bounceMark, intro, fps: () => budget.fps, makePlayer, removePlayer, posePlayer, setBall, sparks, ripple, setLanding, setTiming, setPower, setView, setPortrait, setFollow, shake, zoomPunch, render, setQuality };
 }
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }

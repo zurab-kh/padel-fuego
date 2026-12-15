@@ -67,18 +67,65 @@ export function formationPositions(count,srv,points,slots){
   }
   return state;
 }
+export const botCallMs=420;
 export function applyCall(g,slot,code,now){
   if(!g.traj || g.phase!=='rally' || g.slots.length!==4)return false;
   const handoff=code==='mine'||code==='yours';
   if(handoff && (g.shot.sv||g.shot.team===Math.floor(slot/2)))return false;
   const mate=slot^1;
   if(g.slots[mate].k==='human'||g.slots[mate][0])return false;
+  // Keep cues on the private flight, never on a broadcast shot or on the
+  // player. A new point, rewind or second serve cannot inherit stale orders.
+  if(!handoff){
+    if(code!=='lob' && code!=='net' && code!=='glass')return false;
+    const cues=g.traj.cues??=[];
+    const cue=cues[mate]??={};
+    // Lob applies to the pair's next return, even if the ball is travelling
+    // away. Stance lasts through the next two strokes unless superseded.
+    if(code==='lob')cue.lob=true;
+    else cue.stance={code,through:g.shot.s+2};
+    return true;
+  }
   g.traj.call={slot:mate,code};
-  if(g.planBots && handoff){
+  if(g.planBots){
     g.planBots(now,true);
     if(code==='mine')g.plan=null;
   }
   return true;
+}
+
+export function carryCalls(previous,next){
+  // Confirmation of the same predicted contact isn't a new tactical turn.
+  if(previous && next.shot.s===previous.shot.s && next.shot.by===previous.shot.by){
+    next.cues=previous.cues;
+    next.call=previous.call;
+    return next;
+  }
+  if(!previous?.cues || next.shot.sv || next.shot.s!==previous.shot.s+1)return next;
+  for(let i=0;i<4;i++){
+    const cue=previous.cues[i];
+    if(!cue)continue;
+    const stance=cue.stance?.through>=next.shot.s?cue.stance:undefined;
+    const lob=!!cue.lob && next.shot.team!==Math.floor(i/2);
+    if(lob || stance)(next.cues??=[])[i]={stance,lob};
+  }
+  return next;
+}
+
+// Place a requested lob in the less defended back corner. Project each
+// opponent's first step; a straight high ball is safer on a very low pickup.
+export function calledLob(pick,tr,slot,ball,players){
+  if(!tr.cues?.[slot]?.lob || ball[1]>1.75 || Math.abs(ball[2])<=1.65)return pick;
+  const first=slot<2?2:0,sign=slot<2?1:-1;
+  let left=Infinity,right=Infinity;
+  for(let i=first;i<first+2;i++){
+    const p=players[i],x=p.x+.27*(p.vx||0),z=p.z+.27*(p.vz||0)+sign*8.6;
+    left=Math.min(left,Math.hypot(x+2.55,z));
+    right=Math.min(right,Math.hypot(x-2.55,z));
+  }
+  const width=ball[1]<.5?.32:.58;
+  const aim=Math.abs(right-left)<.45?pick.aim*.48:Math.sign(right-left)*sign*width;
+  return {...pick,kind:'lob',power:.6,aim,feet:0,fx:''};
 }
 export function pairShape(a,b){
   const width=Math.abs(a.x-b.x),depth=Math.abs(a.z-b.z);

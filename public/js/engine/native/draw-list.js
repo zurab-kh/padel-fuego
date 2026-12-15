@@ -286,7 +286,7 @@ export function createDrawList(api) {
     // Portrait stays above .5. The fractional part carries a slow lighting transition.
     view[46]=(scene.userData.portrait?1:0)+.25*(scene.userData.lightShift||0);
     view[47]=(scene.userData.surface||0)+(scene.userData.lowNet?8:0);
-    if(quality==='high')reflectPlayers();
+    if(quality==='high' && !scene.userData.leanGlass)reflectPlayers();
     items.sort(order);
     api.upload(view,draws,items.length,bones,palettes);
     return items;

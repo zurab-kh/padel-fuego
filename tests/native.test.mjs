@@ -97,7 +97,12 @@ test('integer fence scatter has stable mesh and post vectors after wire roundtri
     const shot={p:[4,.25,z],v:[9,-3,-1],sd:8111,team:0,t0:0};
     const tr=computeTraj(shot);
     assert.equal(tr.events[1].type,type);
-    const k=3*(Math.floor(tr.events[1].t/C.DT)+5);
+    // Sample the original regression point at tick 35, independently
+    // of the exact time of contact within tick 31.
+    const hit=tr.events[1], k=3*35;
+    assert.ok(Math.abs(hit.t-.13154718)<1e-8);
+    assert.equal(hit.p[0],C.W-C.R);
+    assert.ok(tr.P[3*32]<hit.p[0] && tr.P[k]<tr.P[3*32]);
     assert.ok(Math.abs(tr.P[k]-expected)<1e-5);
     const wire=JSON.parse(JSON.stringify({...shot,t0:1771200000}));
     assert.deepEqual(computeTraj(wire).P,tr.P);

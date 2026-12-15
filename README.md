@@ -1,4 +1,6 @@
-# Padel Fuego 6.1.15 · Pro Tour
+# Padel Fuego 6.1.16 · Pro Tour
+
+[Вместе на корте · 8 направлений обновления и результаты проверок](UPDATE-6.1.16-RU.md)
 
 Для Windows-архива см. [START-RU.txt](START-RU.txt). [Устройство движка и тесты](ENGINE.md). [Парная игра и сетевой протокол 6.1.13–6.1.14](TEAMPLAY-RU.md).
 

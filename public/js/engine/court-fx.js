@@ -162,14 +162,25 @@ export function courtFx(scene){
   const guide=new F.Mesh(new F.BoxGeometry(.016,1,.016),
     new F.MeshBasicMaterial({color:0x7be6fc,transparent:true,opacity:.53,depthWrite:false}));
   guide.visible=false;guide.renderOrder=4;scene.add(guide);
-  function setWallHint(e){
+  const triangle=marker(.115,.21,0xffbc53);
+  triangle.geometry.dispose();
+  triangle.geometry=new F.RingGeometry(.117,.228,3);
+  triangle.rotation.z=Math.PI/2;
+  triangle.name='Fence intercept';
+  function setWallHint(e,sharp=false,seconds=1){
     const p=e?.p,n=e?.n;
-    hint.visible=!!p && !!n && p[1]>=0 && p[1]<=3.05;
-    guide.visible=hint.visible && p[1]>.22;
-    if(!hint.visible)return;
+    const fence=e?.type==='post'||e?.type==='mesh';
+    const shown=!!p && !!n && p[1]>=0 && p[1]<=(fence?4.05:3.05);
+    hint.visible=shown && !fence;triangle.visible=shown && fence;
+    guide.visible=shown && p[1]>.22;
+    if(!shown)return;
     const x=p[0]+.061*n[0],z=p[2]+.061*n[2];
-    hint.position.set(x,p[1],z);
-    hint.rotation.y=Math.atan2(n[0],n[2]);
+    const ring=fence?triangle:hint;
+    ring.position.set(x,p[1],z);
+    ring.rotation.y=Math.atan2(n[0],n[2]);
+    ring.scale.setScalar((sharp?1.34:1)*(1+Math.max(0,.35-seconds)*.65));
+    ring.material.color.setHex(fence?0xffbe38:sharp?0xffffff:0x9bfeff);
+    guide.material.color.copy(ring.material.color);
     const h=Math.max(.02,p[1]-.19);
     guide.position.set(x,.5*h,z);guide.scale.y=h;
   }

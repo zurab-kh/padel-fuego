@@ -79,6 +79,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     for(const f of ['js/news.js','changelog.json','js/engine/native/webgl.js','js/engine/native/webgpu.js','js/engine/core/index.js','js/engine/core/glb.js','js/engine/core/motion.js','js/vendor/meshopt.js',
       'tour.css','assets/models/cap.glb','assets/models/athletes.webp',
       'js/engine/athletes.js','js/engine/native/athlete-light.js',
+      'js/engine/matchbook.js','js/engine/review-ui.js','js/engine/court-read.js',
       ...Array.from({length:8},(_,i)=>'assets/heroes/h'+(i+1)+'.webp'),
       ...['miami','barcelona','dubai','cover'].map(n=>'assets/tour/'+n+'.webp')]){
       const asset=m.files['/'+f];
@@ -104,7 +105,7 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     const sw=await fetch(url+'/sw.js');
     assert.equal(sw.status,200);assert.match(await sw.text(),/caches\.open/);
     const release=await (await fetch(url+'/asset-manifest.json')).json();
-    assert.equal(release.label,'6.1.15');
+    assert.equal(release.label,'6.1.16');
     for(const [file,asset] of Object.entries(release.files)){
       const response=await fetch(url+file+'?pfu='+asset.h);
       assert.equal(response.status,200,file);
@@ -355,6 +356,91 @@ test('isolated HTTP release and WebSocket room under two-way latency', {timeout:
     group.slice(1).forEach(c=>c.arena('leave'));
     await Promise.all(party.map(r=>r.leave()));
     await sleep(200);
+  });
+
+  await t.test('warm-up admits late friends between balls and closes admissions for the scored match',async()=>{
+    const room='pf-late',host=await group[0].join(room),captain=me(host);
+    const partner=await group[2].join(room);
+    const sl=[[1,captain,'Captain','start','',5],[0,'','Рауль'],[1,me(partner),'Receiver'],[0,'','Пепа']];
+    const rules={surface:'beach',mod:'wind'};
+    group[0].arena('start',{room,sl,city:2,rules,warmup:true});
+    await until(()=>states[0].h.code==='LATE','warm-up started');
+    const {id,h}=states[0],{rid,pa}=h;
+    const admission=[];
+    const off=group[1].onArena(p=>{if(p.op==='admission')admission.push(p)});
+    const request=(i,n)=>group[i].arena('joinWarmup',{room,n,h:6,r:'start',cap:true,build:{shape:'diamond'},city:0,rules:{mod:'turbo'}});
+    request(1,'Outsider');
+    await until(()=>admission.at(-1)?.reason,'missing room membership rejected');
+    const guest=await group[1].join(room);
+    for(let i=0;i<10;i++){
+      const name='Late'+i;
+      request(1,name);
+      await until(()=>states[0].h.sl[1][2]===name && states[1].id===id && states[1].h.sl[1][2]===name,'seat '+i);
+      const s=states[1].h;
+      assert.equal(s.sl[1][1],me(guest));
+      assert.equal(s.sl[1][5],6);
+      assert.equal(s.sl[1][6],true);
+      assert.equal(s.sl[1][7].shape,'diamond');
+      assert.equal(s.pa,pa);
+      assert.equal(s.rid,rid);
+      assert.equal(s.srv,0);
+      assert.equal(s.seq,0);
+      assert.equal(s.city,2);
+      assert.deepEqual(s.rules,rules);
+      group[1].arena('leave');
+      await until(()=>!states[0].h.sl[1][0],'seat released');
+    }
+    // Let the human receiver miss the ball so the next serve is deterministic.
+    await until(()=>group[0].serverNow()>pa,'ready after intro');
+    const ts=group[0].serverNow();
+    group[0].arena('input',{id,rid,ts,hit:{s:1,t0:ts,kind:'serve',power:.6,aim:0}});
+    await until(()=>states[0].h.ph==='rally','ball in play');
+    request(1,'Friend');
+    await until(()=>states[1].spectator && states[1].nextSeat===1,'live view before handoff');
+    assert.equal(states[1].h.sl[1][0],0);
+    group[1].arena('begin',{id});
+    await until(()=>states[1].h.rid===rid+1 && !states[1].spectator,'friend seated on next serve');
+    assert.equal(states[1].id,id);
+    assert.equal(states[1].h.srv,1);
+    assert.equal(states[1].h.sl[1][2],'Friend');
+    assert.deepEqual(states[1].h.sc,[0,0,0,0,0]);
+    // The last place stays reserved through a concurrent join. Cancelling
+    // frees it immediately, even if the captain starts before the next serve.
+    const fourth=await group[3].join(room),standIn=clients[1],fifth=await standIn.join(room);
+    let full,late;
+    const watch=standIn.onArena(p=>{
+      if(p.op==='admission')full=p.reason;
+      if(p.op==='state')late=p;
+    });
+    const serve=group[1].serverNow();
+    group[1].arena('input',{id,rid:rid+1,ts:serve,hit:{s:2,t0:serve,kind:'serve',power:.6,aim:0}});
+    await until(()=>states[0].h.ph==='rally','late friend can serve');
+    request(3,'Reserve');
+    await until(()=>states[3].nextSeat===3,'last seat reserved');
+    standIn.arena('joinWarmup',{room,n:'Newcomer',h:0});
+    await until(()=>full,'overbooking blocked');
+    await fourth.leave();
+    await until(()=>!states[0].viewers,'reservation cancelled');
+    standIn.arena('joinWarmup',{room,n:'Newcomer',h:0});
+    await until(()=>late?.nextSeat===3,'new reservation');
+    group[0].arena('begin',{id});
+    await until(()=>states[1].previousId===id && !states[1].h.warmup,'friend starts match');
+    await until(()=>late.previousId===id && !late.spectator,'reserved guest starts match');
+    assert.equal(late.h.sl[3][1],me(fifth));
+    assert.equal(late.h.sl[3][2],'Newcomer');
+    assert.equal(late.viewers,0);
+    watch();standIn.arena('leave');await fifth.leave();
+    assert.deepEqual(states[1].h.rules,rules);
+    assert.equal(states[1].h.sl[1][1],me(guest));
+    group[1].arena('leave');
+    await until(()=>states[0].previousId===id && !states[0].h.sl[1][0],'vacant place in live match');
+    const seen=admission.length;
+    request(1,'Too late');
+    await until(()=>admission.length>seen && admission.at(-1).reason,'scored match closed');
+    off();
+    for(const i of [0,2])group[i].arena('leave');
+    await Promise.all([host.leave(),guest.leave(),partner.leave()]);
+    await sleep(180);
   });
 
   await t.test('server binds tournament seats to accounts and blocks client score submission',async()=>{

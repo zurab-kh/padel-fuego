@@ -21,9 +21,9 @@ function insets() {
 
 export const fit = { k: 1, hk: 1, lay: 'port', form: 'phone' };
 
-// When the layout moves (rotation, resize), a tap aimed at the old layout must not press whatever button is
-// under the finger now: clicks whose touch began before the move, or that land right after it, are dropped.
-let layoutKey = '', layoutAt = -1e9, downAt = -1e9;
+// A tap that spans a rotation belongs to the old layout. A fresh tap can
+// act immediately, including while the browser is settling its safe areas.
+let layoutKey='',layoutRevision=0,downRevision=0;
 function classify() {
   const w = innerWidth, h = innerHeight, ins = insets();
   const uw = Math.max(1, w - ins.l - ins.r), uh = Math.max(1, h - ins.t - ins.b);
@@ -32,7 +32,7 @@ function classify() {
   // after a rotation and while Safari's bars move; treating every width change as a new layout swallowed taps on
   // buttons in landscape. The on-screen keyboard changes only the height and never counts.
   const key = land ? 'land' : 'port';
-  if (layoutKey && key !== layoutKey) { layoutAt = performance.now(); window.dispatchEvent(new Event('pf-relayout')); }
+  if (layoutKey && key !== layoutKey) { layoutRevision++; window.dispatchEvent(new Event('pf-relayout')); }
   layoutKey = key;
   const short = Math.min(w, h);
   const form = short < 520 ? 'phone' : (matchMedia('(pointer: fine)').matches && short >= 700 ? 'desk' : 'tablet');
@@ -97,10 +97,12 @@ export function refit() {
 }
 
 function guardInput() {
-  addEventListener('pointerdown', () => { downAt = performance.now(); }, { capture: true });
+  addEventListener('pointerdown',e=>{
+    if(e.isPrimary!==false)downRevision=layoutRevision;
+  },{capture:true});
   addEventListener('click', (e) => {
-    const now = performance.now();
-    if (downAt < layoutAt || now - layoutAt < 300) { e.preventDefault(); e.stopImmediatePropagation(); }
+    // Keyboard and assistive activation have no matching pointerdown.
+    if (e.detail>0 && downRevision!==layoutRevision) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, { capture: true });
   // no pinch / double-tap zoom anywhere in the game (iOS ignores the viewport tag and touch-action for pinch)
   const stop = (e) => e.preventDefault();

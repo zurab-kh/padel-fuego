@@ -551,7 +551,7 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
       <div class="tr"><i class="dot" style="background:var(--cyan)"></i><span class="tn" id="tn1">КОМАНДА 2</span><i class="srv" id="sv1"></i><span class="gm" id="g1">0</span><span class="pt" id="p1">0</span></div>
       <div class="oro hidden" id="oro">PUNTO DE ORO</div>
     </div>
-    <div class="netstat" id="netstat"></div>
+    <div class="netstat" id="netstat"></div><div id="frameMeter" hidden></div>
   </div>
   <div id="toast"></div>
   <div id="shotchip" class="glass"></div>
@@ -714,6 +714,7 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
   <div class="screen-inner">
     <div class="head"><button id="profileBack" class="iconbtn glass" aria-label="Назад"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div><div class="h1 disp skew">МОЙ ПРОФИЛЬ</div><div id="localName" class="sub"></div></div></div>
     <div class="lbl">На этом устройстве</div><div id="personal"></div>
+    <details id="logWrap" hidden><summary>Последние матчи</summary><div id="matchLog"></div></details>
     <div class="lbl">Мировая лига</div>
     <div class="leagueCard"><strong id="leagueRank">Серебро · 1000</strong><div id="leagueStats"></div><div id="duoStats"></div></div>
     <div class="lbl">Рейтинг игроков</div>
@@ -839,13 +840,39 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
   </div>
 </section>
 
+<dialog id="review" aria-labelledby="reviewTitle">
+  <header><div><div id="reviewWhere"></div><h2 id="reviewTitle"></h2></div>
+    <button id="reviewClose" aria-label="Закрыть разбор" autofocus><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div class="reviewBody">
+    <section>
+      <h3>Карта ударов <small>без подач</small></h3>
+      <div id="reviewTabs" role="group" aria-label="Чьи удары показать"><button>Я</button><button>Напарник</button><button>Соперник</button></div>
+      <div class="courtMap"><div id="reviewCourt" role="group" aria-label="Место контакта с мячом. Сетка сверху, вид со стороны бьющего"></div></div>
+      <div id="reviewRead"></div>
+    </section>
+    <section>
+      <h3>Выиграно очков</h3>
+      <div id="reviewRates"></div>
+      <h3>Последние очки</h3>
+      <div id="reviewRun" role="img"></div>
+      <b id="reviewStreak"></b>
+      <div id="reviewLength"></div>
+      <div id="reviewPair" hidden></div>
+    </section>
+  </div>
+</dialog>
+
 <!-- RESULTS -->
 <section class="screen hidden" id="results" style="background:radial-gradient(circle at 50% 20%,#1b1440,var(--bg) 70%)">
   <div class="screen-inner">
     <div class="res-title disp skew fuego-text" id="resTitle">ПОБЕДА!</div>
     <div class="res-score disp skew" id="resScore">4<span class="dash">–</span>2</div>
     <div class="xpbox glass hidden" id="xpBox"><div class="xp-head"><b id="xpGain">+0 XP</b><span id="xpLvl">Уровень 1</span></div><div class="xp-bar"><i id="xpFill"></i></div><div class="xp-parts" id="xpParts"></div><div class="xp-unlock hidden" id="xpUnlock"></div></div>
-    <button class="btn btn-secondary hidden" id="watchReplay"><span>Повтор розыгрыша</span></button>
+    <div id="resultTools">
+      <button class="btn btn-secondary hidden" id="reviewOpen"><span>Разбор матча</span></button>
+      <button class="btn btn-secondary hidden" id="watchReplay"><span>Повтор розыгрыша</span></button>
+    </div>
     <div class="card glass" id="resStats"></div>
     <div class="spacer"></div>
     <div class="res-actions">
@@ -910,7 +937,21 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
 <!-- SETTINGS -->
 <section class="screen hidden" id="settings" style="background:var(--bg)">
   <div class="screen-inner">
-    <div class="head"><button class="iconbtn glass" id="setBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">НАСТРОЙКИ</div></div>
+    <div class="head"><button class="iconbtn glass" id="setBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">НАСТРОЙКИ</div><button id="viewOptions" aria-controls="viewPanel" aria-pressed="false">Камера и мяч</button></div>
+    <div id="viewPanel" hidden>
+      <div class="set-group">
+        <div class="lbl">Движение камеры</div>
+        <div class="seg small" id="motionSeg" role="group" aria-label="Движение камеры"><button data-v="0">Без зума</button><button data-v="0.5">Мягкое</button><button data-v="1">Полное</button></div>
+        <div class="lbl">Метки отскока</div>
+        <div class="seg small" id="markersSeg" role="group" aria-label="Метки отскока"><button data-v="off">Выкл.</button><button data-v="standard">Обычные</button><button data-v="sharp">Контраст</button></div>
+        <p class="note">В контрастном режиме мяч крупнее. Ромб отмечает пол, кольцо — стекло, треугольник — ограждение.</p>
+      </div>
+      <div class="set-group">
+        <div class="lbl">Частота кадров и сеть</div>
+        <div class="seg small" id="monitorSeg" role="group" aria-label="Показатели в матче"><button data-v="0">Скрыть</button><button data-v="1">В матче</button></div>
+        <div id="frameSummary" class="note"></div>
+      </div>
+    </div>
     <div class="set-group">
       <div class="lbl">Управление</div>
       <div class="seg" id="leftySeg"><button data-v="0" class="on">Правша</button><button data-v="1">Левша</button></div>

@@ -122,7 +122,7 @@ export function createRoomClient(url) {
       if(m.t==='arena'){
         if(m.op==='state'){
           m.restored=!!restoring && (m.id===restoring || m.previousId===restoring);
-          if(m.restored && !m.spectator && !m.ranked && !m.tour && /^[A-Z0-9]{4}$/.test(m.h.code))
+          if(m.restored && (!m.spectator || m.nextSeat!=null) && !m.ranked && !m.tour && /^[A-Z0-9]{4}$/.test(m.h.code))
             restoredRoom='pf-'+m.h.code.toLowerCase();
           restoring='';
           remember(m.h.ph==='over'?'':m.id);

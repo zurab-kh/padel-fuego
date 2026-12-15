@@ -63,3 +63,55 @@ export function ballCorrection(ms,tau) {
   const tail=Math.max(0,x-2);
   return (1+2*x)*Math.exp(-2*x)*(1-tail*tail*(3-2*tail));
 }
+
+// Snapshot timestamps and receipt times have separate origins, but identical
+// units. Measure the variation in transit time once per source packet. A burst
+// of extra server frames on contact is not network jitter.
+export class Playout {
+  constructor(){this.reset()}
+  reset(){
+    this.stamp=this.receipt=this.age=null;
+    this.deferred=false;
+    this.jitter=.006;
+    this.target=.08;
+  }
+  observe(stamp,receipt,age,stalled=false){
+    if(!Number.isFinite(stamp)||!Number.isFinite(receipt)||(this.stamp!=null && stamp<=this.stamp))return;
+    const sent=this.stamp==null?0:stamp-this.stamp;
+    const elapsed=receipt-this.receipt;
+    this.stamp=stamp;this.receipt=receipt;
+    if(stalled||elapsed<0){this.deferred=true;return}
+    const skip=this.deferred;
+    this.deferred=false;
+    if(sent>.5 || (sent>0 && elapsed>.5)){this.jitter=.006;this.age=null}
+    else if(sent>0 && !skip){
+      const diff=Math.min(.14,Math.abs(elapsed-sent));
+      this.jitter+=(diff-this.jitter)*(diff>this.jitter?.22:.07);
+    }
+    if(Number.isFinite(age)){
+      const sample=Math.min(.35,Math.max(0,age));
+      this.age=this.age==null?sample:this.age+(sample-this.age)*(sample>this.age?.24:.045);
+    }
+    // A normal update covers 50 ms. Reserve substantially more space only
+    // when the arrival stream actually needs it.
+    this.target=Math.min(.32,Math.max(.063,(this.age??.025)+.049+this.jitter*1.7));
+  }
+}
+// Slew just the presentation of remote actors. A late clock sync may adjust
+// serverNow between frames. Never feed a negative delta to the animation.
+export function remoteTime(p,now,delay,dt){
+  const wanted=now-delay,prev=p.lastRt;
+  if(prev==null||Math.abs(wanted-prev)>.48)return wanted;
+  const step=Math.max(0,dt);
+  return prev+Math.max(.78*step,Math.min(1.18*step,wanted-prev));
+}
+
+// Bring the visual ball back to the physical path *by* the next impact.
+// Otherwise a long correction makes it appear to bounce off thin air.
+export function correctionDuration(events,elapsed,tau){
+  for(const e of events){
+    if(e.t<=elapsed || !['floor','glass','mesh','post','net','tape'].includes(e.type))continue;
+    return Math.max(1,Math.min(tau,(e.t-elapsed)*1000/(3*1.18)));
+  }
+  return tau;
+}

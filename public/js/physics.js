@@ -99,6 +99,30 @@ export function sideWall(az) {
 const inDoor = (az, y) => az <= COURT.doorZ[1] && y < COURT.doorH && (az >= COURT.doorZ[0] || y > 1.02);
 const nearPost = (u) => Math.abs(u - Math.round(u / COURT.postEvery) * COURT.postEvery) < 0.07;
 
+// Contacts are only split when the next integration interval intersects
+// a surface. The tiny tolerance merges numerical ties, not successive hits.
+const TIE = 1e-10, SKIN = 1e-8;
+const SIDE=1, BACK=2, CORNER=3, TURF=4, NET=5;
+const SIDE_LIMIT=C.W-C.R, BACK_LIMIT=C.L-C.R;
+
+function glassImpact(s,nx,nz) {
+  const speed = Math.abs(nx ? s.vx : s.vz);
+  impact(s,nx,0,nz,glassE(speed),C.MU_GLASS);
+}
+
+// A genuine two-pane contact has no "first" wall. Average the two
+// dissipative impulse sequences, including their angular velocities.
+// This avoids biasing a bisector shot toward one wall (or adding energy).
+function cornerImpact(s,nx,nz) {
+  const alt={...s};
+  glassImpact(s,nx,0);
+  glassImpact(s,0,nz);
+  glassImpact(alt,0,nz);
+  glassImpact(alt,nx,0);
+  s.vx=(s.vx+alt.vx)*.5; s.vy=(s.vy+alt.vy)*.5; s.vz=(s.vz+alt.vz)*.5;
+  s.wx=(s.wx+alt.wx)*.5; s.wy=(s.wy+alt.wy)*.5; s.wz=(s.wz+alt.wz)*.5;
+}
+
 /**
  * Simulate a shot from its start until MAX_T, with padel rules.
  * shot: { t0, p:[x,y,z], v:[vx,vy,vz], tp (topspin units), sp (launch lateral accel, m/s²), team, kind, fx, sv (serve), bx (serve box x sign), sd (scatter seed), rules? }
@@ -125,37 +149,108 @@ export function computeTraj(shot, preview=false) {
   // a serve that touched the net and landed in the box is a let — unless it then hits the fence before its second
   // bounce (FIP): that is a fault. So the let is only decided once the ball is done; until then nobody plays it.
   let letAt = -1;
-  const setOutcome = (i, winner, reason) => {
+  const setOutcome = (t, winner, reason) => {
     if (outcome) return;
-    if (letAt >= 0 && reason !== 'malla') { outcome = { t: i * DT, winner: -1, reason: 'let', fault: false }; return; }
-    outcome = { t: i * DT, winner, reason, fault: !!shot.sv && winner === recv };
+    if (letAt >= 0 && reason !== 'malla') { outcome = { t, winner: -1, reason: 'let', fault: false }; return; }
+    outcome = { t, winner, reason, fault: !!shot.sv && winner === recv };
   };
   const seed = shot.sd || 1;
   let fenceHits = 0;
   const rr = (i, k) => hr(seed, i, k);
   let stuck = false, netTouched = false;
-  const wallHit = (i, kind, side, px, py, pz, nx, nz, speed) => {
-    events.push({ t: i * DT, type: kind, p: [px, py, pz], n: [nx, 0, nz], speed });
+  const wallHit = (t, kind, nx, nz, speed) => {
+    events.push({ t, type: kind, p: [x,y,z], n: [nx, 0, nz], speed });
     if (outcome) return;
-    const glass = kind === 'glass';
-    if (side === recv && bounces === 0) setOutcome(i, recv, 'pared');          // opponent's wall before the bounce
-    else if (side === team && !glass && !crossed) setOutcome(i, recv, 'propia'); // own fence: lose the point
-    else if (shot.sv && !glass && bounces >= 1) setOutcome(i, recv, 'malla');    // serve touching the fence
-    else if (stuck && bounces >= 1) setOutcome(i, team, 'enganchada');          // stuck in the fence
+    const glass = kind === 'glass', side = sideOf(z);
+    if (side === recv && bounces === 0) setOutcome(t, recv, 'pared');
+    else if (side === team && !glass && !crossed) setOutcome(t, recv, 'propia');
+    else if (shot.sv && !glass && bounces >= 1) setOutcome(t, recv, 'malla');
+    else if (stuck && bounces >= 1) setOutcome(t, team, 'enganchada');
   };
   // Welded mesh swallows pace and scatters the ball; posts and frames kick it hard and wild.
   // Deterministic per shot (seeded), so every client sees the same bounce.
   const fenceBounce = (vn,vt,vy,hard) => {
     const hit = ++fenceHits;
     const velocity = fenceContact(hit,vn,vt,vy,hard,rr);
+    // Keep spin scatter inside the energy left after the linear rebound.
+    // At a slow clip, a fixed random kick can otherwise spin up a dead
+    // ball and send it sideways on its next contact with the turf.
+    const inertia=C.ALPHA*C.RS*C.RS;
+    const incoming=vn*vn+vt*vt+vy*vy+inertia*(st.wx*st.wx+st.wy*st.wy+st.wz*st.wz);
+    const [normal,tangent,up]=velocity;
+    const left=Math.max(0,incoming-(normal*normal+tangent*tangent+up*up));
     const k = 0.1 + 0.3 * rr(hit, 7);
     st.wx = st.wx * k + (rr(hit, 8) - 0.5) * 120;
     st.wy = st.wy * k + (rr(hit, 9) - 0.5) * 120;
     st.wz *= k;
+    const spin=inertia*(st.wx*st.wx+st.wy*st.wy+st.wz*st.wz);
+    if(spin>left){
+      const scale=Math.sqrt(left/spin);
+      st.wx*=scale;st.wy*=scale;st.wz*=scale;
+    }
     if (!hard && rr(hit,6)<.04) stuck=true;
     return velocity;
   };
 
+  const hitFloor = t => {
+    const imp=-st.vy;
+    const drop=floorCount===0 && shot.kind==='drop';
+    const e=clamp(.84-.011*imp,.5,.84)+court.floorDelta;
+    if(floorCount===0 && shot.fx==='por3' && !exited && sideOf(z)===recv){
+      st.vy=13.2; st.vx=(x>=0?1:-1)*7.8; st.vz*=.3;
+    } else impact(st,0,1,0,drop?Math.min(e,.6):e,drop?.6:court.floorMu);
+    if(Math.abs(st.vy)<.7)st.vy=0;
+    floorCount++;
+    if(!exited || (!outcome && exitReason))events.push({t,type:'floor',p:[x,y,z],speed:imp});
+    if(outcome)return;
+    if(exited){
+      if(exitReason)setOutcome(t,team,exitReason);
+      return;
+    }
+    if(Math.abs(x)>C.W || Math.abs(z)>C.L)setOutcome(t,bounces?team:recv,bounces?'puerta':'fuera');
+    else if(!crossed)setOutcome(t,recv,'net');
+    else if(sideOf(z)===recv){
+      bounces++;
+      if(bounces===1 && shot.sv){
+        // Service lines are part of the box. Judge the ball at impact.
+        const inBox=Math.abs(z)<=C.SERVICE+C.R && x*shot.bx>=-C.R;
+        if(!inBox)setOutcome(t,recv,'saque');
+        else if(netTouched)letAt=t;
+      }
+      if(bounces>=court.bounceLimit || (letAt>=0 && bounces>=2))
+        setOutcome(t,team,bounces===3?'triple':'doble');
+    } else setOutcome(t,bounces?team:recv,bounces?'vuelve':'fuera');
+    if(st.vy===0 && !outcome && bounces>=1)setOutcome(t,team,'doble');
+  };
+
+  const hitWall = (t,face) => {
+    const speed=Math.hypot(st.vx,st.vy,st.vz);
+    const sx=-Math.sign(x),sz=-Math.sign(z),az=Math.abs(z);
+    if(face===CORNER){
+      cornerImpact(st,sx,sz);
+      wallHit(t,'glass',sx,0,speed);
+      wallHit(t,'glass',0,sz,speed);
+      return;
+    }
+    const side=face===SIDE, nx=side?sx:0,nz=side?0:sz;
+    const top=side?sideWall(az)[0]:C.BACK_GLASS;
+    const glass=y<=top-.03;
+    const hard=!glass && (side?
+      nearPost(az) || Math.abs(y-top)<.06 || Math.abs(az-COURT.doorZ[0])<.06 || Math.abs(az-COURT.doorZ[1])<.06
+      : nearPost(x+C.W) || y<top+.06);
+    if(glass)glassImpact(st,nx,nz);
+    else if(side)[st.vx,st.vz,st.vy]=fenceBounce(st.vx,st.vz,st.vy,hard);
+    else [st.vz,st.vx,st.vy]=fenceBounce(st.vz,st.vx,st.vy,hard);
+    wallHit(t,glass?'glass':hard?'post':'mesh',nx,nz,speed);
+    if(stuck){
+      st.vx=st.vy=st.vz=0;st.wx=st.wy=st.wz=0;
+      events.push({t,type:'stuck',p:[x,y,z]});
+    }
+  };
+
+  // Sparse sub-tick knots for the renderer and the racket sweep. Allocate
+  // only on actual impacts, never in the preview path or in free flight.
+  const knots=preview?null:new Map();
   for (let i = 0; i <= n; i++) {
     // A live service warning only needs the outcome, never the replay buffers.
     if(preview && outcome)break;
@@ -174,135 +269,126 @@ export function computeTraj(shot, preview=false) {
       st.vx *= 0.993; st.vz *= 0.993;
       st.wx = st.vz / C.RS; st.wy *= 0.9; st.wz = -st.vx / C.RS;
     }
-    let nx = x + st.vx * DT, ny = y + st.vy * DT, nz = z + st.vz * DT;
-
-    // A recovery can go around the post and enter through the far
-    // opening. It still has to enter the enclosure before landing.
-    if(!wasIn && !outcome){
-      if((z>0)!==(nz>0) && Math.abs(nx)>=C.W && sideOf(nz)===recv)crossed=true;
-      if(Math.abs(x)>C.W && Math.abs(nx)<=C.W){
-        const f=(Math.sign(x)*C.W-x)/(nx-x);
-        const az=Math.abs(z+f*(nz-z)),h=y+f*(ny-y);
-        if(az<=C.L && !inDoor(az,h) && h<=sideWall(az)[1])setOutcome(i,recv,'pared');
-      }
+    // Most ticks (including a rolling ball) have no boundary in range.
+    // Avoid the iterative sweep entirely on those frames.
+    const fx=x+st.vx*DT,fy=y+st.vy*DT,fz=z+st.vz*DT;
+    if(wasIn && (exited || (Math.abs(fx)<SIDE_LIMIT && Math.abs(fz)<BACK_LIMIT && (z>0)===(fz>0))) &&
+       (fy>C.R || rolling)){
+      x=fx;y=rolling?C.R:fy;z=fz;
+      continue;
     }
-
-    // Net (0.88 m centre, 0.92 m at the posts)
-    if (!exited && (z > 0) !== (nz > 0) && Math.abs(nx) < C.W) {
-      const f = z / (z - nz);
-      const xc=x+(nx-x)*f, yc=y+(ny-y)*f, nh=netAt(xc,court);
-      const crossTime=(i+f)*DT;
-      if (yc <= nh) {
-        const inV = st.vz, inS = Math.hypot(st.vx, st.vy, st.vz);
-        nz = (z > 0 ? 1 : -1) * C.R * 1.5;
-        st.vz = -st.vz * 0.18; st.vx *= 0.5; st.vy = Math.min(st.vy, 0) * 0.3;
-        st.wx *= 0.3; st.wy *= 0.3; st.wz *= 0.3;
-        events.push({ t: crossTime, type: 'net', p: [xc, yc, 0], vz: inV, speed: inS });
-        netTouched = true;
-      } else {
-        // A graze still counts for service lets, but never inject an
-        // upward impulse, steering or drag into a ball clearing the top.
-        if (yc-nh < C.RS) {
-          netTouched=true;
-          events.push({t:crossTime,type:'tape',p:[xc,nh,0],vz:st.vz,speed:Math.hypot(st.vx,st.vy,st.vz)});
-        }
-        if (sideOf(nz) === recv) crossed = true;
-        else if (crossed && !outcome) setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
+    // Gravity, drag and Magnus have been integrated once. Use that free
+    // velocity up to the nearest surface, then spend only the remainder
+    // with the new velocity and spin. The cap bounds pathological rattles.
+    let left=DT;
+    for(let sub=0;sub<8 && left>0 && !stuck;sub++){
+      const nx=x+st.vx*left,ny=y+st.vy*left,nz=z+st.vz*left;
+      let face=0,wait=left;
+      if(ny<=C.R && st.vy<0){
+        face=TURF;
+        wait=clamp((C.R-y)/st.vy,0,left);
       }
-    }
 
-    // Floor (artificial turf with sand): speed-dependent restitution, friction & spin at the contact
-    if (ny < C.R && st.vy < 0) {
-      const imp = -st.vy;
-      // Judge the service box at contact and spend only the rest of the step on the rebound.
-      const rest = Math.min(DT, (C.R - ny) / imp);
-      nx -= st.vx * rest; nz -= st.vz * rest; ny = C.R;
-      let e = clamp(0.84 - 0.011 * imp, 0.5, 0.84) + court.floorDelta, mu = court.floorMu;
-      if (floorCount === 0 && shot.kind === 'drop') { e = Math.min(e, 0.6); mu = 0.6; }   // soft touch: the sand eats it
-      if (floorCount === 0 && shot.fx === 'por3' && !exited && sideOf(nz) === recv) {
-        st.vy = 13.2; st.vx = (nx >= 0 ? 1 : -1) * 7.8; st.vz *= 0.3;
-      } else impact(st, 0, 1, 0, e, mu);
-      if (Math.abs(st.vy) < 0.7) st.vy = 0;
-      if (!exited) events.push({ t: (i+1) * DT - rest, type: 'floor', p: [nx, ny, nz], speed: imp });
-      else if (!outcome && exitReason) { events.push({ t: (i+1) * DT - rest, type: 'floor', p: [nx, ny, nz], speed: imp }); setOutcome(i, team, exitReason); }
-      if (!outcome && !exited) {
-        const s = sideOf(nz);
-        if (Math.abs(nx)>C.W || Math.abs(nz)>C.L) {
-          setOutcome(i,bounces ? team : recv,bounces ? 'puerta' : 'fuera');
-        } else if (!crossed) setOutcome(i, recv, 'net');
-        else if (s === recv) {
-          bounces++;
-          if (bounces === 1 && shot.sv) {
-            // the lines belong to the box: a ball touching the service or centre line is good
-            const inBox = Math.abs(nz) <= C.SERVICE + C.R && Math.abs(nx) <= C.W && nx * shot.bx >= -C.R;
-            if (!inBox) setOutcome(i, recv, 'saque');
-            else if (netTouched && !outcome) letAt = i;
+      if(wasIn && !exited){
+        // Classify glass, fence and openings at the point of contact.
+        // Do not pull a ball already beyond the opening back into the cage.
+        if(Math.abs(nx)>=SIDE_LIMIT && st.vx*nx>0 && (Math.abs(x)<=SIDE_LIMIT+SKIN || i===0)){
+          const d=left-remainingTime(nx,SIDE_LIMIT,st.vx,left);
+          if(!face || d<wait-TIE){
+            const az=Math.abs(z+st.vz*d),h=y+st.vy*d;
+            if(az<=C.L && h<=sideWall(az)[1] && !inDoor(az,h)){face=SIDE;wait=d}
           }
-          // A let is still decided at the second service bounce. In
-          // double-bounce play a second playable hop remains live.
-          if (bounces >= court.bounceLimit || (letAt >= 0 && bounces >= 2))
-            setOutcome(i, team, bounces===3 ? 'triple' : 'doble');
-        } else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? 'vuelve' : 'fuera');
-      }
-      if (st.vy === 0 && !outcome && bounces >= 1) setOutcome(i, team, 'doble');
-      nx += st.vx * rest; ny += st.vy * rest; nz += st.vz * rest;
-      floorCount++;
-    } else if (ny <= C.R + 1e-4 && st.vy === 0) {
-      ny = C.R;
-    }
-
-    // Walls (only once the ball is inside the enclosure: a return from outside flies over the fence / through the door)
-    if (!wasIn && Math.abs(nx) < C.W - 0.1 && Math.abs(nz) < C.L) wasIn = true;
-    if (!exited && wasIn) {
-      const az = Math.abs(nz), ax = Math.abs(nx);
-      // back wall: glass to 3 m, mesh to 4 m
-      if (az > C.L - C.R && ax <= C.W && Math.sign(nz) * st.vz > 0 && ny <= C.BACK_TOP) {
-        const sp0 = Math.hypot(st.vx, st.vy, st.vz);
-        const glass = ny <= C.BACK_GLASS - 0.03;
-        const hard = !glass && (nearPost(nx + C.W) || ny < C.BACK_GLASS + 0.06);
-        const remaining = remainingTime(nz, C.L - C.R, st.vz, DT);
-        nz = Math.sign(nz) * (C.L - C.R);
-        if (glass) impact(st, 0, 0, -Math.sign(nz), glassE(Math.abs(st.vz)), C.MU_GLASS);
-        else [st.vz, st.vx, st.vy] = fenceBounce(st.vz, st.vx, st.vy, hard);
-        wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, 0, -Math.sign(nz), sp0);
-        if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
-        nz += st.vz * remaining;
-      }
-      // side walls
-      const [gTop, mTop] = sideWall(Math.abs(nz));
-      if (Math.abs(nx) > C.W - C.R && Math.abs(nz) <= C.L && Math.sign(nx) * st.vx > 0 && ny <= mTop && !inDoor(Math.abs(nz), ny)) {
-        const sp0 = Math.hypot(st.vx, st.vy, st.vz);
-        const glass = ny <= gTop - 0.03;
-        const hard = !glass && (nearPost(Math.abs(nz)) || Math.abs(ny - gTop) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[0]) < 0.06 || Math.abs(Math.abs(nz) - COURT.doorZ[1]) < 0.06);
-        const remaining = remainingTime(nx, C.W - C.R, st.vx, DT);
-        nx = Math.sign(nx) * (C.W - C.R);
-        if (glass) impact(st, -Math.sign(nx), 0, 0, glassE(Math.abs(st.vx)), C.MU_GLASS);
-        else [st.vx, st.vz, st.vy] = fenceBounce(st.vx, st.vz, st.vy, hard);
-        wallHit(i, glass ? 'glass' : hard ? 'post' : 'mesh', sideOf(nz), nx, ny, nz, -Math.sign(nx), 0, sp0);
-        if (stuck) { st.vx = st.vy = st.vz = 0; st.wx = st.wy = st.wz = 0; events.push({ t: i * DT, type: 'stuck', p: [nx, ny, nz] }); }
-        nx += st.vx * remaining;
-      }
-      if (Math.abs(nx) > C.W + 0.35 || Math.abs(nz) > C.L + 0.35) {
-        exited = true;
-        const door = Math.abs(nx) > C.W && inDoor(Math.abs(nz), ny);
-        events.push({ t: i * DT, type: 'exit', p: [nx, ny, nz] });
-        if (!outcome) {
-          const backOut = Math.abs(nz) > C.L;
-          if (bounces >= 1 && !backOut && sideOf(nz) === recv) exitReason = door ? 'puerta' : 'por3';   // still playable outside
-          else setOutcome(i, bounces >= 1 ? team : recv, bounces >= 1 ? (door ? 'puerta' : backOut ? 'por4' : 'por3') : 'fuera');
+        }
+        if(Math.abs(nz)>=BACK_LIMIT && st.vz*nz>0 && (Math.abs(z)<=BACK_LIMIT+SKIN || i===0)){
+          const d=left-remainingTime(nz,BACK_LIMIT,st.vz,left);
+          const h=y+st.vy*d;
+          if(h<=C.BACK_TOP && Math.abs(x+st.vx*d)<=C.W){
+            if(!face || d<wait-TIE){face=BACK;wait=d}
+            else if(face===SIDE && Math.abs(d-wait)<=TIE && h<=C.BACK_GLASS-.03)face=CORNER;
+          }
         }
       }
-    }
 
-    x = nx; y = ny; z = nz;
+      if(!exited && (z>0)!==(nz>0)){
+        const d=clamp(-z/st.vz,0,left);
+        if(d<=wait){
+          const xc=x+st.vx*d,yc=y+st.vy*d,nh=netAt(xc,court);
+          const t=i*DT+(DT-left+d);
+          if(Math.abs(xc)<C.W && yc<=nh){face=NET;wait=d}
+          else {
+            // Merely grazing the top counts for a let but must not alter
+            // the flight, even by taking a second integration step.
+            if(Math.abs(xc)<C.W && yc-nh<C.RS){
+              netTouched=true;
+              events.push({t,type:'tape',p:[xc,nh,0],vz:st.vz,speed:Math.hypot(st.vx,st.vy,st.vz)});
+            }
+            if(sideOf(nz)===recv)crossed=true;
+            else if(crossed && !outcome)setOutcome(t,bounces?team:recv,bounces?'vuelve':'fuera');
+          }
+        }
+      }
+
+      // Outside recoveries can fly around a post and enter through the far door.
+      if(!wasIn && Math.abs(x)>C.W && Math.abs(nx)<=C.W){
+        const d=(Math.sign(x)*C.W-x)/st.vx;
+        if(d<=wait){
+          const az=Math.abs(z+st.vz*d),h=y+st.vy*d;
+          if(az<=C.L && !inDoor(az,h) && h<=sideWall(az)[1])setOutcome(i*DT+(DT-left+d),recv,'pared');
+          wasIn=az<=C.L;
+        }
+      }
+
+      if(!face){x=nx;y=ny;z=nz;break}
+      left-=wait;
+      const t=i*DT+(DT-left);
+      x+=st.vx*wait; y+=st.vy*wait; z+=st.vz*wait;
+      if(face===TURF){
+        y=C.R;
+        hitFloor(t);
+      } else if(face===NET){
+        const inV=st.vz,speed=Math.hypot(st.vx,st.vy,st.vz);
+        // Keep the side for an exact end-of-tick hit, without a 9 cm jump.
+        z=-Math.sign(inV)*Number.EPSILON;
+        st.vz*=-.18;st.vx*=.5;st.vy=Math.min(st.vy,0)*.3;
+        st.wx*=.3;st.wy*=.3;st.wz*=.3;
+        netTouched=true;
+        events.push({t,type:'net',p:[x,y,0],vz:inV,speed});
+      } else {
+        if(face===SIDE || face===CORNER)x=Math.sign(x)*SIDE_LIMIT;
+        if(face===BACK || face===CORNER)z=Math.sign(z)*BACK_LIMIT;
+        hitWall(t,face);
+      }
+      if(knots)knots.set(i,{u:1-left/DT,x,y,z,...st,prev:knots.get(i)});
+    }
+    if(y<=C.R+1e-4 && st.vy===0)y=C.R;
+    if(!wasIn && Math.abs(x)<C.W-.1 && Math.abs(z)<C.L)wasIn=true;
+    if(!exited && wasIn && (Math.abs(x)>C.W+.35 || Math.abs(z)>C.L+.35)){
+      exited=true;
+      const t=(i+1)*DT;
+      const door=Math.abs(x)>C.W && inDoor(Math.abs(z),y);
+      events.push({t,type:'exit',p:[x,y,z]});
+      if(!outcome){
+        const backOut=Math.abs(z)>C.L;
+        if(bounces>=1 && !backOut && sideOf(z)===recv)exitReason=door?'puerta':'por3';
+        else setOutcome(t,bounces?team:recv,bounces?(door?'puerta':backOut?'por4':'por3'):'fuera');
+      }
+    }
   }
-  if (!outcome) setOutcome(n, bounces >= 1 ? team : recv, 'tiempo');
-  return { shot, P, W, B, LIVE, events, outcome, n, t0: shot.t0 };
+  if(!outcome)setOutcome(n*DT,bounces>=1?team:recv,'tiempo');
+  return { shot, P, W, B, LIVE, events, outcome, n, t0: shot.t0, knots };
+}
+
+function latestContact(traj,i,t){
+  let k=traj.knots?.get(i);
+  while(k && t<traj.t0+(i+k.u)*C.DT)k=k.prev;
+  return k;
 }
 
 export function spinAt(traj, t, out) {
   const i = idxAt(traj, t), W = traj.W;
   if (!W) { out[0] = out[1] = out[2] = 0; return out; }
+  const hit=latestContact(traj,i,t);
+  if(hit){out[0]=hit.wx;out[1]=hit.wy;out[2]=hit.wz;return out}
   out[0] = W[i * 3]; out[1] = W[i * 3 + 1]; out[2] = W[i * 3 + 2];
   return out;
 }
@@ -318,6 +404,19 @@ export function posAt(traj, t, out) {
   const f = (t - traj.t0) / C.DT;
   const i = clamp(Math.floor(f), 0, traj.n - 1);
   const a = clamp(f - i, 0, 1), P = traj.P;
+  let before=traj.knots?.get(i),after;
+  if(before){
+    // Interpolate each leg separately. A straight line between the ticks
+    // would clip the turn and miss the actual glass / turf contact.
+    while(before && before.u>a){after=before;before=before.prev}
+    const u0=before?.u??0,u1=after?.u??1;
+    const k=u1===u0?0:(a-u0)/(u1-u0);
+    const x=before?.x??P[i*3],y=before?.y??P[i*3+1],z=before?.z??P[i*3+2];
+    out[0]=x+((after?.x??P[i*3+3])-x)*k;
+    out[1]=y+((after?.y??P[i*3+4])-y)*k;
+    out[2]=z+((after?.z??P[i*3+5])-z)*k;
+    return out;
+  }
   out[0] = P[i * 3] + (P[i * 3 + 3] - P[i * 3]) * a;
   out[1] = P[i * 3 + 1] + (P[i * 3 + 4] - P[i * 3 + 1]) * a;
   out[2] = P[i * 3 + 2] + (P[i * 3 + 5] - P[i * 3 + 2]) * a;
@@ -476,7 +575,14 @@ export function racketHit(traj,t,player,team,kind,aim,power){
 export function incomingTop(traj, t) {
   if (!traj || !traj.W) return 0;
   const i = Math.min(traj.n - 1, idxAt(traj, t)), P = traj.P, W = traj.W;
-  const vx = P[i * 3 + 3] - P[i * 3], vz = P[i * 3 + 5] - P[i * 3 + 2], vh = Math.hypot(vx, vz) || 1e-6;
+  const hit=latestContact(traj,i,t);
+  if(hit){
+    const vh=Math.hypot(hit.vx,hit.vz)||1e-6;
+    return (hit.wx*hit.vz-hit.wz*hit.vx)/(C.W_TOP*vh);
+  }
+  let first=traj.knots?.get(i);
+  while(first?.prev)first=first.prev;
+  const vx=(first?.x??P[i*3+3])-P[i*3],vz=(first?.z??P[i*3+5])-P[i*3+2],vh=Math.hypot(vx,vz)||1e-6;
   return (W[i * 3] * (vz / vh) - W[i * 3 + 2] * (vx / vh)) / C.W_TOP;
 }
 

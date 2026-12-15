@@ -1,12 +1,96 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Match} from '../lib/match.mjs';
-import {C,computeTraj,makeShot,idxAt,hittableIdx} from '../public/js/physics.js';
+import {C,computeTraj,makeShot,idxAt,hittableIdx,posAt,spinAt} from '../public/js/physics.js';
 import {clampHalf,courtReach} from '../public/js/engine/bounds.js';
 import {shotRandom} from '../public/js/engine/competition.js';
 import {chooseServe,chooseShot} from '../public/js/tactics.js';
 
 import {readDefense} from '../public/js/engine/defense.js';
+
+test('a seam ball is judged at first contact, not by the order of the floor and wall checks',()=>{
+  for(const team of [0,1])for(const side of [-1,1]){
+    const z=team?8:-8;
+    const drive=(x,y)=>computeTraj({p:[side*x,y,z],v:[side*12,-4,0],team,t0:0});
+    const wall=drive(4.935,.072);
+    assert.equal(wall.events[0].type,'glass');
+    assert.equal(wall.outcome.reason,'pared');
+    assert.equal(wall.outcome.t,wall.events[0].t);
+    const floor=drive(4.91,.061);
+    assert.deepEqual(floor.events.slice(0,2).map(e=>e.type),['floor','glass']);
+    assert.ok(floor.events[0].t<floor.events[1].t && floor.events[1].t<C.DT);
+    assert.equal(floor.outcome.winner,team);
+  }
+});
+
+test('three contacts in one tick spend the remaining flight in order and survive a server snapshot',()=>{
+  for(const team of [0,1])for(const side of [-1,1])for(const sideFirst of [true,false]){
+    const front=team?1:-1;
+    const g=new Match({now:1,slots:[[1,'a'],[1,'b']]});
+    g.shot={p:[side*(sideFirst?4.922:4.901),.061,front*(sideFirst?9.901:9.922)],
+      v:[side*15,-5,front*15],tp:.35,sp:.6,team,t0:1.75,kind:'drive',sd:8111};
+    const tr=g.traj=computeTraj(g.shot);
+    const [floor,a,b]=tr.events;
+    assert.deepEqual([floor.type,a.type,b.type],['floor','glass','glass']);
+    assert.equal(a.n[sideFirst?0:2],sideFirst?-side:-front);
+    assert.equal(b.n[sideFirst?2:0],sideFirst?-front:-side);
+    assert.ok(floor.t<a.t && a.t<b.t && b.t<C.DT);
+    for(const e of [floor,a,b]){
+      const p=posAt(tr,tr.t0+e.t,[]);
+      assert.ok(Math.hypot(...p.map((x,i)=>x-e.p[i]))<1e-6);
+      assert.ok(Math.abs(e.p[0])<=C.W-C.R+1e-8 && Math.abs(e.p[2])<=C.L-C.R+1e-8);
+    }
+    assert.ok(Math.abs(tr.P[3])<C.W-C.R && Math.abs(tr.P[5])<C.L-C.R);
+    const w=spinAt(tr,tr.t0+.999*C.DT,[]);
+    assert.ok(w.every((v,k)=>Math.abs(v-tr.W[3+k])<1e-4));
+    const wire=JSON.parse(JSON.stringify(g.snapshot(2))).shot;
+    const client=computeTraj(wire),preview=computeTraj(wire,true);
+    assert.deepEqual(client.P,tr.P);
+    assert.deepEqual(client.W,tr.W);
+    assert.deepEqual(client.events,tr.events);
+    assert.deepEqual(preview.outcome,tr.outcome);
+    assert.deepEqual(preview.events,tr.events.slice(0,preview.events.length));
+  }
+});
+
+test('simultaneous glass impacts have no preferred axis and cannot add energy',()=>{
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    const tr=computeTraj({p:[sx*4.925,1.1,sz*9.925],v:[sx*12,0,sz*12],team:0,t0:0});
+    const [a,b]=tr.events;
+    assert.ok(a.type==='glass' && b.type==='glass' && a.t>0 && a.t===b.t);
+    assert.ok(Math.abs((C.W-sx*tr.P[3])-(C.L-sz*tr.P[5]))<1e-6);
+    const velocity=b.p.map((p,j)=>(tr.P[3+j]-p)/(C.DT-b.t));
+    const spin=tr.W.slice(3,6);
+    assert.ok(Math.hypot(...velocity)**2+C.ALPHA*C.RS**2*Math.hypot(...spin)**2<2*12**2);
+  }
+});
+
+test('soft fence and post clips cannot create energy through random spin',()=>{
+  const inertia=C.ALPHA*C.RS**2;
+  for(const z of [-3.6,-4])for(const side of [-1,1])for(const sd of [8111,82,123,5996]){
+    const tr=computeTraj({p:[4.93999*side,.4,z],v:[.08*side,0,0],team:0,t0:0,sd});
+    const hit=tr.events[0],spin=spinAt(tr,C.DT,[]);
+    assert.equal(hit.type,z===-4?'post':'mesh');
+    const v=hit.p.map((p,j)=>(tr.P[3+j]-p)/(C.DT-hit.t));
+    const outgoing=Math.hypot(...v)**2+inertia*Math.hypot(...spin)**2;
+    assert.ok(outgoing<=hit.speed**2+1e-5);
+  }
+});
+
+test('the material at contact decides a seam rebound and a net block travels from its real hit point',()=>{
+  for(const team of [0,1]){
+    const sign=1-2*team;
+    const seam=computeTraj({p:[4.935,1,6.01*sign],v:[6,0,-6*sign],team,t0:0,sd:91});
+    assert.equal(seam.events[0].type,'glass');
+    assert.ok(Math.abs(seam.events[0].p[2])>6);
+    const tr=computeTraj({p:[0,.4,.018*sign],v:[4,0,-12*sign],team,t0:0});
+    const [net]=tr.events;
+    assert.equal(net.type,'net');
+    assert.ok(Math.abs(tr.P[5]+.18*net.vz*(C.DT-net.t))<1e-6);
+    assert.ok(Math.abs(posAt(tr,net.t,[])[2])<1e-6);
+    assert.equal(tr.outcome.reason,'net');
+  }
+});
 
 test('Pro retreats to the racket shoulder on the two recorded descending lobs',()=>{
   for(const size of [1,2])for(const sign of [-1,1])for(const hz of [25,30,60,120]){

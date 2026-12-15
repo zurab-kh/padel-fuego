@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {cleanBuild,playerBuild,energyStep,moveScale,shoeGrip,shotQuality,formationPositions,
-  applyCall,pairShape,Chemistry,arcadeSkill} from '../public/js/engine/teamplay.js';
+  applyCall,pairShape,Chemistry,arcadeSkill,carryCalls,calledLob} from '../public/js/engine/teamplay.js';
+import {makeShot,computeTraj} from '../public/js/physics.js';
 import {voteResult} from '../public/js/engine/vote.js';
 import {settlePairs,pairStandings} from '../lib/pairs.mjs';
 import {Match} from '../lib/match.mjs';
 import {openingServer,partnerLane} from '../public/js/engine/doubles.js';
-import {supportPosition} from '../public/js/engine/defense.js';
+import {supportPosition,pairSupport} from '../public/js/engine/defense.js';
 import {variantStyle} from '../public/js/engine/stride.js';
 
 const male=[0,3,5,6],female=[1,2,4,7];
@@ -165,6 +166,90 @@ test('Only a mixed pair can hand off. Never intercept a designated service retur
   assert.deepEqual(g.traj.call,{code:'mine',slot:1});
   g.slots[1]=[1,'friend'];assert.equal(applyCall(g,0,'yours',2),false);
   g.slots[1]=[0];g.shot.team=0;assert.equal(applyCall(g,0,'mine',2),false);
+});
+test('Private pair cues survive a reply without overwriting hand-offs or leaking into another serve',()=>{
+  const slots=[[1,'a'],[0],[1,'c'],[0]],shot={team:0,s:4};
+  const g={phase:'rally',traj:{shot},shot,slots};
+  assert.ok(applyCall(g,0,'net',1));
+  assert.ok(applyCall(g,2,'mine',1));
+  assert.ok(applyCall(g,0,'lob',1.5));
+  assert.ok(applyCall(g,2,'glass',1.5));
+  assert.ok(!applyCall(g,2,'unknown',2));
+  assert.deepEqual(g.traj.call,{code:'mine',slot:3});
+  assert.deepEqual(shot,{team:0,s:4});
+  const after=(tr,s,sv=0)=>carryCalls(tr,{shot:{team:s%2,s,sv}});
+  const reply=after(g.traj,5);
+  assert.equal(reply.call,undefined);
+  assert.equal(reply.cues[1].stance.code,'net');
+  assert.equal(reply.cues[3].stance.code,'glass');
+  assert.equal(reply.cues[1].lob,true);
+  const next=after(reply,6);
+  assert.equal(next.cues[1].lob,false);
+  assert.equal(reply.cues[1].lob,true,'rewind retains the original instruction');
+  assert.equal(next.cues[1].stance.code,'net');
+  assert.equal(after(next,7).cues,undefined);
+  assert.equal(after(g.traj,5,1).cues,undefined);
+  assert.equal(after(g.traj,6).cues,undefined);
+});
+test('A requested lob targets the open deep corner on either side, with a safe fallback at net',()=>{
+  for(const slot of [1,3])for(const direction of [1,-1]){
+    const sign=slot===1?1:-1;
+    const players=Array.from({length:4},()=>({x:-2*direction,z:-sign*7}));
+    const base={kind:'drive',aim:.28,feet:3,fx:'fire'},tr={cues:{[slot]:{lob:true}}};
+    const shot=calledLob(base,tr,slot,[2,.92,sign*4],players);
+    assert.equal(shot.kind,'lob');assert.equal(shot.fx,'');
+    assert.equal(Math.sign(shot.aim),direction*sign);
+    assert.equal(calledLob(base,tr,slot,[2,2,sign*4],players),base);
+    assert.equal(calledLob(base,tr,slot,[2,.92,sign],players),base);
+    assert.equal(calledLob(base,tr,slot^1,[2,.92,sign*4],players),base);
+  }
+});
+test('Mixed-pair support follows the first step, compresses the gap and retreats even from a net call on a lob',()=>{
+  for(const slot of [0,1,2,3]){
+    const team=Math.floor(slot/2),sign=1-2*team,lane=sign*(slot%2?-1:1);
+    const players=Array.from({length:4},()=>({x:0,z:0}));
+    const h=players[slot^1],tr={shot:{team:1-team,p:[0,1,0],kind:'drive'},events:[]};
+    const read=()=>pairSupport(slot,players,tr,variantStyle(slot));
+    Object.assign(h,{x:-lane*2.15,z:sign*5,vz:sign*4});
+    const [stand,back]=read();
+    h.vz=-sign*4;
+    assert.ok(sign*(back-read()[1])>1.6);
+    h.x=-lane*4.5;
+    assert.ok(Math.abs(read()[0])<Math.abs(stand));
+    h.x=-lane*5.4;
+    assert.ok(Math.abs(read()[0])<1 && read()[0]*lane>0);
+    h.x=-lane*2.3;
+    tr.cues={[slot]:{stance:{code:'net'}}};
+    assert.ok(read()[1]*sign<3.6);
+    tr.shot.kind='lob';
+    assert.ok(read()[1]*sign>7.7);
+    tr.shot.kind='drive';tr.cues[slot].stance.code='glass';
+    assert.ok(read()[1]*sign>7.7);
+  }
+});
+function mixedDefense(aim,humanX,botX){
+  const g=new Match({slots:[[1,'a'],[0,'','Рауль'],[1,'c'],[1,'d']],now:10,diff:2,seed:1});
+  const shot={...makeShot({kind:'drive',team:1,p:[0,1.1,-6],aim,power:.65,q:'perfect',rnd:()=>.5}),t0:10,s:2,by:2};
+  Object.assign(g,{rally:3,seq:2,phase:'rally',traj:computeTraj(shot),shot});
+  [[humanX,5.8],[botX,5.8],[-2,-3],[2,-7]].forEach(([x,z],i)=>Object.assign(g.players[i],{x,z,tx:x,tz:z}));
+  g.planBots(10);
+  return g;
+}
+test('A teammate outside the glass needs the door, otherwise the same return stays theirs',()=>{
+  assert.equal(mixedDefense(-.65,5.45,.75).plan?.slot,1);
+  assert.equal(mixedDefense(-.65,3.8,.75).plan,null);
+});
+test('A live Pro partner honours the hand-off and lobs, publishing only the resulting shot',()=>{
+  const g=mixedDefense(.5,2.2,-2.3);
+  assert.equal(g.plan?.slot,1);
+  assert.ok(applyCall(g,0,'mine',10));assert.equal(g.plan,null);
+  assert.ok(applyCall(g,0,'yours',10.02));assert.equal(g.plan?.slot,1);
+  assert.ok(applyCall(g,0,'lob',10.04));
+  assert.equal(JSON.stringify(g.snapshot(10.04)).includes('cues'),false);
+  for(let i=1;i<=100 && g.seq===2;i++)g.tick(10+i/50);
+  assert.equal(g.shot.by,1);assert.equal(g.shot.kind,'lob');
+  assert.equal(g.traj.call,undefined);assert.equal(g.traj.cues,undefined);
+  assert.equal(g.traj.outcome.winner,0);
 });
 test('Chemistry counts a shared exchange once, never across rallies or during warmup',()=>{
   const g={mode:'2v2',rid:1,phase:'rally',shot:{s:1,by:0,p:[-1,1,2]}};

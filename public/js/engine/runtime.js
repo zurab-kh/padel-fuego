@@ -79,7 +79,13 @@ export class FuegoEngine {
       const f = clock.tick(t, view.quality() !== 'high');
       if (!f) return;
       const drawDt = update(f);
-      if (draw && drawDt != null) view.render(drawDt, f.hitch ? 0 : f.gap / 1000);
+      // Only a displayed frame counts towards the render budget. Network
+      // catch-up ticks may have advanced the simulation clock in between.
+      if(draw && drawDt!=null){
+        const gap=this.lastDraw==null?0:(t-this.lastDraw)/1000;
+        this.lastDraw=t;
+        view.render(drawDt,gap);
+      }else if(draw)this.lastDraw=null;
     };
   }
   start() {
@@ -88,6 +94,7 @@ export class FuegoEngine {
     // Some compositors stop RAF even while a game reports itself visible.
     // Keep this separate from the benchmark (which counts real RAF only).
     this.lastRAF=performance.now();
+    this.lastDraw=null;
     if(this.online || this.active)this.watch=this.scheduler.setInterval(()=>{
       const now=performance.now(), gap=now-this.clock.last;
       if(this.active?.() && now-this.lastRAF>90 && gap>12) {

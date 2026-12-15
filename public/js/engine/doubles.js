@@ -1,6 +1,6 @@
 import {C,teamSign,hittableIdx,idxAt} from '../physics.js';
 import {movement} from './stride.js';
-import {courtReach} from './bounds.js';
+import {courtReach,DOOR_Z,isInside} from './bounds.js';
 
 // The server may still be crossing back when the return is struck.
 // Keep their partner's home lane through those two strokes. The next
@@ -21,11 +21,18 @@ export function partnerShouldChase(tr,team,botSlot,bot,human,ic,now,server=-1){
   const run=Math.hypot(ic.x-bot.x,ic.z-bot.z);
   const margin=own<-.6?1.45:own>.6?-.45:.7;
   const sign=teamSign(team);
+  const outside=!isInside(human.x,human.z);
+  const doorX=Math.sign(human.x)*C.W,doorZ=sign*DOOR_Z;
+  const toDoor=outside?Math.hypot(doorX-human.x,doorZ-human.z):0;
   for(let i=idxAt(tr,now);i<tr.n && tr.LIVE[i];i+=3){
     if(!hittableIdx(tr,i,team))continue;
     const k=3*i,x=tr.P[k],y=tr.P[k+1],z=tr.P[k+2];
     if(y>2.6 || Math.abs(x)>C.W+.05)continue;
-    const distance=Math.hypot(Math.max(0,Math.abs(x-human.x)-.45),z-human.z+sign*.35);
+    // Outside the cage the nearest in-court point may be behind a wall.
+    // Reserve a true reach through the door, otherwise count the walk back.
+    if(outside && courtReach(human,[x,y,z]))return false;
+    const dx=Math.abs(x-(outside?doorX:human.x)),dz=z-(outside?doorZ:human.z);
+    const distance=toDoor+Math.hypot(Math.max(0,dx-.45),dz+sign*.35);
     const time=tr.t0+i*C.DT-now;
     const available=Math.max(0,time-.15)*movement.speed+.55;
     if(distance<=available && distance<=run+margin)return false;

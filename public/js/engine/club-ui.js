@@ -1,4 +1,4 @@
-import {cleanBuild,buildOptions} from './teamplay.js';
+import {cleanBuild,buildOptions,botCallMs} from './teamplay.js';
 import {normalizeRules} from './conditions.js';
 import {cities} from './tour.js';
 
@@ -6,6 +6,7 @@ const el=id=>document.getElementById(id);
 const surfaces={club:'Клуб',neon:'Неон',beach:'Пляж',roof:'Крыша',forest:'Лес'};
 const mods={normal:'Классика',double:'Два отскока',turbo:'Турбо',wind:'Ветер',low:'Низкая сетка'};
 const calls={mine:'Мой!',yours:'Твой!',lob:'Свеча!',net:'К сетке!',glass:'Стекло!'};
+const plans={net:'БОТ · СЕТКА',glass:'БОТ · ЗАЩИТА',lob:'БОТ · СВЕЧА'};
 const keyList=Object.keys(calls);
 export const describe=r=>surfaces[r?.surface||'club']+' · '+mods[r?.mod||'normal'];
 
@@ -89,12 +90,14 @@ export function clubhouse({store,save,send,read,begin,startWarmup,frames}){
       }
     }
   };
+  let callInterval=1200;
   function signal(code){
     choices.hidden=true;
-    if(!calls[code]||performance.now()-last<1200)return;
+    if(!calls[code]||performance.now()-last<callInterval)return;
     const message=send(code);
     if(!message)return;
-    last=performance.now();notify(message===true?'Ты · '+calls[code]:message);
+    if(message===true)last=performance.now();
+    notify(message===true?'Ты · '+calls[code]:message);
   }
   for(const code of keyList)add(choices,'call-'+code,'',calls[code],()=>signal(code));
   const button=add(dock,'callMain','',calls.mine,null);
@@ -127,13 +130,27 @@ export function clubhouse({store,save,send,read,begin,startWarmup,frames}){
     close(){cancel();panel.close();notice.hidden=true;last=-Infinity},
     receive(code,name){if(Object.hasOwn(calls,code))notify(name+' · '+calls[code],calls[code])},
     celebrate(label){notify(label)},
-    tick(g,slot,partnerBot,side,chem,captain){
+    tick(g,slot,partnerBot,side,chem,captain,tr){
       const active=slot>=0 && g.mode==='2v2' && !g.practice && ['rally','serve'].includes(g.phase);
       dock.classList.toggle('hidden',!active);
       beginBtn.classList.toggle('hidden',!(g.warmup && captain));
       if(!active){cancel();return}
       dock.classList.toggle('lefty',side);
-      const code=g.phase==='rally'&&g.shot?.team!==Math.floor(slot/2)?'mine':g.warmup?'lob':'net';
+      callInterval=partnerBot?botCallMs:1200;
+      const incoming=g.phase==='rally' && g.shot?.team!==Math.floor(slot/2);
+      const cue=partnerBot && tr?.cues?.[slot^1];
+      const plan=cue && plans[cue.lob?'lob':cue.stance?.code];
+      if(plan){
+        if(button.dataset.plan!==plan)button.dataset.plan=plan;
+      }else if(button.dataset.plan)delete button.dataset.plan;
+      let code=incoming?'mine':g.warmup?'lob':'net';
+      if(partnerBot){
+        if(incoming && g.shot?.sv){
+          const botReceives=(g.score.p[0]+g.score.p[1])%2===((slot^1)%2);
+          code=botReceives?'lob':'glass';
+        }else if(incoming)code=tr?.call?.code==='mine'?'yours':'mine';
+        else if(cue?.stance?.code==='net')code='glass';
+      }
       if(button.dataset.code!==code){button.dataset.code=code;button.textContent=calls[code]}
       const pct=Math.floor(chem.meter*100);
       if(sync.dataset.m!==String(pct)){sync.dataset.m=pct;sync.style.width=pct+'%'}

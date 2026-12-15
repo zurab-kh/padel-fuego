@@ -24,6 +24,9 @@
 #pairDock.lefty{left:calc(var(--sal,0px) + 13px);right:auto}
 #pairDock button{position:relative;color:#eafdff;background:#071a31ee;font-weight:800;font-size:13px;touch-action:none;min-height:44px}
 #callMain{min-width:76px}#callMain:after{content:"▾";padding-left:6px;color:#53d9ff}
+#pairDock #callMain{min-width:94px;height:44px;padding:0 7px;line-height:16px;white-space:nowrap}
+#pairDock #callMain[data-plan]{padding-top:10px}
+#callMain[data-plan]:before{content:attr(data-plan);position:absolute;inset:5px 0 auto;color:#80deff;font-size:10px;line-height:11px;letter-spacing:.03em}
 #pairSync{position:absolute;bottom:2px;left:0;height:3px;border-radius:4px;background:#39d9fa;pointer-events:none}
 #callChoices{position:absolute;right:0;top:49px;display:grid;grid-template-columns:repeat(2,1fr);gap:4px;width:188px}
 #callChoices[hidden]{display:none}#pairDock.lefty #callChoices{left:0;right:auto}

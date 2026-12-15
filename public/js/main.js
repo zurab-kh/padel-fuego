@@ -1,22 +1,25 @@
 import {HEROES,lineupHeroes} from './engine/lineup.js';
-import {dive,canDive,cleanBuild,playerBuild,formationPositions,shotQuality,energyStep,moveScale,shoeGrip,arcadeSkill,applyCall,Chemistry} from './engine/teamplay.js';
+import {dive,canDive,cleanBuild,playerBuild,formationPositions,shotQuality,energyStep,moveScale,shoeGrip,arcadeSkill,applyCall,carryCalls,calledLob,Chemistry} from './engine/teamplay.js';
 import {clubhouse,voteResult,describe} from './engine/club-ui.js';
 import {courtSettings,normalizeRules} from './engine/conditions.js';
 import {MovementSync} from './engine/reconcile.js';
 const movementSync=new MovementSync(),chemistry=new Chemistry();
 let club;
 import { beginService, steerService, servicePower } from './engine/service.js';
-import {readDefense,supportPosition} from './engine/defense.js';
-import {openingServer,partnerLane,partnerShouldChase,yieldAtContact} from './engine/doubles.js';
+import {readDefense,supportPosition,pairSupport} from './engine/defense.js';
+import {openingServer,partnerShouldChase,yieldAtContact} from './engine/doubles.js';
 import {clampHalf,isInside,DOOR_Z,routeTo,courtReach} from './engine/bounds.js';
 import {prepareBlade} from './engine/blade.js';
 import {createStudio} from './engine/studio.js';
 import {leagueUI} from './engine/league-ui.js';
 import {point,division,shotRandom} from './engine/competition.js';
 import { mountTour,stops,cities,validCity,tourOpponent } from './engine/tour.js';
+import { MatchBook } from './engine/matchbook.js';
+import { reviewUI } from './engine/review-ui.js';
+import { readCourt } from './engine/court-read.js';
 import { Replay } from './engine/replay.js';
 import { assistAim } from './engine/contact.js';
-import { insertSnapshot, sampleRemote, ballCorrection, advanceBallDelay } from './engine/snapshots.js';
+import { insertSnapshot, sampleRemote, ballCorrection, advanceBallDelay, Playout, remoteTime, correctionDuration } from './engine/snapshots.js';
 // PADEL FUEGO — game, input, bots, multiplayer, UI.
 import { C, serviceTarget, OVER_KINDS, computeTraj, posAt, spinAt, idxAt, hittableIdx, makeShot, racketHit, intercept, sideOf, teamSign, rightSign, incomingTop } from './physics.js';
 import {pointerRole,stickSide,steerStick} from './engine/controls.js';
@@ -64,7 +67,11 @@ $('installGame').onclick=async()=>{
   try{await event.prompt()}catch{alertLike('Открой установку через меню браузера')}
 };
 const replay = new Replay();
+const book=new MatchBook(),review=reviewUI(store);
+const readout={wall:null,floor:null};
+let lastMonitor=-Infinity;
 const S = {
+  motion:store.get('motion',1),markers:store.get('markers','standard'),monitor:store.get('monitor',false),
   name: store.get('name', ''), mode: store.get('mode', '1v1'), diff: store.get('diff', 1), len: store.get('len', 4),
   lefty: store.get('lefty', false), sens: store.get('sens', 1), haptic: store.get('haptic', true), tut: store.get('tut1', false), gfx: store.get('gfx', window.matchMedia && matchMedia('(pointer:coarse)').matches ? 'mid' : 'high'), sound: store.get('sound', true), music: store.get('music', true),
 };
@@ -175,7 +182,7 @@ let clearInput = () => {};
 let swipe = null, lastD = 1e9, dragSwipe = null;
 let botMem = {};
 const clock = { samples: [], off: 0 };
-const Net = { room: null, game: null, myPeer: null, code: '', hostPeer: null, lastSend: 0, peerC: {}, peerU: {}, seenHit: {}, lastLobbyKey: '', unsub: null, joinTimer: 0, available: false, urgent: false, jit: 0.01, delay: 0.1 };
+const Net = { room: null, game: null, myPeer: null, code: '', hostPeer: null, lastSend: 0, peerC: {}, peerU: {}, seenHit: {}, lastLobbyKey: '', unsub: null, joinTimer: 0, available: false, urgent: false, delay: 0.1 };
 
 const localNow = () => Date.now() / 1000 - pauseAccum;
 // Online, every player runs on the server's clock (NTP-style sync in netroom.js), so shot times, phases and
@@ -361,12 +368,13 @@ function resolvePoint(o, now) {
 let ballCorr = null, ballCorrAt = 0, ballCorrTau = 90;
 const drawnBall = { b: [0, 0, 0], at: -1e9, vis: false };   // where the ball was last drawn (with any glide applied)
 function setTraj(shot, fx) {
+  if(!Net.arena && !G.practice && !G.warmup && mySlot>=0)book.observe(shot);
   const now = hostNow();
   const idle = !traj || (G && G.phase === 'serve');
   // online, a correction starts from where the ball is *drawn* (glide included), not from the old model
   const seen = online && G && drawnBall.vis && performance.now() - drawnBall.at < 120;
   const prev = seen ? drawnBall.b.slice() : null;
-  traj = computeTraj(shot);
+  traj = carryCalls(traj,computeTraj(shot));
   if (fin(shot.t0)) {
     const late = Math.max(0, now - shot.t0);
     if (ballDebt > late) ballDebt = late;   // never draw a shot before it was hit
@@ -377,7 +385,7 @@ function setTraj(shot, fx) {
   if (!prev) ballCorr=null;
   if (prev) {
     const np = posAt(traj, now - ballDebt, [0, 0, 0]), d = [prev[0] - np[0], prev[1] - np[1], prev[2] - np[2]], m = Math.hypot(d[0], d[1], d[2]);
-    if (m > 0.03 && m < 8) { ballCorr = d; ballCorrAt = performance.now(); ballCorrTau = clamp(60 + m * 35, 90, 180); }
+    if (m > 0.03 && m < 8) { ballCorr = d; ballCorrAt = performance.now(); ballCorrTau = correctionDuration(traj.events,now-ballDebt-traj.t0,clamp(60 + m * 35, 90, 180)); }
     else ballCorr = null;
     if (window.__pf && (window.__corrLog || (window.__corrLog = [])).length < 400) window.__corrLog.push({ m: +m.toFixed(2), debt: +ballDebt.toFixed(3), late: +(now - shot.t0).toFixed(3), by: shot.by, me: mySlot, s: shot.s, host: isHost, kind: shot.kind, idle });
   }
@@ -510,10 +518,11 @@ function onNewRally() {
   undoHit=null;
   ballDebt=0;ballCorr=null;partnerCall=null;defense=null;
   cmin.s=-1;
+  book.shots.clear();
   for(const p of players){
     // Interpolation samples and correction offsets belong to one rally.
     if(p.nb)p.nb.length=0;
-    p.lastRt=p.lastArr=p.ltx=p.ltz=null;
+    p.lastRt=p.ltx=p.ltz=null;
     p.rx=p.rz=p.rvx=p.rvz=0;
   }
   const pos = servePositions();
@@ -532,6 +541,9 @@ function basePos(s) {
   const t = slotTeam(s), ts = teamSign(t), rs = rightSign(t), duo = G.mode === '2v2';
   let depth = 7.6;
   const live = traj && G.phase === 'rally';
+  if(duo && live && G.slots[s].k==='bot' && G.slots[s^1].k==='human'){
+    return pairSupport(s,players,traj,players[s].mesh?.style||variantStyle(players[s].hero),openingServer(G));
+  }
   if (live && traj.shot.team === t) {
     const k = traj.shot.kind;
     if (k === 'serve') depth = duo ? (s === traj.shot.by ? 5.6 : 3.6) : 7.2;   // the server follows halfway; the partner stays at the net
@@ -553,9 +565,7 @@ function basePos(s) {
   }
   const bx = live ? clamp(ballPos(hostNow())[0], -4.5, 4.5) : 0;
   if(duo && live && G.slots[s].k==='bot'){
-    const mixed=G.slots[s^1].k==='human';
-    const lane=mixed?partnerLane(s,t,players[s^1],openingServer(G)):laneOf(s)*rs;
-    const [x,z]=coverLane(lane,mixed?clamp(bx,-2,2):bx,depth,players[s].mesh?.style||variantStyle(s));
+    const [x,z]=coverLane(laneOf(s)*rs,bx,depth,players[s].mesh?.style||variantStyle(players[s].hero));
     return [x,ts*z];
   }
   const x = duo ? laneOf(s) * rs * 2.2 + bx * 0.32 : bx * 0.45;
@@ -577,9 +587,9 @@ function defendPro(s,dt,now,mem){
   const t=slotTeam(s),p=players[s],read=defenseFor(now),ic=read.ic;
   const mine=ic?.slot===s;
   const [x,z]=mine?[ic.x,ic.z]:supportPosition(s,t,players,isBotSlot,ic,
-    traj.shot.kind==='lob',p.mesh?.style||variantStyle(s),openingServer(G));
+    traj.shot.kind==='lob',p.mesh?.style||variantStyle(p.hero),openingServer(G),traj);
   if(now-traj.t0<pro.react)driveVelocity(p,0,0,dt);
-  else moveToward(p,x,!mine&&traj.call?.slot===s&&traj.call.code==='glass'?teamSign(t)*8:z,speedOf(s),dt,pro.response);
+  else moveToward(p,x,z,speedOf(s),dt,pro.response);
   if(!mine)return;
   botPlanAhead(s,now);
   // Sample the planned instant even when a frame straddles the floor
@@ -622,7 +632,7 @@ function designated(t, now) {
   if(G.diff===PRO && ballComing(t,now) && ss.some(isBotSlot)){
     return defenseFor(now).ic?.slot ?? ss.find(s=>!isBotSlot(s)) ?? -1;
   }
-  if(traj?.call && (traj.call.code==='mine'||traj.call.code==='yours') && ballComing(t,now))return traj.call.slot^(traj.call.code==='mine'?1:0);
+  if(traj?.call && slotTeam(traj.call.slot)===t && ballComing(t,now))return traj.call.slot^(traj.call.code==='mine'?1:0);
   if(traj && G.phase==='rally' && traj.shot.team!==t && G.slots[ss[0]].k!==G.slots[ss[1]].k){
     const bot=ss.find(s=>G.slots[s].k==='bot');
     if(bot!=null){
@@ -739,7 +749,6 @@ function botThink(s, dt, now) {
   const mem = botMem[s] || (botMem[s] = { prevD: 1e9, aimJit: Math.random() - 0.5 });
   if(G.diff===PRO && ballComing(t,now))return defendPro(s,dt,now,mem);
   let target = basePos(s);
-  if(traj?.call?.slot===s && traj.call.code==='net' && traj.shot.team===t)target[1]=teamSign(t)*3.25;
   if (G.phase === 'serve') target = [p.x, p.z];
   else if (ballComing(t, now) && now - traj.t0 <= d.react) target = [p.x, p.z];   // split-step: read the ball before the first step
   else if (ballComing(t, now)) {
@@ -815,10 +824,10 @@ function botHit(s, ci, now) {
   const t = slotTeam(s), d = DIFF[G.diff];
   // the plan made while setting up holds if the ball arrived as read (same height class, same bounce count)
   const pl = botMem[s] && botMem[s].plan;
-  const c = pl && pl.s === traj.shot.s && pl.overhead === ci.overhead && pl.bounces === ci.bounces &&
+  const pick = pl && pl.s === traj.shot.s && pl.overhead === ci.overhead && pl.bounces === ci.bounces &&
     !(Math.abs(ci.ball[2])<1.65 && ci.ball[1]<1.1) ? pl.c : botChoice(s, ci.ball, ci.bounces, ci.overhead, ci.glass);
   const expert=G.diff===PRO,form=proForm(G.rally);
-  if(traj.call?.slot===s && traj.call.code==='lob' && !ci.overhead && Math.abs(ci.ball[2])>1.65)Object.assign(c,{kind:'lob',power:.6,aim:c.aim*.48,feet:0,fx:''});
+  const c=calledLob(pick,traj,s,ci.ball,players);
   if(expert)attackPlan(c,ci.ball,G.rally,false,Math.random);
   let aim = clamp(c.aim + (Math.random() - 0.5) * d.err * 0.6, -1, 1);
   // a quick ball leaves no time to set up: the shorter the time since the opponent's hit, the likelier a stretch
@@ -1078,8 +1087,9 @@ function timingInfo(now) {
 function updatePlayers(dt, now, poseDt) {
   const grip=courtSettings(G.rules).grip;
   for(let i=0;i<players.length;i++)players[i].grip=grip*shoeGrip(G.slots[i].build);
-  // interpolation delay follows the measured network jitter: tight on good links, more cushion on bad ones
-  if (online) Net.delay += (clamp(0.07 + Net.jit * 2.5 + (Net.room && Net.room.jitter ? Net.room.jitter() / 1000 : 0), 0.08, 0.3) - Net.delay) * damp(0.8, dt);
+  // One adaptive presentation buffer for a server stream. Legacy peer
+  // clients have separate clocks, so their buffers live on the player.
+  if(online && Net.arena)Net.delay=arenaPlayout.target;
   updateMe(dt, now);
   for (let i = 0; i < players.length; i++) {
     if (i === mySlot) continue;
@@ -1088,8 +1098,11 @@ function updatePlayers(dt, now, poseDt) {
     else {
       const ox = p.x, oz = p.z;
       // each remote player is drawn just far enough in the past that their next snapshot is already here
-      if (online) { const want = clamp(Math.max(Net.delay, (p.ageHi || 0) - 0.02), 0.08, 0.45); p.dly = p.dly == null ? want : p.dly + (want - p.dly) * damp(1.2, dt); }
-      if (online && sampleRemote(p, (p.lastRt = now - (p.dly || Net.delay)), _rs)) {
+      if (online) {
+        const want=Net.arena?Net.delay:(p.playout?.target??.08);
+        p.dly=p.dly==null?want:p.dly+(want-p.dly)*damp(want>p.dly?6:1.75,dt);
+      }
+      if (online && sampleRemote(p, (p.lastRt = remoteTime(p,now,p.dly,dt)), _rs)) {
         // the offset left by curve changes (see pushSample) settles like a critically damped spring (~0.1 s), so
         // position and speed stay continuous; a reset across the court snaps
         const jd = Math.hypot(_rs[0] - (p.ltx ?? _rs[0]), _rs[1] - (p.ltz ?? _rs[1]));
@@ -1288,17 +1301,12 @@ function renderBall(now) {
   const vis = G.phase !== 'lobby' && G.phase !== 'over';
   drawnBall.b[0] = b[0]; drawnBall.b[1] = b[1]; drawnBall.b[2] = b[2]; drawnBall.at = performance.now(); drawnBall.vis = vis;
   scene.setBall(b, vis, traj ? traj.shot.fx : '', traj ? spinAt(traj, now, spinTmp) : null, traj?.shot.kind, traj?.shot.tp);
-  // landing marker for incoming ball
-  let land = null;
-  if (traj && mySlot >= 0 && ballComing(myTeam(), now) && !lastFenceT(now)) {
-    for (const e of traj.events) {
-      if (e.type !== 'floor') continue;
-      if (traj.t0 + e.t < now) continue;
-      if (sideOf(e.p[2]) === myTeam()) land = e.p;
-      break;
-    }
-  }
-  scene.setLanding(land, traj && traj.shot.fx ? 0xff2d8a : 0xffffff);
+  const incoming=mySlot>=0 && S.markers!=='off' && ballComing(myTeam(),now);
+  const elapsed=traj?now-traj.t0:0;
+  readCourt(readout,incoming?traj:null,elapsed,teamSign(myTeam()));
+  const land=readout.floor && !lastFenceT(now)?readout.floor:null;
+  scene.setLanding(land?.p,traj?.shot.fx?0xff2d8a:0xffffff,land?land.t-elapsed:0);
+  scene.setWallHint(readout.wall,readout.wall?readout.wall.t-elapsed:0);
   const showBox=mySlot>=0 && G.phase==='serve' && G.srv===mySlot && !!players[mySlot];
   if($('swipehelp').hidden!==showBox)$('swipehelp').hidden=showBox;
   if (showBox) {
@@ -1382,6 +1390,7 @@ function initRoom() {
   get.then((room) => {
     if (!room) { setOnlineAvail(false); return; }
     Net.room = room; setOnlineAvail(true); league.connect(room);
+    room.onArena(onAdmission);
     room.onPeers((ch) => {
       for (const p of ch.peers) if (p.sameTab) Net.myPeer = p.peer;
       renderRoomList();
@@ -1389,6 +1398,7 @@ function initRoom() {
     room.onConnection((c) => {
       // back after a long outage that switched online off: «Создать комнату» and «Войти» work again
       if (c && !Net.available) setOnlineAvail(true);
+      if(c && Net.probing)requestAdmission();
       $('onlineSub').textContent = c ? 'Подключено' : 'Подключение…'; if (c) autoJoin();
     });
   }).catch(() => setOnlineAvail(false));
@@ -1515,8 +1525,12 @@ function genCode() {
 }
 
 let roomBusy = false;   // a second tap while joining must not open a second room
+function cancelRoomWait(){
+  if(Net.game && !Net.arena && !isHost && !Net.hostPeer)leaveOnline();
+}
 async function createRoom() {
   if (!Net.room || roomBusy) return;
+  cancelRoomWait();
   roomBusy = true;
   try { await createRoomNow(); } finally { roomBusy = false; }
 }
@@ -1541,7 +1555,8 @@ async function createRoomNow() {
 }
 
 async function joinRoom(code) {
-  if (roomBusy) return;
+  if (roomBusy || Net.probing) return;
+  cancelRoomWait();
   roomBusy = true;
   try { await joinRoomNow(code); } finally { roomBusy = false; }
 }
@@ -1552,12 +1567,30 @@ async function joinRoomNow(code) {
   setStatus('online', 'Подключаюсь к ' + code + '…');
   let gr;
   try { gr = await Net.room.join('pf-' + code.toLowerCase()); } catch (e) { setStatus('online', 'Не удалось подключиться — попробуй ещё раз', true); return; }
+  if($('online').classList.contains('hidden') || league.searching || Net.starting){gr.leave();return}
   club.clearVote();Net.game = gr; Net.code = code; isHost = false; online = true; Net.hostPeer = null; G = null; mySlot = -1;
   fuego = 0; stats = null; lastRid = -1; lastMsgId = -1; Net.peerC = {}; Net.peerU = {}; Net.seenHit = {};   // nothing carries over from the last match
   clock.samples = []; Net.wantSeat = -1; Net.myHit = null;
+  // A finished lobby can still have a cached presence on its creator's socket.
+  // Obtain the room state from the server before displaying that old roster.
   Net.unsub = gr.onPeers(onGamePeers, () => leaveOnline('Связь с комнатой потеряна'));
   clearTimeout(Net.joinTimer);
   Net.joinTimer = setTimeout(() => { if (!Net.hostPeer) { leaveOnline(); show('online'); setStatus('online', 'Комната ' + code + ' не найдена', true); } }, 7000);
+  requestAdmission();
+}
+function requestAdmission(){
+  Net.probing=true;
+  Net.room.arena('joinWarmup',{room:Net.game.name,n:myName(),r:prog.racket,h:prog.hero,cap:prog.cap,build:club.build});
+}
+function onAdmission(m){
+  if(m.op!=='admission' || Net.arena || isHost || !Net.game || m.room!==Net.game.name)return;
+  if(m.check)return requestAdmission();
+  Net.probing=false;
+  if(m.reason){
+    leaveOnline();show('online');setStatus('online',m.reason,true);
+    return;
+  }
+  onGamePeers({peers:Net.game.peers(),left:[]});
 }
 
 // ---------------------------------------------------------------- tournament matches
@@ -1580,6 +1613,7 @@ function leaveTour(msg) {
 }
 function leaveOnline(msg) {
   if(Net.arena || Net.starting)Net.room?.arena('leave');
+  Net.probing=false;Net.nextSeat=null;
   Net.spectator=false;Net.viewers=0;
   Net.arena='';Net.ranked=false;Net.myHit=null;Net.starting=false;
   clearTimeout(Net.joinTimer);
@@ -1601,7 +1635,7 @@ function hostLobbyPresence(force) {
 }
 
 function onGamePeers(ch) {
-  if(Net.arena)return;
+  if(Net.arena || Net.probing)return;
   const prevMe = Net.myPeer;
   for (const p of ch.peers) if (p.sameTab) Net.myPeer = p.peer;
   if (isHost) {
@@ -1707,28 +1741,29 @@ function peerHit(peer, c) {
   setTraj(shot, true);
 }
 
+const arenaPlayout=new Playout();
 // ---- remote players: timestamped snapshots, rendered a little in the past and interpolated ----
 function pushSample(p, t, x, z) {
   if (!p || !fin(t) || !fin(x) || !fin(z)) return;
   const b = p.nb || (p.nb = []);
   const last = b[b.length - 1];
   if (last && t === last.t) return;
-  if (!last || t > last.t) {
-    const nowS = performance.now() / 1000;
-    const pn = performance.now(), stalled = pn - (window.__pfLastFrame || pn) > (window.__pfHitchMs || 90) || pn - (window.__pfStallAt || -1e9) < 250;
-    if (p.lastArr && !stalled) { const ia = nowS - p.lastArr; Net.jit = Net.jit * 0.92 + Math.min(0.12, Math.abs(ia - 0.05)) * 0.08; }
-    p.lastArr = nowS;
-    // how old this player's snapshots are when they reach us (their uplink + our downlink, on the shared clock):
-    // the cushion must cover the slow ones, or the buffer runs dry and the player is guessed, then snapped back
-    if (netClock() && !stalled) {
-      const age = clamp(hostNow() - t, 0, 1);
-      p.ageHi = p.ageHi == null ? age : p.ageHi + (age - p.ageHi) * (age > p.ageHi ? 0.25 : 0.012);
-    }
+  const source=Net.arena?arenaPlayout:(p.playout??=new Playout());
+  if(source.stamp==null || t>source.stamp){
+    const pn=performance.now();
+    const stalled=pn-(window.__pfLastFrame??pn)>(window.__pfHitchMs||90) || pn-(window.__pfStallAt??-1e9)<250;
+    source.observe(t,pn/1000,netClock()?hostNow()-t:null,stalled);
+  }
+  if(last && t-last.t>.48){
+    b.length=0;
+    p.lastRt=p.ltx=p.ltz=p.dly=null;
+    p.rx=p.rz=p.rvx=p.rvz=0;
   }
   // the new snapshot changes the curve near the point being drawn (a guess past the last snapshot, or the last
   // segment's end tangent): measure the step in position and speed it makes there and keep it as an offset that
   // eases out, so the drawn player never jumps or changes pace in a single frame
-  const rt = p.lastRt, has = rt != null && b.length && sampleRemote(p, rt, _ra) && sampleRemote(p, rt - 0.02, _rb);
+  // Appending a sample can only change the final tangent or extrapolation.
+  const rt = p.lastRt, has = rt != null && b.length && !(t>last.t && b.length>1 && rt<=b[b.length-2].t) && sampleRemote(p, rt, _ra) && sampleRemote(p, rt - 0.02, _rb);
   if (!insertSnapshot(b,t,x,z)) return;
   if (has && sampleRemote(p, rt, _rc) && sampleRemote(p, rt - 0.02, _rd)) {
     const dx = _ra[0] - _rc[0], dz = _ra[1] - _rc[1];
@@ -1787,6 +1822,7 @@ function packHost(now) {
 
 function serverFrame(m,peer){
   const h=m.h;
+  const takingSeat=Net.spectator && Net.nextSeat!=null && !m.spectator;
   if(Net.arena!==m.id){
     if(replay.playing)endReplay();
     if(!m.spectator && !h.sl.some(s=>s[1]===peer))return;
@@ -1794,18 +1830,21 @@ function serverFrame(m,peer){
     clearTimeout(Net.joinTimer);
     Net.align=true;
     Net.arena=m.id;Net.ranked=m.ranked;Net.code=h.code;Net.myPeer=peer;
-    Net.lastFrame=-1;Net.myHit=null;Net.peerC={};Net.delay=0.1;Net.jit=0.01;
+    Net.lastFrame=-1;Net.myHit=null;Net.peerC={};Net.delay=0.1;
     online=true;isHost=false;lastRid=lastMsgId=-1;lastPhase='';
     stats=G=traj=pendingLocal=xpDoneFor=null;fuego=0;mySlot=-1;
   }
   Net.hostSeenAt=localNow();
-  Net.spectator=!!m.spectator;
   if(Number.isSafeInteger(h.frame) && h.frame<=Net.lastFrame)return;
+  Net.probing=false;Net.spectator=!!m.spectator;
+  Net.nextSeat=m.spectator && Number.isInteger(m.nextSeat)?m.nextSeat:null;
+  if(takingSeat)Net.align=true;
   Net.viewers=m.viewers||0;
   Net.tour=m.tour||null;
   Net.captain=!m.spectator && !m.tour && !m.ranked && (h.captain ?? h.sl.find(s=>s[0])?.[1])===peer;
   Net.delta=m.changes?.[h.sl.findIndex(s=>s[1]===peer)];
   applyHost(h);
+  if(takingSeat && mySlot>=0 && !paused)show(null);
   G.rev=h.rev||0;
   if(G && mySlot>=0){
     if(h.ph==='rally')movementSync.receive(h.ack?.[mySlot],players[mySlot],myTeam());
@@ -1865,6 +1904,7 @@ function applyHost(h) {
   // shot
   const sh = h.shot;
   if (sh && Array.isArray(sh.p) && Array.isArray(sh.v)) {
+    if(Net.arena && !G.warmup && mySlot>=0)book.observe(sh);
     const cur = G.shot;
     if(Net.arena && pendingLocal && cur && cur.s===sh.s && cur.by===sh.by){
       G.shot=sh;setTraj(sh,false);pendingLocal=null;Net.myHit=null;
@@ -1949,6 +1989,8 @@ function sendHost(now, force) {
 const screens = ['profile','setup','career','preview','locker', 'menu', 'howto', 'online', 'lobby', 'results', 'pause', 'settings', 'news', 'nameGate', 'tours', 'tcreate', 'tour'];
 let settingsFrom = 'menu';
 function show(id) {
+  review.close();
+  if(id!=='online' && id!=='lobby')cancelRoomWait();
   if(Net.starting && !Net.arena && !Net.tour && id!=='online'){
     Net.starting=false;Net.room?.arena('leave');
   }
@@ -1956,6 +1998,7 @@ function show(id) {
   if(id==='menu')scene?.setConditions(null);
   if(id!=='preview' && studio?.active)studio.close();
   if(id==='profile'){
+    review.history();
     const record=store.get('history',{});
     $('localName').textContent=myName()+' · '+prog.xp+' XP';
     $('personal').replaceChildren(...[['Матчи',record.games],['Победы',record.wins],['Рекорд, км/ч',record.kmh]].map(([label,value])=>{
@@ -2026,6 +2069,7 @@ function flash() { const f = $('flash'); f.style.transition = 'none'; f.style.op
 
 function onMsg(m) {
   if (!m) return;
+  if(!G.practice && !G.warmup)book.settle(m,mySlot,G.mode==='2v2'?2:1);
   const mine = mySlot >= 0 && m.w === myTeam();
   if(m.k==='forfeit'){sound.score(mine);return}
   if (m.k === 'fault') { toast(m.a, m.b, 'cyan'); return; }   // FALTA or LET
@@ -2082,7 +2126,7 @@ function scoreNames(t,first,second=''){
 }
 function hud(now) {
   const sc = G.score;
-  club.tick(G,mySlot,mySlot>=0&&G.slots[mySlot^1]?.k==='bot',S.lefty,chemistry,Net.captain);
+  club.tick(G,mySlot,mySlot>=0&&G.slots[mySlot^1]?.k==='bot',S.lefty,chemistry,Net.captain,traj);
   if (G.practice) {
     scoreNames(0, 'Отбито'); setText('g0', ''); setText('p0', stats ? stats.hits : 0);
     scoreNames(1, 'PERFECT'); setText('g1', ''); setText('p1', stats ? stats.perfect : 0);
@@ -2109,7 +2153,7 @@ function hud(now) {
   setText('meterLb',ready?'РЫВОК':fuego>=1?'FUEGO ГОТОВ':'FUEGO');
   setText('netstat', online ? (Net.arena && localNow()-Net.hostSeenAt>1.5?'Восстанавливаем связь':(Net.spectator?'Зритель · ':'')+Net.code+(Net.viewers?' · Зрителей '+Net.viewers:'')) + (Net.room && Net.room.rtt && Net.room.rtt() ? ' · ' + Math.round(Net.room.rtt()) + ' мс' : '') : '');
   // hint
-  if(Net.spectator)setHint('',false);
+  if(Net.spectator)setHint(Net.nextSeat!=null?'После розыгрыша займёшь место бота · '+G.slots[Net.nextSeat].n:'',false);
   else if(shownServe && G.phase==='serve' && G.srv===mySlot){
     const type=serveType(swipeClass(shownServe));
     const label=type==='kick'?'Кручёная':type==='slice'?'Резаная':'Плоская';
@@ -2271,7 +2315,7 @@ function enterGame() {
   if(studio?.active)studio.close();
   scene.setVenue(G.city);
   scene.setConditions(G.rules||null);
-  replay.reset();chemistry.reset();
+  replay.reset();chemistry.reset();arenaPlayout.reset();book.reset();G.recordedBook=null;
   inGame = true; paused = false; frameClock.resetSimulation(performance.now());
   if (!stats) stats = newStats(); perfStreak = 0;
   buildPlayers();
@@ -2672,6 +2716,7 @@ function awardMatchXP() {
 }
 
 function showResults() {
+  review.finish(G,book.finish(G,mySlot,chemistry.result(),online));
   replay.selectBest(players);
   if(replay.bestInfo){
     const hits=replay.bestInfo.hits;
@@ -2690,7 +2735,7 @@ function showResults() {
   sc.append(String(a), dash, String(b));
   const st = $('resStats'); st.textContent = '';
   const st0 = stats || newStats();
-  if(!G.recorded && !G.practice && mySlot>=0){
+  if(!G.recorded && !G.practice && !G.warmup && mySlot>=0){
     G.recorded=true;
     const r=store.get('history',{});
     store.set('history',{games:(r.games||0)+1,wins:(r.wins||0)+Number(mine),kmh:Math.max(r.kmh||0,st0.maxKmh||0,st0.serveKmh||0)});
@@ -2728,7 +2773,7 @@ function phaseWatch() {
   if (G.phase !== lastPhase) {
     const prev = lastPhase; lastPhase = G.phase;
     if (G.phase === 'over') { inGame = true; showResults(); }
-    else if (prev === 'over' && G.phase !== 'lobby') { replay.reset();chemistry.reset();stats = newStats(); perfStreak = 0; fuego = 0; xpDoneFor = null; paused = false; frameClock.resetSimulation(performance.now()); show(null); }
+    else if (prev === 'over' && G.phase !== 'lobby') { replay.reset();chemistry.reset();book.reset();G.recordedBook=null;G.recorded=false;stats = newStats(); perfStreak = 0; fuego = 0; xpDoneFor = null; paused = false; frameClock.resetSimulation(performance.now()); show(null); }
   }
   if (G.shot && stats) {
     if (G.shot.s !== stats.lastS) {
@@ -3001,7 +3046,7 @@ function frame(f) {
     if (isHost && G.msg && G.msg.id !== lastMsgId) { lastMsgId = G.msg.id; onMsg(G.msg); }
     // during a hit-stop the players slow down with the ball (at full speed they reached balls they should not)
     const realDt = frameClock.advance(t, now, lost, updatePlayers);
-    if (mySlot >= 0 && players[mySlot]) { const bp = ballPos(now); scene.setFollow(players[mySlot].x, players[mySlot].z, Number.isFinite(bp[0]) ? bp[0] : players[mySlot].x); }
+    if (mySlot >= 0 && players[mySlot]) { const bp = ballPos(now); scene.setFollow(players[mySlot].x, players[mySlot].z, Number.isFinite(bp[0]) ? bp[0] : players[mySlot].x,G.mode==='2v2'?players[mySlot^1]:null); }
     updateBallDebt(realDt);
     processEvents(now - ballDebt);
     renderBall(now);
@@ -3010,15 +3055,12 @@ function frame(f) {
     scene.setStamina(runner,runner?.energy??1);
     const gameProgress=G.pts?(G.score.p[0]+G.score.p[1])/G.pts:(G.score.g[0]+G.score.g[1])/Math.max(1,G.len);
     scene.advanceLight(gameProgress,realDt);
-    let nextWall=null;
-    if(runner && ballComing(myTeam(),now)){
-      const elapsed=now-ballDebt-traj.t0;
-      for(const ev of traj.events){
-        if(ev.t>elapsed+1)break;
-        if(ev.type==='glass' && ev.t>=elapsed && sideOf(ev.p[2])===myTeam() && ev.t<traj.outcome.t){nextWall=ev;break}
-      }
+    if(S.monitor && t-lastMonitor>=500){
+      lastMonitor=t;
+      const m=scene.metrics();
+      const net=online && Net.arena?' · Буфер '+Math.round(Net.delay*1000)+' мс':'';
+      setText('frameMeter',(m.p95?Math.round(m.fps):'—')+' FPS · p95 '+(m.p95||'—')+' мс'+net);
     }
-    scene.setWallHint(nextWall);
     if(!G.practice && !G.warmup && G.phase==='rally' && G.shot)replay.capture(now,G.rid,players,drawnBall.b,G.shot);
     coachTick(now);
     phaseWatch();
@@ -3045,6 +3087,8 @@ async function boot() {
     console.error('Fuego startup', e);
     $('updTitle').textContent = 'WebGL недоступен в этом браузере. Открой игру в Chrome или Safari.'; return;
   }
+  scene.setBroadcast(S.motion,S.markers);
+  $('frameMeter').hidden=!S.monitor;
   club=clubhouse({store,
     read:(all=true)=>({city:tourUI?.city??0,sound:S.sound,playing:inGame&&!paused&&!replay.playing,
       rackets:all?RACKETS.filter(rkOpen).map(r=>({id:r.id,name:r.name,active:r.id===prog.racket})):null}),
@@ -3060,7 +3104,7 @@ async function boot() {
       const bot=G.slots[mySlot^1].k==='bot';
       if(bot && G.phase!=='rally')return 'Сигнал боту доступен в розыгрыше';
       if(bot && ['mine','yours'].includes(code) && (!traj||traj.shot.sv||traj.shot.team===myTeam()))return 'После приёма подачи';
-      if(Net.arena && !Net.room.arena('call',{id:Net.arena,rid:G.rid,code}))return false;
+      if(Net.arena && !Net.room.arena('call',{id:Net.arena,rid:G.rid,seq:G.seq,rev:G.rev||0,code}))return false;
       if(bot && traj){
         applyCall({...G,traj},mySlot,code,hostNow());
         if(code==='mine'||code==='yours'){
@@ -3140,7 +3184,27 @@ async function boot() {
   seg('leftySeg', S.lefty ? 1 : 0, (v) => { S.lefty = v === '1'; store.set('lefty', S.lefty); });
   seg('sensSeg', S.sens, (v) => { S.sens = +v; store.set('sens', +v); });
   seg('hapticSeg', S.haptic ? 1 : 0, (v) => { S.haptic = v === '1'; store.set('haptic', S.haptic); if (S.haptic) buzz(20); });
-  const openSettings = (from) => { settingsFrom = from; $('setVer').textContent = verText() + ' · Fuego Engine · ' + scene.metrics().backend.toUpperCase(); show('settings'); };
+  const viewPanel=on=>{
+    $('settings').classList.toggle('view-open',on);
+    $('viewOptions').setAttribute('aria-pressed',String(on));
+    $('viewOptions').textContent=on?'Все настройки':'Камера и мяч';
+    $('viewPanel').hidden=!on;
+    $('settings').scrollTop=0;
+    if(on){
+      const m=scene.metrics();
+      $('frameSummary').textContent=m.p95?
+        m.backend.toUpperCase()+' · '+m.width+' × '+m.height+' · '+Math.round(m.fps)+' FPS\nВремя кадра в мс · p50 '+m.p50+' / p95 '+m.p95+' / p99 '+m.p99:
+        'Здесь появятся данные после первой секунды игры.';
+    }
+  };
+  $('viewOptions').onclick=()=>viewPanel($('viewPanel').hidden);
+  seg('motionSeg',S.motion,v=>{S.motion=+v;store.set('motion',S.motion);scene.setBroadcast(S.motion,S.markers)});
+  seg('markersSeg',S.markers,v=>{S.markers=v;store.set('markers',v);scene.setBroadcast(S.motion,v)});
+  seg('monitorSeg',S.monitor?1:0,v=>{
+    S.monitor=v==='1';store.set('monitor',S.monitor);
+    $('frameMeter').hidden=!S.monitor;lastMonitor=-Infinity;
+  });
+  const openSettings = (from) => { viewPanel(false);settingsFrom = from; $('setVer').textContent = verText() + ' · Fuego Engine · ' + scene.metrics().backend.toUpperCase(); show('settings'); };
   const closeSettings = () => show(settingsFrom);
   $('menuSettings').addEventListener('click', () => openSettings('menu'));
   $('pauseSettings').addEventListener('click', () => openSettings('pause'));
@@ -3166,7 +3230,9 @@ async function boot() {
   document.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('#playBots,#playPractice,#startBtn,#createRoom,#joinBtn,#rematchBtn,.tplay')) wantFullscreen(); }, { capture: true });
   document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => show('menu')));
   $('createRoom').addEventListener('click', createRoom);
+  $('findMatch').addEventListener('click',cancelRoomWait,{capture:true});
   $('watchBtn').onclick=()=>{
+    cancelRoomWait();
     const code=$('codeIn').value.trim().toUpperCase();
     if(!/^[A-Z0-9]{4}$/.test(code))return setStatus('online','Введи код комнаты из четырёх символов',true);
     Net.starting=Net.room?.arena('watch',{code});
