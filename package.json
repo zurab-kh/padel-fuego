@@ -1,6 +1,6 @@
 {
   "name": "padel-fuego",
-  "version": "6.1.16",
+  "version": "6.1.17",
   "description": "3D arcade padel for phones — 1v1 / 2v2 online",
   "main": "server.js",
   "type": "commonjs",

@@ -147,9 +147,15 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #hud .board .tr+.tr{border-top:1px solid #ffffff21}
 #hud .board .pt{font-variant-numeric:tabular-nums;color:#f5fbff}
 #hud .board .gm{color:#bbcadc}
+/* Keep pause and score clear of the mirrored doubles controls on phones. */
+@media (orientation:landscape) {
+  #hud.lefty .top{flex-direction:row-reverse}
+  #hud.lefty .netstat{text-align:left}
+}
 @media (min-aspect-ratio: 3/2) and (min-width: 720px) {
   #hud .top{justify-content:flex-start;gap:12px}
   #hud .netstat{margin-left:auto}
+  #hud.lefty .netstat{margin-left:0;margin-right:auto}
   #hud .board .tn{max-width:min(160px,14vw)}
 }
 @media (prefers-reduced-motion:no-preference){
@@ -182,9 +188,18 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 @keyframes pulse{from{filter:drop-shadow(0 0 4px #ff7a1a)}to{filter:drop-shadow(0 0 18px #ff2d8a)}}
 #meter .lb{position:absolute;left:50%;top:100%;transform:translateX(-50%);font-size:9px;font-weight:700;letter-spacing:.14em;white-space:nowrap;margin-top:5px;color:var(--muted)}
 #meter.full .lb{color:#FFC978}
-#joy{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);opacity:0;transition:opacity .15s}
+#joy{position:absolute;left:max(calc(var(--sal) + 16px),clamp(16px,6vw,70px));bottom:calc(var(--sab) + 32px * var(--hk,1));
+  width:calc(124px * var(--hk,1));height:calc(124px * var(--hk,1));border-radius:50%;pointer-events:none;
+  border:2px solid rgba(224,246,255,.52);background:rgba(5,21,44,.45);
+  box-shadow:inset 0 0 0 4px #07122c55,0 3px 12px #04112833;opacity:0;transition:opacity .15s}
+#joy.visible{opacity:.65}
 #joy.on{opacity:1;transition:none}
-#knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.25);backdrop-filter:blur(6px)}
+#knob{position:absolute;left:50%;top:50%;border-radius:50%;
+  width:calc(50px * var(--hk,1));height:calc(50px * var(--hk,1));margin:calc(-25px * var(--hk,1)) 0 0 calc(-25px * var(--hk,1));
+  border:1px solid #e6f7ffba;background:linear-gradient(#e9faffaa,#9ad1ef80);box-shadow:0 2px 6px #04112855}
+#hud.lefty #joy{left:auto;right:max(calc(var(--sar) + 16px),clamp(16px,6vw,70px))}
+#hud.lefty #meter{right:auto;left:calc(var(--sal) + 16px)}
+#hud.lefty #swipehelp{right:auto;left:calc(var(--sal) + 12px);text-align:left}
 #swipehelp{position:absolute;right:calc(var(--sar) + 10px);bottom:calc(var(--sab) + 140px);font-size:11px;line-height:1.5;text-align:right;color:rgba(242,246,255,.8);font-weight:500;padding:7px 10px;border-radius:12px;background:rgba(7,11,26,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);pointer-events:none}
 #swipehelp b{color:var(--cyan)}
 #swipehelp{transition:opacity .6s ease-out,translate .6s ease-out}
@@ -219,8 +234,6 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
    scaled with zoom, so a compact phone, a Pro Max, a foldable and a tablet all get the same proportions. */
 .screen-inner{zoom:var(--k,1)}
 .top,#meter,#swipehelp{zoom:var(--hk,1)}
-#joy{width:calc(124px * var(--hk,1));height:calc(124px * var(--hk,1));margin:calc(-62px * var(--hk,1)) 0 0 calc(-62px * var(--hk,1))}
-#knob{width:calc(50px * var(--hk,1));height:calc(50px * var(--hk,1));margin:calc(-25px * var(--hk,1)) 0 0 calc(-25px * var(--hk,1))}
 #menu .brand,#menu .controls{display:contents}
 #menu .links{order:1;justify-content:space-between;flex-wrap:wrap}
 #menu .brand>*,#menu .controls>*{animation:blockIn .34s both cubic-bezier(.2,.8,.2,1)}
@@ -556,7 +569,7 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
   <div id="toast"></div>
   <div id="shotchip" class="glass"></div>
   <div id="feedback" class="fb"></div>
-  <div id="joy"><div id="knob"></div></div>
+  <div id="joy" aria-hidden="true"><div id="knob"></div></div>
   <div id="swipehelp"><b>вверх</b> — удар · от стекла — бахада<br><b>вверх + держи</b> — свеча<br><b>вниз</b> — резаный<br><b>коротко вверх</b> — укороченный / чикита<br>над головой: <b>↑</b> смэш · <b>↓</b> бандеха<br>тап — авто</div>
   <div id="meter"><svg viewBox="0 0 100 100"><defs><linearGradient id="fg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#B3261E"/><stop offset=".55" stop-color="#FF7A1A"/><stop offset="1" stop-color="#FFD98A"/></linearGradient></defs><circle cx="50" cy="50" r="44" fill="none" stroke="rgba(255,255,255,.09)" stroke-width="5"/><circle id="meterArc" cx="50" cy="50" r="44" fill="none" stroke="url(#fg)" stroke-width="5" stroke-linecap="round" stroke-dasharray="276.5" stroke-dashoffset="276.5"/></svg>
     <div class="fl"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><defs><linearGradient id="flg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#C2321A"/><stop offset=".6" stop-color="#FF8A2B"/><stop offset="1" stop-color="#FFD98A"/></linearGradient><linearGradient id="flc" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FFB347"/><stop offset="1" stop-color="#FFF4D6"/></linearGradient></defs><path fill="url(#flg)" d="M12.2 2.3c.6 3 3.4 4.6 4.6 7.4 1.6 3.7-.4 8.9-4.8 9.9-4.3.9-7.6-2.3-7.3-6.2.2-2.6 1.7-4.3 3-5.4-.2 1.7.3 3 1.4 3.6.1-3.5.8-6.6 3.1-9.3z"/><path fill="url(#flc)" d="M12.4 10.6c.4 1.6 2 2.5 2.4 4.1.5 2-.8 3.8-2.7 4-1.9.2-3.3-1.3-3.1-3 .1-1.2.9-2 1.6-2.5 0 .9.3 1.4.9 1.7 0-1.6.3-3.1.9-4.3z"/></svg></div>
@@ -637,8 +650,8 @@ html.pf-carry,html.pf-carry body{background:#050c1b}
     <div class="head"><button class="iconbtn glass" id="howBack" aria-label="Назад"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><div class="h1 disp skew">КАК ИГРАТЬ</div></div>
 
     <h2>Управление</h2>
-    <div class="glass card tip"><p><b>Левая половина экрана — бег.</b> Коснись и веди палец: джойстик остаётся там, где ты коснулся, и не уезжает за пальцем. Отпустил — игрок стоит.</p>
-      <p><b>Правая половина — удар.</b> Свайпни, когда мяч подлетает: игрок сам ударит в лучший момент. Слишком ранний свайп — «РАНО»: PERFECT не будет, а драйв или воле уйдёт в кросс (поздний — по линии). Направление свайпа задаёт вид удара, а скорость и длина — силу: медленный свайп — мягкий удар, длинный резкий — мощный (совсем короткий медленный свайп вверх — это уже укороченный). Пока ведёшь пальцем, внизу экрана видно, какой удар получится. Свайпнуть можно и заранее — удар сработает, когда мяч подлетит; если мяч прошёл мимо ракетки, появится «МИМО».</p>
+    <div class="glass card tip"><p><b>Джойстик внизу слева — бег.</b> Сдвинь кружок от центра в сторону бега. Чем дальше ведёшь палец, тем быстрее бежишь. Отпусти, чтобы остановиться. В режиме «Левша» джойстик справа, а удары слева.</p>
+      <p><b>Удар на другой стороне экрана.</b> Свайпни, когда мяч подлетает: игрок сам ударит в лучший момент. Слишком ранний свайп — «РАНО»: PERFECT не будет, а драйв или воле уйдёт в кросс (поздний — по линии). Направление свайпа задаёт вид удара, а скорость и длина — силу: медленный свайп — мягкий удар, длинный резкий — мощный (совсем короткий медленный свайп вверх — это уже укороченный). Пока ведёшь пальцем, внизу экрана видно, какой удар получится. Свайпнуть можно и заранее — удар сработает, когда мяч подлетит; если мяч прошёл мимо ракетки, появится «МИМО».</p>
       <p><b>Кольцо у ног</b> сжимается к моменту удара. Свайп, когда оно <b class="gold">золотое</b>, — это <b>PERFECT</b>: мяч летит точно туда, куда целился, быстрее, и шкала FUEGO растёт.</p></div>
 
     <h2>Мяч ниже головы</h2>

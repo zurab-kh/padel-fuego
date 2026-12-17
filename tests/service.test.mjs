@@ -14,7 +14,9 @@ test('movement is independent of the serve pointer from aiming through wind-up',
     assert.ok(onStick);
     assert.ok(!stickSide(870-x,870,lefty));
     const role=opts=>pointerRole({serving:true,touch:true,onStick,...opts});
-    assert.equal(role({}),'stroke'); // one thumb still serves from anywhere
+    assert.equal(role({}),'stroke'); // outside the pad, either hand can serve
+    assert.equal(role({insideStick:true}),'stick');
+    assert.equal(role({stickDown:true,onStick:false}),'stroke');
     assert.equal(role({stroke:{onStick:false}}),'stick');
     assert.equal(role({onStick:false,stroke:{onStick:true}}),'swap');
     assert.equal(role({committed:true}),'stick');
@@ -26,22 +28,30 @@ test('movement is independent of the serve pointer from aiming through wind-up',
   }
 });
 
-test('floating stick responds to short movements and reverses without retracing excess travel',()=>{
+test('fixed stick keeps the same origin, direction and travel limit on long drags',()=>{
   for(const scale of [1,1.15,1.45]){
     const joy={ox:130,oy:300};
-    const move=(x,y)=>steerStick(joy,130+x*scale,300+y*scale,scale);
+    const move=(x,y)=>{
+      steerStick(joy,130+x*scale,300+y*scale,scale);
+      assert.deepEqual([joy.ox,joy.oy],[130,300]);
+      assert.ok(Math.hypot(joy.dx,joy.dy)<=35*scale);
+      assert.ok(Math.hypot(joy.vx,joy.vy)<=1+1e-8);
+    };
     move(1,1);
     assert.equal(Math.hypot(joy.vx,joy.vy),0);
     move(0,-4);
     assert.ok(joy.vy<0 && joy.vy>-.1);
-    move(0,-145);
-    assert.ok(Math.abs(joy.vy+1)<1e-8);
-    move(0,-138);
-    assert.ok(joy.vy>-.99);
-    move(0,-100);
-    assert.ok(joy.vy>0);
-    move(150,0);
+    for(const y of [-145,-138,-100]){
+      move(0,y);
+      assert.ok(Math.abs(joy.vy+1)<1e-8 && joy.dy<0);
+    }
+    move(800,-100);
+    assert.ok(joy.vx>0 && joy.vy<0 && Math.abs(joy.dx+8*joy.dy)<1e-8);
     assert.ok(Math.abs(Math.hypot(joy.vx,joy.vy)-1)<1e-8);
+    move(0,0);
+    assert.deepEqual([joy.dx,joy.dy,joy.vx,joy.vy],[0,0,0,0]);
+    move(-40,40);
+    assert.ok(joy.vx<0 && joy.vy>0);
   }
 });
 

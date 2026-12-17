@@ -2014,6 +2014,8 @@ function show(id) {
   const game = id === null || id === 'pause' || (id === 'settings' && inGame);
   $('hud').classList.toggle('hidden', !inGame);
   $('touch').classList.toggle('hidden', !inGame || id !== null || Net.spectator);
+  $('joy').hidden = !inGame || id !== null || !!Net.spectator;
+  $('hud').classList.toggle('lefty', S.lefty);
   $('meter').classList.toggle('hidden',!!Net.spectator || !!G?.competitive);
   setPlaying(inGame && (id === null || id === 'pause'));
   sound.setMode(inGame && (id === null || id === 'pause' || id === 'settings') ? 'game' : 'menu');
@@ -2354,7 +2356,7 @@ function coachTick(now) {
   if (!coach) return;
   const t = localNow() - coach.t;
   if(G.phase==='serve' && G.srv===mySlot){coachHide();return;}
-  if (coach.step === 'pre') { if (localNow() >= introUntil) { coach.step = 'move'; coach.t = localNow(); coachShow((S.lefty ? 'Правая' : 'Левая') + ' половина экрана — бег. Проведи пальцем в нужную сторону'); } }
+  if (coach.step === 'pre') { if (localNow() >= introUntil) { coach.step = 'move'; coach.t = localNow(); coachShow('Джойстик внизу ' + (S.lefty ? 'справа' : 'слева') + ' — бег. Сдвинь кружок в нужную сторону'); } }
   else if (coach.step === 'move' && (joy.active || t > 5)) { coach.step = 'wait'; coach.t = localNow(); coachHide(); }
   else if (coach.step === 'wait' && G.phase === 'rally' && ballComing(myTeam(), now)) { coach.step = 'swipe'; coach.t = localNow(); coachShow('Свайп снизу вверх ' + (S.lefty ? 'слева' : 'справа') + ' — удар. Попади, когда кольцо у ног станет золотым'); }
   else if (coach.step === 'swipe' && t > 7) coachHide();
@@ -2798,18 +2800,23 @@ function setupInput() {
   // finger, so the stick or the swipe would die mid-move); pointer events alone cannot stop iOS from scrolling
   touch.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   const ring=$('joy'),knob=$('knob');
+  if(navigator.maxTouchPoints || matchMedia('(any-pointer: coarse)').matches)ring.classList.add('visible');
   function stopStick(){
-    joy.id=null;joy.active=false;joy.vx=joy.vy=0;
+    joy.id=null;joy.active=false;joy.vx=joy.vy=joy.dx=joy.dy=0;
+    knob.style.transform='';
     ring.classList.remove('on');
   }
   function moveStick(x,y){
-    steerStick(joy,x,y,window.__pfFit?.hk || 1);
-    ring.style.left=joy.ox+'px';ring.style.top=joy.oy+'px';
+    steerStick(joy,x,y,joy.scale);
     knob.style.transform='translate('+joy.dx+'px,'+joy.dy+'px)';
   }
-  function startStick(id,x,y,atX=x,atY=y){
-    joy.id=id;joy.active=true;joy.ox=x;joy.oy=y;
-    moveStick(atX,atY);
+  function startStick(id,x,y,rect){
+    // CSS owns the anchor, including safe areas and the left-handed layout.
+    // Read it once per gesture, never on a pointermove.
+    joy.ox=rect.left+rect.width/2;joy.oy=rect.top+rect.height/2;
+    joy.scale=rect.width/124;
+    joy.id=id;joy.active=true;
+    moveStick(x,y);
     ring.classList.add('on');
   }
   // Use event times for swipe velocity, even when several samples are
@@ -2827,18 +2834,21 @@ function setupInput() {
     }
     const serving=G.phase==='serve' && G.srv===mySlot;
     const onStick=e.pointerType!=='mouse' && stickSide(e.clientX,innerWidth,S.lefty);
+    if(e.pointerType==='touch' && !ring.classList.contains('visible'))ring.classList.add('visible');
+    const dial=onStick && !joy.active ? ring.getBoundingClientRect() : null;
+    const insideStick=!!dial && Math.hypot(e.clientX-dial.left-dial.width/2,e.clientY-dial.top-dial.height/2)<=dial.width/2;
     const stroke=Object.values(sw).find(s=>!s.fired);
-    const role=pointerRole({serving,committed:!!(pendingServe||swipe),onStick,
+    const role=pointerRole({serving,committed:!!(pendingServe||swipe),onStick,insideStick,
       stickDown:joy.active,stroke,touch:e.pointerType==='touch'});
     if(role==='ignore')return;
     try { touch.setPointerCapture(e.pointerId); } catch (er) { /* implicit capture on touch */ }
     if(role==='stick'){
-      startStick(e.pointerId,e.clientX,e.clientY);
+      startStick(e.pointerId,e.clientX,e.clientY,dial);
       return;
     }
     if(role==='swap'){
-      const a=stroke.pts[0],b=stroke.pts[stroke.pts.length-1];
-      startStick(stroke.id,a[0],a[1],b[0],b[1]);
+      const b=stroke.pts[stroke.pts.length-1];
+      startStick(stroke.id,b[0],b[1],ring.getBoundingClientRect());
       delete sw[stroke.id];trail=[];
     }
     const now=sampleTime(e);
